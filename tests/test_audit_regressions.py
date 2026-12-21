@@ -361,3 +361,84 @@ def test_sec_f003_load_i18n_rejects_traversal():
     for bad in ("../ko", "ko/../../x", "", "ko.json", "a" * 30):
         with pytest.raises(ValueError):
             load_i18n(bad)
+
+
+def test_imp_f009_handle_unequip_noop_on_empty_slot(monkeypatch: pytest.MonkeyPatch):
+    import importlib
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from voxel_frontier.data.catalog import tr
+
+    # 헤드리스 환경(ursina/panda3d 미설치 포함)에서도 app.VoxelFrontierApp.handle_unequip을 직접 검증
+    stub_mods = {
+        "ursina": MagicMock(),
+        "panda3d": MagicMock(),
+        "panda3d.core": MagicMock(),
+        "voxel_frontier.render.atlas": MagicMock(),
+        "voxel_frontier.render.audio_player": MagicMock(),
+        "voxel_frontier.render.entity_renderer": MagicMock(),
+        "voxel_frontier.render.hud": MagicMock(),
+        "voxel_frontier.render.ui_theme": MagicMock(),
+        "voxel_frontier.render.world_renderer": MagicMock(),
+    }
+    for mod_name, mod_obj in stub_mods.items():
+        monkeypatch.setitem(sys.modules, mod_name, mod_obj)
+    monkeypatch.delitem(sys.modules, "voxel_frontier.app", raising=False)
+    app_mod = importlib.import_module("voxel_frontier.app")
+    handle_unequip = app_mod.VoxelFrontierApp.handle_unequip
+
+    sim = _make_sim()
+    toasts: list[str] = []
+    sfx: list[str] = []
+    refreshed: list[bool] = []
+    stub = SimpleNamespace(
+        sim=sim,
+        hud=SimpleNamespace(show_toast=toasts.append, show_inventory=lambda _s: refreshed.append(True)),
+        audio=SimpleNamespace(play=sfx.append),
+    )
+
+    # 1) 빈 장비 슬롯 클릭 -> 무반응 (토스트/효과음 없음)
+    sim.inventory.equipment["weapon"] = None
+    handle_unequip(stub, "weapon")
+    assert toasts == [] and sfx == [] and refreshed == []
+
+    # 2) 장착 아이템 + 빈 칸 존재 -> 해제 및 ui_click
+    sim.inventory.equipment["weapon"] = ItemStack("iron_sword", 1)
+    handle_unequip(stub, "weapon")
+    assert sim.inventory.equipment["weapon"] is None
+    assert sfx == ["ui_click"] and toasts == [] and len(refreshed) == 1
+
+    # 3) 장착 아이템 + 백팩/핫바 만석 -> toast.inv_full 표시
+    sim.inventory.equipment["weapon"] = ItemStack("iron_sword", 1)
+    for i in range(len(sim.inventory.hotbar)):
+        sim.inventory.hotbar[i] = ItemStack("dirt", 1)
+    for i in range(len(sim.inventory.backpack)):
+        sim.inventory.backpack[i] = ItemStack("dirt", 1)
+    handle_unequip(stub, "weapon")
+    assert sim.inventory.equipment["weapon"] is not None
+    assert toasts == [tr("toast.inv_full")]
+
+
+def test_sec_f004_residual_tampered_fields_and_no_dunder_import():
+    meta = WorldMeta(3, "sec4", "Sec4", 99, "2026-12-21T00:00:00+00:00", "2026-12-21T00:00:00+00:00")
+    tampered = WorldSnapshot(
+        player={
+            "pos": [0.5, 18.0, 0.5],
+            "active_hotbar": "not_int",
+            "build_rotation": ["bad"],
+            "inventory": {"hotbar": [], "backpack": [], "equipment": {}},
+        },
+        deltas={"0,0": "not_dict", "1,0": {"16,15,0": 9}},  # type: ignore[dict-item]
+    )
+    sim = SimulationEngine(meta, tampered)
+    assert sim.player.active_hotbar == 0
+    assert sim.player.build_rotation == 0
+    assert "0,0" not in sim.world.deltas
+    assert sim.world.deltas.get("1,0") == {"16,15,0": 9}
+
+    wm_bad = WorldMap(seed=1, deltas="not_dict")  # type: ignore[arg-type]
+    assert wm_bad.deltas == {}
+
+    src_root = REPO_ROOT / "src" / "voxel_frontier"
+    for py in src_root.rglob("*.py"):
+        assert "__import__(" not in py.read_text(encoding="utf-8"), f"Found __import__ in {py}"

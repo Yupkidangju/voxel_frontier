@@ -183,6 +183,14 @@ class SimulationEngine:
             base_def = max(0, int(pd.get("base_defense", 0)))
         except (TypeError, ValueError):
             base_def = 0
+        try:
+            active_hotbar = int(pd.get("active_hotbar", 0)) % HOTBAR_SIZE
+        except (TypeError, ValueError):
+            active_hotbar = 0
+        try:
+            build_rotation = int(pd.get("build_rotation", 0)) % 4
+        except (TypeError, ValueError):
+            build_rotation = 0
         raw_bosses = pd.get("defeated_bosses", [])
         defeated_bosses = [
             str(bid) for bid in (raw_bosses if isinstance(raw_bosses, list) else [])
@@ -201,8 +209,8 @@ class SimulationEngine:
             xp=xp,
             base_attack=base_atk,
             base_defense=base_def,
-            active_hotbar=int(pd.get("active_hotbar", 0)) % HOTBAR_SIZE,
-            build_rotation=int(pd.get("build_rotation", 0)) % 4,
+            active_hotbar=active_hotbar,
+            build_rotation=build_rotation,
             defeated_bosses=defeated_bosses,
             gear_upgrades={
                 "weapon": _clamp_up("weapon"),

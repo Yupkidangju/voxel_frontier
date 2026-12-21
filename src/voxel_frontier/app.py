@@ -223,6 +223,8 @@ class VoxelFrontierApp:
     def handle_unequip(self, slot_key: str) -> None:
         if self.sim is None:
             return
+        if self.sim.inventory.equipment.get(slot_key) is None:
+            return
         if self.sim.inventory.unequip(slot_key):
             self.audio.play("ui_click")
         else:

@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
+import re
 
 from voxel_frontier.core.types import BiomeId, BlockId
 
@@ -562,7 +563,7 @@ STARTER_HOTBAR: list[tuple[str, int]] = [
 
 
 _I18N_CACHE: dict[str, str] | None = None
-_LANG_RE = __import__("re").compile(r"^[a-zA-Z0-9_-]{2,16}$")
+_LANG_RE = re.compile(r"^[a-zA-Z0-9_-]{2,16}$")
 
 
 def load_i18n(lang: str = "ko") -> dict[str, str]:

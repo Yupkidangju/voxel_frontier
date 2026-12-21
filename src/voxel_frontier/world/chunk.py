@@ -50,7 +50,9 @@ class WorldMap:
         self.chunks: dict[tuple[int, int], Chunk] = {}
         # "cx,cz" -> {"x,y,z": block_id}
         self.deltas: dict[str, dict[str, int]] = {
-            k: dict(v) for k, v in (deltas or {}).items()
+            str(k): dict(v)
+            for k, v in (deltas.items() if isinstance(deltas, dict) else ())
+            if isinstance(v, dict)
         }
 
     def chunk_key(self, cx: int, cz: int) -> str:

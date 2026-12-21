@@ -42,17 +42,24 @@
 - [x] 일반 몬스터 머리 위 미니 HP 바, 채굴 진행도 게이지(`mining_needed`), 미니맵 동적 마커
 - [x] 태양 회전 및 모닥불/횃불 광원 플리커, 일시정지 오디오 음소거 토글(`toggle_mute`)
 - [x] GitLab CI/CD 파이프라인(`.gitlab-ci.yml`: `test_headless`, `smoke_offscreen`, `build_package`, `release_tag`) 및 `voxel-frontier` 휠 패키징 검증
-- **통과 게이트 (`v0.4.0` 초기 / 감사 보완 후)**:
-  1. `PYTHONPATH=src pytest -v` 전량 PASS (**`51 passed in 90.67s`**, 기존 35 + 감사 회귀 16). (PASS)
-  2. `xvfb-run` 오프스크린 스모크 실행 종료 코드 `0` + `/tmp/vf_audit_fix.png` 시각 확인 (`[R] 회오리베기`·`[V] 대지강타`·`[C] 활력파동` 정상 표시). (PASS)
-  3. `.gitlab-ci.yml` YAML 구문 파싱 (`ruby -ryaml`) 통과. (PASS)
-  4. `pip wheel --no-deps -w /tmp/vf_dist_audit .` 휠 생성 성공 (`39`파일, `ko.json`·`core/config.py` 포함, `numpy` 미포함). (PASS)
+- **통과 게이트 (`v0.4.0` / Turn 2 `PASS` 및 Minor 폴리시 완료 후)**:
+  1. `PYTHONPATH=src pytest -v` 전량 PASS (**`53 passed in 91.32s`**, 기존 35 + 감사 회귀 18). (PASS)
+  2. `xvfb-run` 오프스크린 스모크 실행 종료 코드 `0` + `/tmp/vf_audit_fix.png` 시각 확인 (`[R] 회오리베기`·`[V] 대지강타`·`[C] 활력파동` 정상 표시, `887a4bf` 기준). (PASS)
+  3. `.gitlab-ci.yml` YAML 구문 파싱 (`ruby -ryaml`) 통과 (`887a4bf` 기준). (PASS)
+  4. `pip wheel --no-deps -w /tmp/vf_dist_audit .` 휠 생성 성공 (`39`파일, `ko.json`·`core/config.py` 포함, `numpy` 미포함, `887a4bf` 기준). (PASS)
 
 ### Turn 1 독립 감사 보완 (`docs/audit/audit_report_1.md` — 완료)
 - [x] `Critical` 1건: `DBG-F001` 직교 카메라 마우스 레이 `aspect_ratio` 이중 곱셈 제거 (`compute_ortho_ray_origin`)
 - [x] `Major` 11건: `DBG-F002` 구조물/작물/수면 레이캐스트, `DBG-F003` 결정론적 시드(`blake2b`), `DBG-F004` 미니맵 `Texture.apply()` 재사용·지형 캐시, `DBG-F005` 미사용 `numpy` 제거·`requirements-dev.txt` 분리·`resolve_runtime_root()`, `IMP-F001` `equipment["tool"]` 채굴 연동·장비 해제 버튼, `IMP-F002` 보관함 UI 백팩 27칸, `IMP-F003` `vital_surge` 이속 버프·원거리 적 방어력 적용, `IMP-F004` 초기 `LOAD_RADIUS=3` 랜드마크 생성, `IMP-F005` 보관함 철거 드랍/정리·모닥불 앵커 복구, `SEC-F001` 디렉터리/파일 심볼릭 링크 거부, `SEC-F002` 손상 JSON 안전 복구·스냅샷 값 검증
 - [x] `Minor` 6건: `IMP-F006` `item.alchemy_bench` 등 i18n 보완, `IMP-F007` 문서 `v0.4.0` 동기화, `IMP-F008` 모닥불 최초 1회 회복 및 사망 드랍 범위 명문화, `DBG-F006` 회귀 테스트 16건 추가, `DBG-F007` 인접 청크 `dirty`·물 측면 메시·`mining_needed` 초기화, `SEC-F003` `load_i18n` 경로 검증
-- [x] `Cross-Pass Conflict` 2건(`XPF-F001`, `XPF-F002`) 원인 해소 완료 (재감사 `audit_report_2.md` 대기)
+- [x] `Cross-Pass Conflict` 2건(`XPF-F001`, `XPF-F002`) 원인 해소 완료 (Turn 2 재감사 `Verified`)
+
+### Turn 2 재감사 (`docs/audit/audit_report_2.md`, 커밋 `a153a8b` — **`PASS`**) 및 Minor 폴리시
+- **최종 판정:** **`PASS`** (감사 대상 커밋 `887a4bf` — Turn 1의 `IMP-F001~F008`, `DBG-F001~F007`, `SEC-F001~F003`, `XPF-F001~F002` **전량 `Verified`**, 감사 환경 `PYTHONPATH=src pytest -v` `51 passed in 76.10s`)
+- [x] `IMP-F009` (`Minor`, 비차단): `src/voxel_frontier/app.py:handle_unequip`에서 빈 장비 슬롯 클릭 시 `toast.inv_full` 대신 무반응(no-op) 가드 추가
+- [x] `SEC-F004` (`Minor`, 비차단): `src/voxel_frontier/game/simulation.py`(`active_hotbar`/`build_rotation` `try/except (TypeError, ValueError)` 폴백 `0`), `src/voxel_frontier/world/chunk.py`(비-dict `deltas` 및 버킷 필터링), `src/voxel_frontier/data/catalog.py`(`__import__("re")` → 파일 상단 표준 `import re`) 정리
+- [x] 회귀 테스트 2건 추가(`test_imp_f009_handle_unequip_noop_on_empty_slot`, `test_sec_f004_residual_tampered_fields_and_no_dunder_import`) 및 `PYTHONPATH=src pytest -v` **`53 passed in 91.32s`** 확인
+- [x] 정적 확인: `python3 -m compileall -q src tests` 통과, `src/voxel_frontier/` 내 `__import__(` 0건 확인
 
 ### Phase 5 후보 (추후 진행 예정)
 - [ ] GitHub Actions CI 워크플로 추가 여부 검토 또는 GitLab 원격 미러링·`v0.4.0` 태그 릴리스 실행
