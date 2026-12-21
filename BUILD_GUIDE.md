@@ -71,8 +71,33 @@ git tag v0.4.0
 git push gitlab main --tags
 ```
 
+### Windows 데스크톱 앱 빌드 (PyInstaller) & GitHub Actions CI/CD → Release
+- 진입점 래퍼: `packaging/pyinstaller_entry.py`
+- 빌드 스펙: `voxel_frontier.spec` (`--onedir`, `upx=False`, `console=False`, `ursina`/`panda3d`/`gltf`/`direct`/`data/i18n` 번들링)
+- GitHub Actions 워크플로: `.github/workflows/windows-release.yml`
+  1. `test` (`ubuntu-latest`): `compileall` + `pytest -v` (JUnit 리포트 업로드)
+  2. `smoke` (`ubuntu-latest`): `xvfb-run` 오프스크린 렌더링 스모크 (`ci_smoke.png` 업로드)
+  3. `build-windows` (`windows-latest`): PyInstaller로 `dist/VoxelFrontier/` 빌드, `VoxelFrontier.exe` 및 `_internal/voxel_frontier/data/i18n/ko.json` 존재 검증, `LICENSE`/`README.md`/`CHANGELOG.md` 동봉 후 `VoxelFrontier-<version>-windows-x64.zip` + `.sha256` 생성 및 아티팩트 업로드(30일)
+  4. `release` (`ubuntu-latest`): `vX.Y.Z` 태그 푸시 시 `gh release create`(또는 재실행 시 `--clobber` 업로드)로 GitHub Release 자동 발행
+
+```powershell
+# Windows 로컬 직접 빌드 예시
+python -m pip install -r requirements.txt "pyinstaller>=6.10.0"
+pyinstaller --noconfirm --clean voxel_frontier.spec
+# 실행 디버깅(콘솔 창 표시)이 필요할 때:
+$env:VF_BUILD_CONSOLE="1"; pyinstaller --noconfirm --clean voxel_frontier.spec
+```
+
+```bash
+# GitHub Release 발행 (main 반영 후 태그 푸시)
+git tag v0.4.0
+git push origin v0.4.0
+```
+- **참고**: 번들 실행(`sys.frozen`) 시 세이브/캐시/로그는 `core/config.py:resolve_runtime_root()`에 따라 `%LOCALAPPDATA%/voxel_frontier` 아래에 저장되며, 런타임 오류 추적용 로그는 `<runtime_root>/logs/voxel_frontier.log`에 기록됩니다.
+- **참고**: 선택적으로 `packaging/icon.ico` 파일을 추가하면 `voxel_frontier.spec`이 자동으로 앱 아이콘으로 포함합니다.
+
 ## 6. 환경별 주의 사항
-- **한글 폰트**: Panda3D/Ursina에서 `.ttc` 폰트가 환경에 따라 로딩 실패할 수 있습니다. `render/ui_theme.py`가 후보 폰트를 순차 검증하고 실패 시 콘솔에 경고 로그를 출력한 뒤 기본 폰트로 폴백합니다.
+- **한글 폰트**: Panda3D/Ursina에서 `.ttc` 폰트가 환경에 따라 로딩 실패할 수 있습니다. `render/ui_theme.py`가 후보 폰트를 순차 검증하고 실패 시 콘솔/로그에 경고를 출력한 뒤 기본 폰트로 폴백합니다. (Windows 10/11은 기본 설치된 `C:/Windows/Fonts/malgun.ttf` 사용; 추후 오픈 라이선스 `.ttf` 내장 가능)
 - **오디오 장치 없는 Linux VM**: `audio/synth.py`의 WAV 생성은 항상 성공하며, `audio_player.py`는 오디오 장치 초기화 실패 시 예외 없이 무음 모드로 전환합니다.
 - **일시정지 음소거**: 게임 내 `Esc` 메뉴에서 오디오 음소거를 토글할 수 있습니다.
 - **고해상도/DPI**: 기본 창 해상도는 `1280×720`이며, 줌은 마우스 휠(`[12.0, 38.0]`)로 조정합니다.

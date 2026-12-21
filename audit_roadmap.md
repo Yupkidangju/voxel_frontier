@@ -62,9 +62,9 @@
 - [x] 정적 확인: `python3 -m compileall -q src tests` 통과, `src/voxel_frontier/` 내 `__import__(` 0건 확인
 
 ### Phase 5 후보 (추후 진행 예정)
-- [ ] GitHub Actions CI 워크플로 추가 여부 검토 또는 GitLab 원격 미러링·`v0.4.0` 태그 릴리스 실행
-- [ ] GitLab `release_tag`에 `release.assets.links` / Generic Package Registry 업로드 연결
-- [ ] PyInstaller 실행 파일 스펙 검토, 보스 전용 투기장 구조물·업적 시스템·Google Drive(`GHack/`) 백업(요청 시)
+- [x] GitHub Actions Windows 데스크톱 앱 CI/CD → Release 워크플로(`.github/workflows/windows-release.yml`) 및 PyInstaller `--onedir` 스펙(`voxel_frontier.spec`) 구성
+- [ ] 실기기 Windows에서 첫 릴리스 ZIP(`VoxelFrontier.exe`) 실행·한글 폰트·오디오·마우스 피킹 검증
+- [ ] 필요 시 `packaging/icon.ico`, 오픈 라이선스 한글 폰트 내장, Inno Setup 설치파일 또는 GitLab 미러링(`release.assets.links`) 확장
 
 ## 2. 핵심 리스크 및 완화
 | 리스크 | 심각도 | 완화 전략 |
@@ -72,6 +72,6 @@
 | 무한 청크 생성/메싱 프레임 드랍 | 중 | 노출면 컬링 + 인접 청크 `dirty` 전파 + 프레임당 리빌드 `2`청크 제한 + 미니맵 캐싱 |
 | Panda3D 한글 `.ttc` 폰트 로딩 실패 | 중 | 다중 후보 탐색 + 런타임 로드 검증 + `BUILD_GUIDE.md` 안내 |
 | GitLab `python:3.12-slim` X11 공유 라이브러리 누락 가능성 | 중 | `smoke_offscreen`에 `xvfb`/`libgl1`/`libglu1-mesa`/`fonts-noto-cjk` 명시, 실제 러너 첫 실행 시 확인 |
-| GitHub 원격 저장소 기준 CI 미실행 | 하 | 현재 `.gitlab-ci.yml`만 존재(GitLab 미러링 또는 추후 GitHub Actions 추가 권장) |
+| Windows PyInstaller 번들 첫 실행 누락/백신 오탐 | 중 | `--onedir` + `upx=False` + `ursina`/`panda3d`/`gltf`/`direct`/`ko.json` 번들링 + `<runtime_root>/logs/voxel_frontier.log` 기록 (`VF_BUILD_CONSOLE=1` 디버그 지원) |
 | 원격 VM 소프트웨어 OpenGL 지연/실패 | 하 | 헤드리스 코어 테스트와 `xvfb-run --smoke-frames` 분리 검증 |
 | 세이브 손상 및 경로 트래버설 | 하 | 정규식 `slot_id` + 심볼릭 링크 거부 + 파일 단위 `Path.resolve()` + 손상 JSON/변조 필드 검증 + 원자적 `.tmp → replace` |

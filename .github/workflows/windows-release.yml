@@ -1,0 +1,206 @@
+name: Windows Desktop CI/CD & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  test:
+    name: Headless Tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Run pytest suite
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m compileall -q src tests
+          pytest -v --junitxml=report.xml
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-report
+          path: report.xml
+          retention-days: 14
+
+  smoke:
+    name: Offscreen Smoke (Linux)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install system OpenGL/Xvfb and fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgl1 libglib2.0-0 libglu1-mesa fonts-noto-cjk
+          sudo rm -rf /var/lib/apt/lists/*
+
+      - name: Install runtime dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run offscreen smoke test
+        env:
+          PYTHONPATH: src
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          xvfb-run -a -s "-screen 0 1280x720x24" python -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --screenshot ci_smoke.png
+
+      - name: Upload smoke screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-smoke-screenshot
+          path: ci_smoke.png
+          retention-days: 14
+
+  build-windows:
+    name: Build Windows Desktop App (.exe zip)
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install runtime and PyInstaller dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt "pyinstaller>=6.10.0"
+          pip install --no-deps .
+
+      - name: Resolve package version
+        id: version
+        shell: pwsh
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          $pkgVer = python -c "import tomllib, pathlib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version'])"
+          if ($env:REF_TYPE -eq "tag" -and $env:REF_NAME -match '^v\d+\.\d+\.\d+$') {
+            $ver = $env:REF_NAME
+          } else {
+            $ver = "v$pkgVer"
+          }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Resolved release version: $ver (pyproject=$pkgVer)"
+
+      - name: Build PyInstaller bundle (onedir)
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean voxel_frontier.spec
+
+      - name: Verify bundle layout and include legal docs
+        shell: pwsh
+        run: |
+          $outDir = "dist/VoxelFrontier"
+          $exePath = "$outDir/VoxelFrontier.exe"
+          $i18nPath = "$outDir/_internal/voxel_frontier/data/i18n/ko.json"
+          if (-not (Test-Path $exePath)) { throw "Missing executable: $exePath" }
+          if (-not (Test-Path $i18nPath)) { throw "Missing bundled i18n: $i18nPath" }
+          foreach ($doc in @("LICENSE", "README.md", "CHANGELOG.md")) {
+            if (Test-Path $doc) { Copy-Item $doc -Destination $outDir -Force }
+          }
+          $exeSize = (Get-Item $exePath).Length
+          Write-Host "Bundle OK: $exePath ($exeSize bytes)"
+
+      - name: Package portable ZIP and SHA256
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          $zipName = "VoxelFrontier-$env:APP_VERSION-windows-x64.zip"
+          $zipPath = "release-assets/$zipName"
+          Compress-Archive -Path "dist/VoxelFrontier/*" -DestinationPath $zipPath -CompressionLevel Optimal
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zipName" | Out-File -FilePath "$zipPath.sha256" -Encoding ascii
+          Get-ChildItem release-assets
+
+      - name: Upload Windows app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoxelFrontier-windows-x64
+          path: release-assets/*
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: [test, smoke, build-windows]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Windows app artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: VoxelFrontier-windows-x64
+          path: release-assets
+
+      - name: Publish or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Skipping release for non-semver tag: $TAG"
+            exit 0
+          fi
+          ls -lh release-assets
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "Voxel Frontier $TAG" \
+              --notes "Windows x64 portable desktop build for $TAG. Download and extract the ZIP, then run VoxelFrontier.exe. See CHANGELOG.md for release notes." \
+              --verify-tag
+          fi

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 from pathlib import Path
 import sys
 import time
@@ -528,8 +529,45 @@ class VoxelFrontierApp:
                 self.audio.play("skill")
 
 
+def _ensure_stdio_streams() -> None:
+    """PyInstaller 창 모드(console=False)에서 None인 표준 스트림을 devnull로 대체한다."""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+
+
+def _configure_logging(project_root: Path, *, enable_stream: bool | None = None) -> Path | None:
+    """런타임 로그 파일과(가능한 경우) 콘솔 스트림 핸들러를 구성한다."""
+    use_stream = (sys.stderr is not None) if enable_stream is None else (enable_stream and sys.stderr is not None)
+    handlers: list[logging.Handler] = []
+    if use_stream:
+        handlers.append(logging.StreamHandler(sys.stderr))
+    log_path: Path | None = None
+    try:
+        log_dir = project_root / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_path = log_dir / "voxel_frontier.log"
+        handlers.append(logging.FileHandler(log_path, encoding="utf-8"))
+    except OSError:
+        log_path = None
+    if not handlers:
+        handlers.append(logging.NullHandler())
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=handlers,
+        force=True,
+    )
+    return log_path
+
+
 def main(argv: list[str] | None = None) -> int:
-    logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(name)s: %(message)s")
+    has_stderr = sys.stderr is not None
+    if getattr(sys, "frozen", False):
+        _ensure_stdio_streams()
+    project_root = resolve_runtime_root()
+    _configure_logging(project_root, enable_stream=has_stderr)
     parser = argparse.ArgumentParser(description="Voxel Frontier 2.5D Voxel Action RPG")
     parser.add_argument("--smoke-frames", type=int, default=0, help="지정 프레임 수 실행 후 종료")
     parser.add_argument("--auto-start", action="store_true", help="타이틀을 건너뛰고 즉시 월드 생성 진입")
@@ -537,14 +575,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--demo-phase23", action="store_true", help="Phase 2~3 요소 시각 검증용 쇼케이스 배치")
     args = parser.parse_args(argv)
 
-    project_root = resolve_runtime_root()
-    shot = Path(args.screenshot) if args.screenshot else None
-    app = VoxelFrontierApp(
-        project_root=project_root,
-        smoke_frames=args.smoke_frames,
-        auto_start=args.auto_start,
-        screenshot_path=shot,
-        demo_phase23=args.demo_phase23,
-    )
-    app.run()
-    return 0
+    try:
+        shot = Path(args.screenshot) if args.screenshot else None
+        app = VoxelFrontierApp(
+            project_root=project_root,
+            smoke_frames=args.smoke_frames,
+            auto_start=args.auto_start,
+            screenshot_path=shot,
+            demo_phase23=args.demo_phase23,
+        )
+        app.run()
+        return 0
+    except Exception:
+        logger.exception("복셀 프론티어 실행 중 치명적 오류가 발생했습니다.")
+        raise
+

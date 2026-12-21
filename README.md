@@ -70,12 +70,17 @@ PYTHONPATH=src pytest -v
 python3 -m pip wheel --no-deps -w dist .
 ```
 
+### Windows 데스크톱 앱 CI/CD → Release
+- `.github/workflows/windows-release.yml` + `voxel_frontier.spec`(PyInstaller `--onedir`)가 `main` 푸시·수동 실행 시 `VoxelFrontier-<version>-windows-x64.zip` 아티팩트를 생성하고, `vX.Y.Z` 태그 푸시 시 GitHub Release를 자동 발행합니다.
+- 다운로드한 ZIP 압축을 해제한 뒤 `VoxelFrontier.exe`를 실행하면 됩니다. 상세 절차는 [BUILD_GUIDE.md](BUILD_GUIDE.md)를 참고하세요.
+
 ## 문서 구성 (`GHack/` D3D 기준)
 - [spec.md](spec.md) — 마스터 명세서, 타입 계약, 수식, 실데이터 기준표
 - [designs.md](designs.md) — UI/UX, 화면 흐름, 토큰, CTA, 이벤트 매핑
 - [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) — 핵심 기술 의사결정 기록 (ADR-001~009)
-- [BUILD_GUIDE.md](BUILD_GUIDE.md) — 설치, 실행, 패키징, GitLab CI/CD 가이드
-- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, Turn 1 감사 보완, 검증 게이트
+- [BUILD_GUIDE.md](BUILD_GUIDE.md) — 설치, 실행, 패키징, Windows/GitLab CI/CD 가이드
+- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, 감사 보완, 검증 게이트
 - [CHANGELOG.md](CHANGELOG.md) — 변경 이력
 - [IMPLEMENTATION_SUMMARY.md](IMPLEMENTATION_SUMMARY.md) — 구현 요약 및 검증 증거
-- [docs/audit/audit_report_1.md](docs/audit/audit_report_1.md) — Turn 1 독립 감사 리포트
+- [docs/audit/audit_report_1.md](docs/audit/audit_report_1.md) — Turn 1 독립 감사 리포트 (`HOLD`)
+- [docs/audit/audit_report_2.md](docs/audit/audit_report_2.md) — Turn 2 재감사 리포트 (`PASS`)

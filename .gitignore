@@ -7,4 +7,6 @@ saves/
 .venv/
 dist/
 build/
+release-assets/
+logs/
 *.tmp

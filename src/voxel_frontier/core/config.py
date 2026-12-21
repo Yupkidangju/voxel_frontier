@@ -29,9 +29,10 @@ def resolve_runtime_root(override: Path | str | None = None) -> Path:
     if env_home:
         return Path(env_home).expanduser().resolve()
 
-    repo_root = Path(__file__).resolve().parents[3]
-    if (repo_root / "spec.md").is_file():
-        return repo_root
+    if not getattr(sys, "frozen", False):
+        repo_root = Path(__file__).resolve().parents[3]
+        if (repo_root / "spec.md").is_file():
+            return repo_root
 
     if sys.platform == "win32":
         local_app = os.environ.get("LOCALAPPDATA", "").strip()
