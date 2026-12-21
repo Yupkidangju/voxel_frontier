@@ -1,0 +1,69 @@
+stages:
+  - test
+  - smoke
+  - build
+  - release
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  PYTHONPATH: "$CI_PROJECT_DIR/src"
+
+cache:
+  key: "py312-deps"
+  paths:
+    - .cache/pip
+
+test_headless:
+  stage: test
+  image: python:3.12-slim
+  before_script:
+    - python -m pip install --upgrade pip
+    - pip install -r requirements.txt
+  script:
+    - pytest -v --junitxml=report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: report.xml
+    paths:
+      - report.xml
+
+smoke_offscreen:
+  stage: smoke
+  image: python:3.12-slim
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends xvfb libgl1 libglib2.0-0 libglu1-mesa fonts-noto-cjk && rm -rf /var/lib/apt/lists/*
+    - pip install -r requirements.txt
+  script:
+    - xvfb-run -a -s "-screen 0 1280x720x24" env LIBGL_ALWAYS_SOFTWARE=1 python -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --screenshot ci_smoke.png
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - ci_smoke.png
+
+build_package:
+  stage: build
+  image: python:3.12-slim
+  before_script:
+    - pip install --upgrade pip build
+  script:
+    - python -m build
+  artifacts:
+    expire_in: 30 days
+    paths:
+      - dist/
+
+release_tag:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  needs:
+    - job: build_package
+      artifacts: true
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
+  script:
+    - echo "Creating GitLab release for $CI_COMMIT_TAG"
+  release:
+    tag_name: "$CI_COMMIT_TAG"
+    description: "Voxel Frontier release $CI_COMMIT_TAG (see CHANGELOG.md)"

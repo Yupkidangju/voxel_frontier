@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voxel-frontier"
+version = "0.4.0"
+description = "2.5D quarter-view voxel hack-and-slash survival game built with Ursina/Panda3D"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "ursina>=7.0.0",
+    "panda3d>=1.10.14",
+    "numpy>=1.26.0",
+    "pillow>=10.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+voxel-frontier = "voxel_frontier.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+voxel_frontier = ["data/i18n/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

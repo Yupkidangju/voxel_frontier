@@ -1,0 +1,230 @@
+"""인벤토리(27칸)·핫바(9칸)·장비(3칸)·보관함(18칸) 관리.
+
+Spec: spec.md §10, §12
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+from voxel_frontier.core.types import CHEST_SIZE, HOTBAR_SIZE, INVENTORY_SIZE, ItemStack
+from voxel_frontier.data.catalog import ITEMS, STARTER_HOTBAR
+
+
+class InventoryState:
+    def __init__(self) -> None:
+        self.hotbar: list[ItemStack | None] = [None] * HOTBAR_SIZE
+        self.backpack: list[ItemStack | None] = [None] * INVENTORY_SIZE
+        # 장착 슬롯: weapon | tool | armor
+        self.equipment: dict[str, ItemStack | None] = {
+            "weapon": None,
+            "tool": None,
+            "armor": None,
+        }
+
+    def fill_starter_kit(self) -> None:
+        for i, (item_id, qty) in enumerate(STARTER_HOTBAR):
+            if i < HOTBAR_SIZE:
+                self.hotbar[i] = ItemStack(item_id, qty)
+
+    def _all_storage_lists(self) -> tuple[list[ItemStack | None], list[ItemStack | None]]:
+        return self.hotbar, self.backpack
+
+    def count_item(self, item_id: str) -> int:
+        total = 0
+        for slot in self.hotbar:
+            if slot and slot.item_id == item_id:
+                total += slot.quantity
+        for slot in self.backpack:
+            if slot and slot.item_id == item_id:
+                total += slot.quantity
+        return total
+
+    def add_item(self, item_id: str, quantity: int) -> int:
+        """인벤토리에 추가하고 넣지 못한 잔여 수량을 반환한다."""
+        if item_id not in ITEMS or quantity <= 0:
+            return quantity
+        max_stack = ITEMS[item_id].max_stack
+        remaining = quantity
+
+        # 1) 기존 스택 채우기 (핫바 우선)
+        for container in self._all_storage_lists():
+            for slot in container:
+                if remaining <= 0:
+                    return 0
+                if slot and slot.item_id == item_id and slot.quantity < max_stack:
+                    add = min(remaining, max_stack - slot.quantity)
+                    slot.quantity += add
+                    remaining -= add
+
+        # 2) 빈 슬롯 채우기 (핫바 우선)
+        for container in self._all_storage_lists():
+            for i, slot in enumerate(container):
+                if remaining <= 0:
+                    return 0
+                if slot is None:
+                    add = min(remaining, max_stack)
+                    container[i] = ItemStack(item_id, add)
+                    remaining -= add
+
+        return remaining
+
+    def remove_item(self, item_id: str, quantity: int) -> bool:
+        if self.count_item(item_id) < quantity:
+            return False
+        remaining = quantity
+        for container in self._all_storage_lists():
+            for i, slot in enumerate(container):
+                if remaining <= 0:
+                    return True
+                if slot and slot.item_id == item_id:
+                    take = min(remaining, slot.quantity)
+                    slot.quantity -= take
+                    remaining -= take
+                    if slot.quantity <= 0:
+                        container[i] = None
+        return remaining == 0
+
+    def consume_slot(self, container_name: str, index: int, qty: int = 1) -> bool:
+        container = self.hotbar if container_name == "hotbar" else self.backpack
+        if not (0 <= index < len(container)):
+            return False
+        slot = container[index]
+        if slot is None or slot.quantity < qty:
+            return False
+        slot.quantity -= qty
+        if slot.quantity <= 0:
+            container[index] = None
+        return True
+
+    def swap_or_equip(self, source_container: str, index: int, target_container: str | None = None, target_index: int | None = None) -> bool:
+        src = self.hotbar if source_container == "hotbar" else self.backpack
+        if not (0 <= index < len(src)):
+            return False
+        item = src[index]
+        if target_container is not None and target_index is not None:
+            dst = self.hotbar if target_container == "hotbar" else self.backpack
+            if not (0 <= target_index < len(dst)):
+                return False
+            src[index], dst[target_index] = dst[target_index], src[index]
+            return True
+
+        if item is None:
+            return False
+        idef = ITEMS.get(item.item_id)
+        if idef is None:
+            return False
+        # 방어구/도구/무기 클릭 시 장착 슬롯과 교체
+        equip_slot: str | None = None
+        if idef.kind == "armor":
+            equip_slot = "armor"
+        elif idef.kind == "tool_pickaxe":
+            equip_slot = "tool"
+        elif idef.kind.startswith("weapon_"):
+            equip_slot = "weapon"
+
+        if equip_slot is not None and source_container == "backpack":
+            prev = self.equipment[equip_slot]
+            self.equipment[equip_slot] = item
+            src[index] = prev
+            return True
+
+        # 핫바 ↔ 백팩 자동 이동
+        dst_list = self.backpack if source_container == "hotbar" else self.hotbar
+        for i, dslot in enumerate(dst_list):
+            if dslot is None:
+                dst_list[i] = item
+                src[index] = None
+                return True
+        return False
+
+    def extract_death_drop(self, ratio: float = 0.35) -> list[ItemStack]:
+        """소프트코어 사망 페널티: 장착 슬롯 제외 스택 가능 자원의 일부를 추출."""
+        dropped: list[ItemStack] = []
+        drop_kinds = {"resource", "block", "food"}
+        for container in self._all_storage_lists():
+            for i, slot in enumerate(container):
+                if slot is None:
+                    continue
+                idef = ITEMS.get(slot.item_id)
+                if idef is None or idef.kind not in drop_kinds:
+                    continue
+                if slot.quantity < 2:
+                    continue
+                drop_qty = max(1, math.floor(slot.quantity * ratio))
+                slot.quantity -= drop_qty
+                dropped.append(ItemStack(slot.item_id, drop_qty))
+                if slot.quantity <= 0:
+                    container[i] = None
+        return dropped
+
+    def armor_defense(self) -> int:
+        armor = self.equipment.get("armor")
+        if not armor:
+            return 0
+        idef = ITEMS.get(armor.item_id)
+        return idef.defense if idef else 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "hotbar": [s.to_dict() if s else None for s in self.hotbar],
+            "backpack": [s.to_dict() if s else None for s in self.backpack],
+            "equipment": {k: (v.to_dict() if v else None) for k, v in self.equipment.items()},
+        }
+
+    @staticmethod
+    def from_dict(data: dict[str, Any]) -> InventoryState:
+        inv = InventoryState()
+        for i, raw in enumerate(data.get("hotbar", [])[:HOTBAR_SIZE]):
+            inv.hotbar[i] = ItemStack.from_dict(raw)
+        for i, raw in enumerate(data.get("backpack", [])[:INVENTORY_SIZE]):
+            inv.backpack[i] = ItemStack.from_dict(raw)
+        eq = data.get("equipment", {})
+        for key in ("weapon", "tool", "armor"):
+            inv.equipment[key] = ItemStack.from_dict(eq.get(key))
+        return inv
+
+
+def make_empty_chest() -> list[ItemStack | None]:
+    return [None] * CHEST_SIZE
+
+
+def transfer_to_chest(inv: InventoryState, container_name: str, slot_idx: int, chest: list[ItemStack | None]) -> bool:
+    src = inv.hotbar if container_name == "hotbar" else inv.backpack
+    if not (0 <= slot_idx < len(src)):
+        return False
+    stack = src[slot_idx]
+    if stack is None:
+        return False
+    max_stack = ITEMS[stack.item_id].max_stack
+    for cs in chest:
+        if cs and cs.item_id == stack.item_id and cs.quantity < max_stack:
+            add = min(stack.quantity, max_stack - cs.quantity)
+            cs.quantity += add
+            stack.quantity -= add
+            if stack.quantity <= 0:
+                src[slot_idx] = None
+                return True
+    for i, cs in enumerate(chest):
+        if cs is None:
+            chest[i] = ItemStack(stack.item_id, stack.quantity)
+            src[slot_idx] = None
+            return True
+    return False
+
+
+def transfer_from_chest(chest: list[ItemStack | None], chest_idx: int, inv: InventoryState) -> bool:
+    if not (0 <= chest_idx < len(chest)):
+        return False
+    stack = chest[chest_idx]
+    if stack is None:
+        return False
+    leftover = inv.add_item(stack.item_id, stack.quantity)
+    if leftover == stack.quantity:
+        return False
+    if leftover <= 0:
+        chest[chest_idx] = None
+    else:
+        stack.quantity = leftover
+    return True
