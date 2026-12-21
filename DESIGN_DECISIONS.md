@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 설계 의사결정 기록 (`DESIGN_DECISIONS.md`)
 
-> 문서 버전: `0.1.0` | 기준 문서: `spec.md`
+> 문서 버전: `0.4.0` | 기준 문서: `spec.md`
 
 ---
 
@@ -54,3 +54,12 @@
   2. 장비 강화 수치(`+0~+5`)는 `ItemStack` 구조를 깨뜨리지 않고 `PlayerState.gear_upgrades` 맵(`weapon`/`tool`/`armor`)에 저장해 기존 세이브 호환성을 100% 유지한다.
   3. `.gitlab-ci.yml`에 `test` → `smoke`(`xvfb-run`) → `build` → `release`(`v*` 태그) 4단계를 정의한다.
 - **결과**: 리로드 시 보물 무한 복사 버그가 없으며, 장비 교체 시에도 강화 숙련이 유지되어 핵&슬래시 성장 쾌적도가 높아지고, GitLab push 즉시 CI/CD 릴리스가 가능하다.
+
+## ADR-009: Turn 1 독립 감사 보완 (직교 레이·보안 경계·경로 중앙화·의존성 경량화)
+- **맥락**: Turn 1 독립 감사(`docs/audit/audit_report_1.md`)에서 직교 카메라 수평 `aspect_ratio` 이중 곱셈, 심볼릭 링크/손상 JSON 미방어, 미사용 `numpy` 선언 및 `cwd` 경로 의존, 모닥불 즉시 회복 악용, 사망 드랍 범위 모호성이 지적되었다.
+- **결정**:
+  1. 직교 마우스 레이 원점 계산을 `core/math_utils.py:compute_ortho_ray_origin()` 순수 함수로 분리해 `mouse.x * fov`만 곱한다.
+  2. `SaveStore`의 디렉터리·파일 모든 연산에서 심볼릭 링크를 거부하고 `_safe_slot_file()`로 경계를 검증하며, 손상/변조 JSON은 예외를 포착해 안전 복구(`None`)하고 `_restore_snapshot()`/`ensure_chunk()`에서 카탈로그 ID·범위·유한 좌표를 검증한다.
+  3. 미사용 `numpy`를 제거하고 `requirements.txt`(런타임)와 `requirements-dev.txt`(`pytest`)를 분리하며, `core/config.py:resolve_runtime_root()`로 `VOXEL_FRONTIER_HOME` → 개발 루트 → OS 사용자 데이터 경로 순 해석을 중앙화한다.
+  4. 모닥불 `F` 상호작용의 즉시 `+20 HP` 회복은 최초 활성화 1회로 제한하고, 사망 35% 드랍 대상은 `resource`/`block`/`food`(`qty >= 2`)로 `spec.md`에 명문화한다. 방어 포탑 피해(`18`)는 고정 피해로 명시한다.
+- **결과**: 데스크톱 에임/채굴/보관함/보안 경계가 일치하고, 패키징 설치 실행 시 읽기 전용 CWD에서도 안전하게 동작한다.

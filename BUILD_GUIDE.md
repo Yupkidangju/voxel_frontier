@@ -13,8 +13,10 @@
 
 ## 2. 설치 절차
 ```bash
-cd /home/antigravity/voxel_frontier
+# 저장소 루트 디렉터리에서 실행
 python3 -m pip install -r requirements.txt
+# 테스트/개발 환경
+python3 -m pip install -r requirements-dev.txt
 ```
 또는 패키지 편집 가능 모드 설치:
 ```bash
@@ -23,27 +25,31 @@ python3 -m pip install -e ".[dev]"
 
 ## 3. 진입점 및 런타임 경로
 - 진입점 모듈: `src/voxel_frontier/__main__.py` → `voxel_frontier.app.main()`
-- 세이브 경로: `./saves/<slot_id>/` (`meta.json`, `player.json`, `world_delta.json`, 스키마 `v3`)
-- 생성 캐시 경로: `./.cache/audio/*.wav`, `./.cache/voxel_atlas.png`
+- 런타임 루트 결정 순서 (`core/config.py:resolve_runtime_root()`):
+  1. `VOXEL_FRONTIER_HOME` 환경변수 지정 경로
+  2. 개발 체크아웃 루트 (`spec.md` 존재 시)
+  3. 휠 설치형 실행 시 OS 사용자 데이터 디렉터리 (`%LOCALAPPDATA%/voxel_frontier`, `~/Library/Application Support/voxel_frontier`, `$XDG_DATA_HOME/voxel_frontier` 또는 `~/.local/share/voxel_frontier`)
+- 세이브 경로: `<runtime_root>/saves/<slot_id>/` (`meta.json`, `player.json`, `world_delta.json`, 스키마 `v3`)
+- 생성 캐시 경로: `<runtime_root>/.cache/audio/*.wav`, `<runtime_root>/.cache/voxel_atlas.png`
 
 ## 4. 실행 명령
 ### 일반 데스크톱 실행
 ```bash
 PYTHONPATH=src python3 -m voxel_frontier
 ```
-(편집 가능 설치 시: `python3 -m voxel_frontier`)
+(편집 가능/휠 설치 시: `voxel-frontier` 또는 `python3 -m voxel_frontier`)
 
 ### 원격/헤드리스 오프스크린 스모크 실행 (Linux)
 ```bash
-xvfb-run -a -s "-screen 0 1280x720x24" env PYTHONPATH=src LIBGL_ALWAYS_SOFTWARE=1 python3 -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --screenshot /tmp/vf_phase4.png
+xvfb-run -a -s "-screen 0 1280x720x24" env PYTHONPATH=src LIBGL_ALWAYS_SOFTWARE=1 python3 -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --screenshot /tmp/vf_smoke.png
 ```
 
 ### 단위/통합 테스트 실행
 ```bash
-PYTHONPATH=src pytest -q
+PYTHONPATH=src pytest -v
 ```
 
-## 5. 로컬 패키징 및 GitLab CI/CD 릴리스
+## 5. 로컬 패키징 및 CI/CD 릴리스
 ### 로컬 휠 빌드
 ```bash
 python3 -m pip wheel --no-deps -w dist .
@@ -54,17 +60,15 @@ python3 -m build --outdir dist
 생성된 `dist/voxel_frontier-<version>-py3-none-any.whl`에 `voxel_frontier/data/i18n/ko.json`이 포함됩니다(`pyproject.toml` `[tool.setuptools.package-data]`).
 
 ### GitLab CI/CD 파이프라인 (`.gitlab-ci.yml`)
-1. `test_headless` (`test`): `pytest -v --junitxml=report.xml` 실행 및 JUnit 리포트 아티팩트 업로드.
+1. `test_headless` (`test`): `requirements-dev.txt` 설치 후 `pytest -v --junitxml=report.xml` 실행 및 JUnit 리포트 아티팩트 업로드.
 2. `smoke_offscreen` (`smoke`): `xvfb` + `fonts-noto-cjk` 설치 후 `--demo-phase23` 오프스크린 렌더링 및 `ci_smoke.png` 아티팩트 보관(14일).
 3. `build_package` (`build`): `python -m build`로 `dist/` 아티팩트 생성(30일).
 4. `release_tag` (`release`): 시맨틱 버전 태그(`vX.Y.Z`) 푸시 시 `release-cli`로 GitLab Release 자동 생성.
 
 ```bash
-# GitLab 원격 저장소 등록 후 릴리스 태그 푸시 예시
-git init && git add . && git commit -m "chore: initial v0.4.0 release"
+# 현재 저장소는 GitHub(origin)에 연결되어 있으며, GitLab 미러링 시 아래처럼 태그 푸시 가능
 git tag v0.4.0
-git remote add origin <your-gitlab-repo-url>
-git push -u origin main --tags
+git push gitlab main --tags
 ```
 
 ## 6. 환경별 주의 사항

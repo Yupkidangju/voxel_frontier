@@ -14,9 +14,10 @@ import time
 from ursina import Entity, Ursina, Vec3 as UVec3, application, camera, held_keys, mouse, window
 
 from voxel_frontier.audio.synth import ensure_audio_assets
-from voxel_frontier.core.math_utils import lerp
+from voxel_frontier.core.config import resolve_runtime_root
+from voxel_frontier.core.math_utils import compute_ortho_ray_origin, lerp
 from voxel_frontier.core.types import GameMode, InputState, Vec3, WorldMeta
-from voxel_frontier.data.catalog import tr
+from voxel_frontier.data.catalog import ITEMS, tr
 from voxel_frontier.game.save_store import SaveStore
 from voxel_frontier.game.simulation import SimulationEngine
 from voxel_frontier.render.atlas import ensure_voxel_atlas
@@ -101,6 +102,7 @@ class VoxelFrontierApp:
             on_waypoint_teleport=self.teleport_waypoint,
             on_upgrade_gear=self.upgrade_gear,
             on_toggle_mute=self.audio.toggle_mute,
+            on_unequip=self.handle_unequip,
         )
 
         # 단발 입력 버퍼
@@ -138,6 +140,7 @@ class VoxelFrontierApp:
         self.audio.play("ui_click")
         loaded = self.save_store.load_world(slot_id)
         if loaded is None:
+            self.hud.show_toast(tr("toast.load_failed"))
             return
         self._enter_world(loaded[0], loaded[1])
 
@@ -207,8 +210,8 @@ class VoxelFrontierApp:
         res = self.sim.upgrade_gear(slot_key)
         if res.ok:
             self.audio.play("levelup")
-            slot_names = {"weapon": "무기", "tool": "도구", "armor": "갑옷"}
-            self.hud.show_toast(tr("toast.upgrade_done", slot=slot_names.get(slot_key, slot_key), lv=res.data["level"]))
+            slot_label = tr(f"label.eq_{slot_key}") if slot_key in ("weapon", "tool", "armor") else slot_key
+            self.hud.show_toast(tr("toast.upgrade_done", slot=slot_label, lv=res.data["level"]))
             self.hud.show_inventory(self.sim)
         else:
             self.hud.show_toast(tr(res.reason))
@@ -216,6 +219,15 @@ class VoxelFrontierApp:
     def select_hotbar(self, index: int) -> None:
         if self.sim is not None:
             self.sim.select_hotbar(index)
+
+    def handle_unequip(self, slot_key: str) -> None:
+        if self.sim is None:
+            return
+        if self.sim.inventory.unequip(slot_key):
+            self.audio.play("ui_click")
+        else:
+            self.hud.show_toast(tr("toast.inv_full"))
+        self.hud.show_inventory(self.sim)
 
     def handle_inv_click(self, container: str, index: int) -> None:
         if self.sim is None:
@@ -322,14 +334,36 @@ class VoxelFrontierApp:
     def _compute_mouse_aim_and_target(self) -> tuple[float, float, tuple[int, int, int] | None, tuple[int, int, int] | None]:
         assert self.sim is not None
         p = self.sim.player.pos
-        # 직교 카메라에서 마우스 스크린 좌표 -> 광선 원점/방향 계산
+        # 직교 카메라에서 마우스 UI 좌표 -> 광선 원점/방향 계산 (aspect_ratio 이중 곱셈 제거)
         mx, my = float(mouse.x), float(mouse.y)
         try:
-            origin_np = camera.world_position + camera.right * (mx * camera.fov * window.aspect_ratio) + camera.up * (my * camera.fov)
+            cam_pos = camera.world_position
+            cam_right = camera.right
+            cam_up = camera.up
+            orig_t = compute_ortho_ray_origin(
+                (float(cam_pos.x), float(cam_pos.y), float(cam_pos.z)),
+                (float(cam_right.x), float(cam_right.y), float(cam_right.z)),
+                (float(cam_up.x), float(cam_up.y), float(cam_up.z)),
+                mx,
+                my,
+                float(camera.fov),
+            )
             dir_np = camera.forward
-            ray_orig = Vec3(float(origin_np.x), float(origin_np.y), float(origin_np.z))
+            ray_orig = Vec3(orig_t[0], orig_t[1], orig_t[2])
             ray_dir = Vec3(float(dir_np.x), float(dir_np.y), float(dir_np.z))
-            hit = raycast_voxel(ray_orig, ray_dir, max_dist=140.0, world=self.sim.world, include_non_solid=True)
+            extra_targets = set(self.sim.structures.keys()) | set(self.sim.crops.keys())
+            active = self.sim.active_item_stack()
+            idef = ITEMS.get(active.item_id) if active else None
+            include_water = bool(idef and (idef.place_vehicle == "rowboat" or idef.kind == "tool_fishing"))
+            hit = raycast_voxel(
+                ray_orig,
+                ray_dir,
+                max_dist=140.0,
+                world=self.sim.world,
+                include_non_solid=True,
+                extra_targets=extra_targets,
+                include_water=include_water,
+            )
             if hit is not None:
                 ax = (hit.block_pos[0] + 0.5) - p.x
                 az = (hit.block_pos[2] + 0.5) - p.z
@@ -476,7 +510,7 @@ class VoxelFrontierApp:
                 self.audio.play("turret_shot", volume_scale=0.65)
             elif k == "raid_start":
                 self.audio.play("raid_horn")
-            elif k in ("fishing_cast", "vehicle_toggle"):
+            elif k in ("fishing_cast", "vehicle_toggle", "door_toggle"):
                 self.audio.play("ui_click")
             elif k in ("fishing_bite", "fishing_catch", "crop_harvest"):
                 self.audio.play("pickup")
@@ -501,10 +535,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--demo-phase23", action="store_true", help="Phase 2~3 요소 시각 검증용 쇼케이스 배치")
     args = parser.parse_args(argv)
 
-    project_root = Path(__file__).resolve().parents[2]
-    if not (project_root / "spec.md").exists():
-        project_root = Path.cwd()
-
+    project_root = resolve_runtime_root()
     shot = Path(args.screenshot) if args.screenshot else None
     app = VoxelFrontierApp(
         project_root=project_root,

@@ -106,9 +106,11 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
                 wx = base_x + lx
 
                 if bid == BlockId.WATER:
-                    # 위가 공기일 때만 반투명 수면 생성
+                    top_y = y + 0.84
+                    w_uvs = _tile_uv(BLOCKS[BlockId.WATER].atlas_top)
+                    w_col = (0.22, 0.65, 0.88, 0.72)
+                    # 위가 공기일 때 반투명 수면 생성
                     if get_block_fast(wx, y + 1, wz) == BlockId.AIR:
-                        top_y = y + 0.84
                         idx = len(water.vertices)
                         water.vertices.extend((
                             (lx, top_y, lz + 1),
@@ -117,10 +119,26 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
                             (lx, top_y, lz),
                         ))
                         water.normals.extend(((0.0, 1.0, 0.0),) * 4)
-                        water.uvs.extend(_tile_uv(BLOCKS[BlockId.WATER].atlas_top))
-                        water.colors.extend(((0.22, 0.65, 0.88, 0.72),) * 4)
+                        water.uvs.extend(w_uvs)
+                        water.colors.extend((w_col,) * 4)
                         water.triangles.append((idx, idx + 1, idx + 2))
                         water.triangles.append((idx, idx + 2, idx + 3))
+                    # 인접 공기 방향 측면 생성 (굴착 시 빈 공간 노출 방지)
+                    side_defs = (
+                        ((1, 0, 0), ((lx + 1, y, lz + 1), (lx + 1, y, lz), (lx + 1, top_y, lz), (lx + 1, top_y, lz + 1))),
+                        ((-1, 0, 0), ((lx, y, lz), (lx, y, lz + 1), (lx, top_y, lz + 1), (lx, top_y, lz))),
+                        ((0, 0, 1), ((lx, y, lz + 1), (lx + 1, y, lz + 1), (lx + 1, top_y, lz + 1), (lx, top_y, lz + 1))),
+                        ((0, 0, -1), ((lx + 1, y, lz), (lx, y, lz), (lx, top_y, lz), (lx + 1, top_y, lz))),
+                    )
+                    for (snx, sny, snz), verts in side_defs:
+                        if get_block_fast(wx + snx, y + sny, wz + snz) == BlockId.AIR:
+                            idx = len(water.vertices)
+                            water.vertices.extend(verts)
+                            water.normals.extend(((float(snx), float(sny), float(snz)),) * 4)
+                            water.uvs.extend(w_uvs)
+                            water.colors.extend(((0.18, 0.56, 0.80, 0.72),) * 4)
+                            water.triangles.append((idx, idx + 1, idx + 2))
+                            water.triangles.append((idx, idx + 2, idx + 3))
                     continue
 
                 if bid in (BlockId.FLOWER_PATCH, BlockId.BERRY_BUSH):

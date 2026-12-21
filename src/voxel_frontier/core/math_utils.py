@@ -5,6 +5,7 @@ Spec: spec.md §6 시드 기반 결정론적 월드 생성
 
 from __future__ import annotations
 
+import hashlib
 import math
 
 
@@ -26,6 +27,34 @@ def floor_div_mod(coord: int, size: int) -> tuple[int, int]:
     chunk = math.floor(coord / size)
     local = coord - chunk * size
     return chunk, local
+
+
+def deterministic_seed(raw_seed: str) -> int:
+    """문자열 시드를 프로세스·OS와 무관한 결정론적 정수 시드([0, 999998])로 변환한다."""
+    digest = hashlib.blake2b(raw_seed.encode("utf-8"), digest_size=4).digest()
+    return int.from_bytes(digest, "big") % 999_999
+
+
+def compute_ortho_ray_origin(
+    cam_pos: tuple[float, float, float],
+    cam_right: tuple[float, float, float],
+    cam_up: tuple[float, float, float],
+    mouse_x: float,
+    mouse_y: float,
+    fov: float,
+) -> tuple[float, float, float]:
+    """직교 카메라 마우스 레이 원점을 계산한다.
+
+    Ursina mouse.x는 이미 window.aspect_ratio가 곱해진 UI 좌표계([-0.5*aspect, +0.5*aspect])이므로
+    aspect_ratio를 중복 곱하지 않는다.
+    """
+    sx = mouse_x * fov
+    sy = mouse_y * fov
+    return (
+        cam_pos[0] + cam_right[0] * sx + cam_up[0] * sy,
+        cam_pos[1] + cam_right[1] * sx + cam_up[1] * sy,
+        cam_pos[2] + cam_right[2] * sx + cam_up[2] * sy,
+    )
 
 
 def hash2i(x: int, z: int, seed: int) -> int:

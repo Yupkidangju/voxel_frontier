@@ -10,6 +10,7 @@ from typing import Callable
 from PIL import Image, ImageDraw
 from ursina import Button, Entity, InputField, Text, Texture, camera, color, destroy
 
+from voxel_frontier.core.math_utils import deterministic_seed
 from voxel_frontier.core.types import BiomeId, CHEST_SIZE, GameMode, HOTBAR_SIZE, INVENTORY_SIZE, WorldMeta
 from voxel_frontier.data.catalog import BIOMES, ITEMS, RECIPES, SKILLS, tr
 from voxel_frontier.game.crafting import can_craft
@@ -64,6 +65,7 @@ class HudController:
         on_waypoint_teleport: Callable[[str], None] | None = None,
         on_upgrade_gear: Callable[[str], None] | None = None,
         on_toggle_mute: Callable[[], bool] | None = None,
+        on_unequip: Callable[[str], None] | None = None,
     ) -> None:
         self.on_start_menu = on_start_menu
         self.on_quit = on_quit
@@ -81,6 +83,7 @@ class HudController:
         self.on_waypoint_teleport = on_waypoint_teleport
         self.on_upgrade_gear = on_upgrade_gear
         self.on_toggle_mute = on_toggle_mute
+        self.on_unequip = on_unequip
         self._is_muted = False
 
         self.root = Entity(parent=camera.ui)
@@ -107,6 +110,8 @@ class HudController:
         self._minimap_expanded = False
         self._minimap_timer = 0.0
         self._minimap_img = Image.new("RGBA", (32, 32), (22, 27, 38, 255))
+        self._minimap_base_img: Image.Image | None = None
+        self._minimap_cache_key: tuple[int, int, int] | None = None
         self._minimap_tex = Texture(self._minimap_img)
 
         self._hurt_flash = Entity(
@@ -207,7 +212,7 @@ class HudController:
         for i, (sid, key_lbl) in enumerate(skill_keys):
             x = -0.14 + i * 0.14
             bg = Entity(parent=self.play_root, model="quad", scale=(0.128, 0.042), position=(x, -0.275, 0.005), color=BG_PANEL_DARK)
-            lbl = Text(parent=self.play_root, text=f"[{key_lbl}] {_short_name(tr(SKILLS[sid].name_key), 4)}", position=(x, -0.275, 0.0), origin=(0, 0), scale=0.70, color=TEXT_PRIMARY)
+            lbl = Text(parent=self.play_root, text=f"[{key_lbl}] {_short_name(tr(SKILLS[sid].name_key), 5)}", position=(x, -0.275, 0.0), origin=(0, 0), scale=0.68, color=TEXT_PRIMARY)
             self._skill_btns.append((sid, bg, lbl))
 
         # 핫바 9슬롯
@@ -253,7 +258,7 @@ class HudController:
             _make_panel(self.screen_root, (0.62, 0.085), (-0.23, y), bg=BG_PANEL_DARK)
             Text(
                 parent=self.screen_root,
-                text=f"{meta.world_name}  ({meta.day_number}일차 | 시드 {meta.seed})",
+                text=tr("label.world_row_meta", name=meta.world_name, day=meta.day_number, seed=meta.seed),
                 position=(-0.52, y + 0.014),
                 scale=0.82,
                 color=TEXT_PRIMARY,
@@ -293,7 +298,7 @@ class HudController:
                 try:
                     seed_val = int(raw_seed)
                 except ValueError:
-                    seed_val = abs(hash(raw_seed)) % 999999
+                    seed_val = deterministic_seed(raw_seed)
             self.on_create_world(name_field.text.strip() or "모험의 들판", seed_val)
 
         Button(parent=self.screen_root, text=tr("btn.create_world"), scale=(0.30, 0.065), position=(0.34, -0.145), color=ACCENT_CRAFT, text_color=TEXT_PRIMARY, on_click=_submit)
@@ -350,18 +355,28 @@ class HudController:
         Text(parent=self.modal_root, text=tr("label.inventory"), position=(-0.62, 0.36), scale=1.15, color=BORDER_GOLD)
         Button(parent=self.modal_root, text="X", scale=(0.055, 0.05), position=(0.63, 0.36), color=ACCENT_DANGER, text_color=TEXT_PRIMARY, on_click=self.on_resume)
 
-        # 장비 슬롯 3칸 + 강화 버튼 (+0~+5)
-        eq_labels = (("weapon", "무기"), ("tool", "도구"), ("armor", "갑옷"))
-        for i, (ek, elbl) in enumerate(eq_labels):
+        # 장비 슬롯 3칸 (클릭 시 해제) + 강화 버튼 (+0~+5)
+        eq_keys = ("weapon", "tool", "armor")
+        for i, ek in enumerate(eq_keys):
+            elbl = tr(f"label.eq_{ek}")
             st = sim.inventory.equipment.get(ek)
             up_lv = sim.player.gear_upgrades.get(ek, 0)
-            name = tr(ITEMS[st.item_id].name_key) if st else "기본"
-            Text(parent=self.modal_root, text=f"{elbl}+{up_lv}: {name}", position=(-0.62 + i * 0.215, 0.305), scale=0.70, color=TEXT_PRIMARY)
+            name = tr(ITEMS[st.item_id].name_key) if st and st.item_id in ITEMS else tr("label.eq_default")
+            Button(
+                parent=self.modal_root,
+                text=f"{elbl}+{up_lv}: {_short_name(name, 4)}",
+                scale=(0.195, 0.038),
+                position=(-0.53 + i * 0.215, 0.305),
+                color=hex_color(ITEMS[st.item_id].color_hex, 0.35) if (st and st.item_id in ITEMS) else BG_PANEL_DARK,
+                text_color=TEXT_PRIMARY,
+                text_size=0.58,
+                on_click=lambda k=ek: self.on_unequip and self.on_unequip(k),
+            )
             Button(
                 parent=self.modal_root,
                 text=tr("btn.enhance"),
                 scale=(0.085, 0.036),
-                position=(-0.55 + i * 0.215, 0.268),
+                position=(-0.53 + i * 0.215, 0.264),
                 color=ACCENT_CRAFT if up_lv < 5 else BTN_DISABLED,
                 text_color=TEXT_PRIMARY,
                 text_size=0.62,
@@ -389,7 +404,7 @@ class HudController:
             )
 
         # 핫바 9칸
-        Text(parent=self.modal_root, text="핫바 (클릭 시 백팩 이동)", position=(-0.62, -0.095), scale=0.76, color=TEXT_MUTED)
+        Text(parent=self.modal_root, text=tr("label.hotbar_move_hint"), position=(-0.62, -0.095), scale=0.76, color=TEXT_MUTED)
         for idx in range(HOTBAR_SIZE):
             x = -0.58 + idx * 0.068
             y = -0.175
@@ -414,7 +429,13 @@ class HudController:
         near_ab = sim.near_station("alchemy_bench")
         Text(
             parent=self.modal_root,
-            text=f"작업대:{'OK' if near_wb else '-'}  용광로:{'OK' if near_fn else '-'}  요리솥:{'OK' if near_cp else '-'}  연금대:{'OK' if near_ab else '-'}",
+            text=tr(
+                "label.station_status",
+                wb="OK" if near_wb else "-",
+                fn="OK" if near_fn else "-",
+                cp="OK" if near_cp else "-",
+                ab="OK" if near_ab else "-",
+            ),
             position=(0.06, 0.315),
             scale=0.70,
             color=STAMINA_BAR if (near_wb or near_fn or near_cp or near_ab) else TEXT_MUTED,
@@ -481,26 +502,42 @@ class HudController:
 
     def show_storage(self, sim: SimulationEngine) -> None:
         self._clear_children(self.modal_root)
-        _make_panel(self.modal_root, (1.16, 0.66), (0, 0.02))
-        Text(parent=self.modal_root, text=tr("label.storage"), position=(-0.52, 0.30), scale=1.15, color=BORDER_GOLD)
-        Button(parent=self.modal_root, text="X", scale=(0.055, 0.05), position=(0.53, 0.30), color=ACCENT_DANGER, text_color=TEXT_PRIMARY, on_click=self.on_resume)
+        _make_panel(self.modal_root, (1.36, 0.72), (0, 0.02))
+        Text(parent=self.modal_root, text=tr("label.storage"), position=(-0.62, 0.32), scale=1.15, color=BORDER_GOLD)
+        Button(parent=self.modal_root, text="X", scale=(0.055, 0.05), position=(0.63, 0.32), color=ACCENT_DANGER, text_color=TEXT_PRIMARY, on_click=self.on_resume)
 
+        # 좌측: 보관함 18슬롯 (6×3)
         chest = sim.chests.get(sim.active_chest_id or "", [])
         for idx in range(min(CHEST_SIZE, len(chest))):
             col = idx % 6
             row = idx // 6
-            x = -0.46 + col * 0.075
-            y = 0.16 - row * 0.095
+            x = -0.58 + col * 0.072
+            y = 0.14 - row * 0.095
             st = chest[idx]
             txt = f"{_short_name(tr(ITEMS[st.item_id].name_key), 3)}\n{st.quantity}" if st else ""
-            Button(parent=self.modal_root, text=txt, scale=(0.068, 0.082), position=(x, y), color=BG_PANEL_DARK, text_color=TEXT_PRIMARY, text_size=0.58, on_click=lambda i=idx: self.on_chest_click(i))
+            bg = hex_color(ITEMS[st.item_id].color_hex, 0.35) if st else BG_PANEL_DARK
+            Button(parent=self.modal_root, text=txt, scale=(0.066, 0.082), position=(x, y), color=bg, text_color=TEXT_PRIMARY, text_size=0.58, on_click=lambda i=idx: self.on_chest_click(i))
 
+        # 우측: 백팩 27슬롯 (9×3) + 핫바 9슬롯 (9×1)
+        Text(parent=self.modal_root, text=tr("label.backpack_label"), position=(-0.01, 0.235), scale=0.76, color=TEXT_MUTED)
+        for idx in range(INVENTORY_SIZE):
+            col = idx % 9
+            row = idx // 9
+            x = 0.02 + col * 0.068
+            y = 0.16 - row * 0.088
+            st = sim.inventory.backpack[idx]
+            txt = f"{_short_name(tr(ITEMS[st.item_id].name_key), 3)}\n{st.quantity}" if st else ""
+            bg = hex_color(ITEMS[st.item_id].color_hex, 0.35) if st else BG_PANEL_DARK
+            Button(parent=self.modal_root, text=txt, scale=(0.062, 0.078), position=(x, y), color=bg, text_color=TEXT_PRIMARY, text_size=0.58, on_click=lambda i=idx: self.on_inv_click("backpack", i))
+
+        Text(parent=self.modal_root, text=tr("label.hotbar_move_hint"), position=(-0.01, -0.09), scale=0.76, color=TEXT_MUTED)
         for idx in range(HOTBAR_SIZE):
-            x = 0.04 + (idx % 3) * 0.078
-            y = 0.16 - (idx // 3) * 0.095
+            x = 0.02 + idx * 0.068
+            y = -0.165
             st = sim.inventory.hotbar[idx]
             txt = f"{_short_name(tr(ITEMS[st.item_id].name_key), 3)}\n{st.quantity}" if st else ""
-            Button(parent=self.modal_root, text=txt, scale=(0.070, 0.082), position=(x, y), color=BG_PANEL_DARK, text_color=TEXT_PRIMARY, text_size=0.58, on_click=lambda i=idx: self.on_inv_click("hotbar", i))
+            bg = hex_color(ITEMS[st.item_id].color_hex, 0.35) if st else BG_PANEL_DARK
+            Button(parent=self.modal_root, text=txt, scale=(0.062, 0.078), position=(x, y), color=bg, text_color=TEXT_PRIMARY, text_size=0.58, on_click=lambda i=idx: self.on_inv_click("hotbar", i))
 
     def show_waypoint(self, sim: SimulationEngine) -> None:
         self._clear_children(self.modal_root)
@@ -510,7 +547,7 @@ class HudController:
         waypoints = sim.list_waypoints()
         for i, wp in enumerate(waypoints[:6]):
             y = 0.14 - i * 0.075
-            label = f"석상 #{i + 1}  (X {wp.x}, Y {wp.y}, Z {wp.z})"
+            label = tr("label.waypoint_row", idx=i + 1, x=wp.x, y=wp.y, z=wp.z)
             Button(
                 parent=self.modal_root,
                 text=label,
@@ -552,7 +589,7 @@ class HudController:
         # 버프 배지
         if p.buff_timer > 0.0:
             self._buff_txt.enabled = True
-            self._buff_txt.text = f"버프 {p.buff_timer:.0f}s (ATK×{p.buff_attack_mult:.2f} SPD×{p.buff_speed_mult:.2f})"
+            self._buff_txt.text = tr("label.buff_badge", sec=p.buff_timer, atk=p.buff_attack_mult, spd=p.buff_speed_mult)
         else:
             self._buff_txt.enabled = False
 
@@ -612,7 +649,7 @@ class HudController:
         for sid, bg, lbl in self._skill_btns:
             cd = p.skill_cooldowns.get(sid, 0.0)
             bg.color = color.hex("#1E293B") if cd > 0 else color.hex("#134E4A")
-            short = _short_name(tr(SKILLS[sid].name_key), 4)
+            short = _short_name(tr(SKILLS[sid].name_key), 5)
             key = "R" if sid == "whirlwind" else ("V" if sid == "ground_slam" else "C")
             lbl.text = f"[{key}] {cd:.1f}s" if cd > 0 else f"[{key}] {short}"
 
@@ -636,24 +673,32 @@ class HudController:
 
     def _refresh_minimap(self, sim: SimulationEngine) -> None:
         from voxel_frontier.data.catalog import ENEMIES
-        img = self._minimap_img
-        px = img.load()
         cx, cz = int(sim.player.pos.x), int(sim.player.pos.z)
-        palette = {
-            BiomeId.MEADOW_RIVER: (96, 178, 76, 255),
-            BiomeId.FOREST: (52, 118, 60, 255),
-            BiomeId.ROCK_SNOW_MOUNTAIN: (148, 163, 184, 255),
-            BiomeId.ANCIENT_CRYSTAL: (124, 92, 238, 255),
-        }
-        for my in range(32):
-            wz = cz + (16 - my) * 3
-            for mx in range(32):
-                wx = cx + (mx - 16) * 3
-                b, h, is_river = sim.world.generator.sample_column(wx, wz)
-                if is_river or h <= 14:
-                    px[mx, my] = (48, 152, 214, 255)
-                else:
-                    px[mx, my] = palette[b]
+        cache_key = (cx, cz, int(sim.meta.seed))
+        if self._minimap_base_img is None or self._minimap_cache_key != cache_key:
+            base = Image.new("RGBA", (32, 32), (22, 27, 38, 255))
+            bpx = base.load()
+            palette = {
+                BiomeId.MEADOW_RIVER: (96, 178, 76, 255),
+                BiomeId.FOREST: (52, 118, 60, 255),
+                BiomeId.ROCK_SNOW_MOUNTAIN: (148, 163, 184, 255),
+                BiomeId.ANCIENT_CRYSTAL: (124, 92, 238, 255),
+            }
+            for my in range(32):
+                wz = cz + (16 - my) * 3
+                for mx in range(32):
+                    wx = cx + (mx - 16) * 3
+                    b, h, is_river = sim.world.generator.sample_column(wx, wz)
+                    if is_river or h <= 14:
+                        bpx[mx, my] = (48, 152, 214, 255)
+                    else:
+                        bpx[mx, my] = palette[b]
+            self._minimap_base_img = base
+            self._minimap_cache_key = cache_key
+
+        img = self._minimap_img
+        img.paste(self._minimap_base_img)
+        px = img.load()
 
         def _plot(wx: float, wz: float, rgba: tuple[int, int, int, int], size: int = 1) -> None:
             mx = int(round((wx - cx) / 3.0)) + 16
@@ -681,5 +726,5 @@ class HudController:
         for dy in (-1, 0, 1):
             for dx in (-1, 0, 1):
                 px[16 + dx, 16 + dy] = (250, 204, 21, 255)
-        self._minimap_tex = Texture(img)
-        self._minimap_ent.texture = self._minimap_tex
+        self._minimap_tex._cached_image = img
+        self._minimap_tex.apply()

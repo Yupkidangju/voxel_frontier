@@ -65,13 +65,25 @@ class WorldMap:
         chunk = Chunk(cx, cz, raw)
         ckey = self.chunk_key(cx, cz)
         if ckey in self.deltas:
-            for pos_str, bid in self.deltas[ckey].items():
-                xs, ys, zs = pos_str.split(",")
-                wx, wy, wz = int(xs), int(ys), int(zs)
-                _, lx = floor_div_mod(wx, CHUNK_SIZE)
-                _, lz = floor_div_mod(wz, CHUNK_SIZE)
-                chunk.set(lx, wy, lz, BlockId(bid))
+            raw_bucket = self.deltas[ckey]
+            if isinstance(raw_bucket, dict):
+                for pos_str, bid in raw_bucket.items():
+                    try:
+                        xs, ys, zs = str(pos_str).split(",")
+                        wx, wy, wz = int(xs), int(ys), int(zs)
+                        block_id = BlockId(int(bid))
+                    except (ValueError, TypeError):
+                        continue
+                    if not (0 <= wy < WORLD_HEIGHT):
+                        continue
+                    _, lx = floor_div_mod(wx, CHUNK_SIZE)
+                    _, lz = floor_div_mod(wz, CHUNK_SIZE)
+                    chunk.set(lx, wy, lz, block_id)
         self.chunks[coord] = chunk
+        for ncoord in ((cx - 1, cz), (cx + 1, cz), (cx, cz - 1), (cx, cz + 1)):
+            nchunk = self.chunks.get(ncoord)
+            if nchunk is not None:
+                nchunk.dirty = True
         return chunk
 
     def update_loaded_chunks(

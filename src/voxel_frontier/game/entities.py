@@ -118,14 +118,17 @@ class CropState:
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> CropState:
-        g = float(data.get("growth", 0.0))
+        import math
+        raw_g = float(data.get("growth", 0.0))
+        g = max(0.0, min(100.0, raw_g if math.isfinite(raw_g) else 0.0))
+        raw_stage = int(data.get("stage", min(3, int(g // 33.4))))
         return CropState(
             crop_id=str(data.get("crop_id", "wheat")),
             x=int(data["x"]),
             y=int(data["y"]),
             z=int(data["z"]),
             growth=g,
-            stage=int(data.get("stage", min(3, int(g // 33.4)))),
+            stage=max(0, min(3, raw_stage)),
         )
 
 
@@ -157,11 +160,16 @@ class VehicleEntity:
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> VehicleEntity:
+        import math
+        kind = str(data["kind"])
+        if kind not in ("minecart", "rowboat"):
+            raise ValueError(f"유효하지 않은 탈것 종류: {kind!r}")
+        raw_yaw = float(data.get("yaw", 0.0))
         return VehicleEntity(
             vehicle_id=str(data["vehicle_id"]),
-            kind=str(data["kind"]),
+            kind=kind,
             pos=Vec3.from_list(data["pos"]),
-            yaw=float(data.get("yaw", 0.0)),
+            yaw=raw_yaw if math.isfinite(raw_yaw) else 0.0,
         )
 
 
@@ -175,6 +183,8 @@ class ProjectileEntity:
     ttl: float
     splash_radius: float = 0.0
     color_hex: str = "#FDE047"
+    raw_damage: float | None = None
+    apply_defense: bool = False
 
 
 @dataclass(slots=True)

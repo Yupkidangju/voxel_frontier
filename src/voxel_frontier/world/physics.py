@@ -110,6 +110,8 @@ def raycast_voxel(
     max_dist: float,
     world: WorldMap,
     include_non_solid: bool = True,
+    extra_targets: set[tuple[int, int, int]] | None = None,
+    include_water: bool = False,
 ) -> RaycastHit | None:
     """Amanatides & Woo DDA 기반 복셀 레이캐스트."""
     length = math.sqrt(direction.x ** 2 + direction.y ** 2 + direction.z ** 2)
@@ -142,12 +144,29 @@ def raycast_voxel(
     max_steps = int(max_dist * 3) + 6
 
     for _ in range(max_steps):
+        cell = (bx, by, bz)
+        if extra_targets and cell in extra_targets:
+            place_pos = (bx + normal[0], by + normal[1], bz + normal[2])
+            return RaycastHit(
+                block_pos=cell,
+                place_pos=place_pos,
+                normal=normal,
+                distance=dist,
+            )
         bid = world.get_block(bx, by, bz)
+        if include_water and bid == BlockId.WATER and world.get_block(bx, by + 1, bz) == BlockId.AIR:
+            place_pos = (bx, by + 1, bz)
+            return RaycastHit(
+                block_pos=cell,
+                place_pos=place_pos,
+                normal=(0, 1, 0),
+                distance=dist,
+            )
         if bid not in (BlockId.AIR, BlockId.WATER):
             if include_non_solid or BLOCKS[bid].solid:
                 place_pos = (bx + normal[0], by + normal[1], bz + normal[2])
                 return RaycastHit(
-                    block_pos=(bx, by, bz),
+                    block_pos=cell,
                     place_pos=place_pos,
                     normal=normal,
                     distance=dist,

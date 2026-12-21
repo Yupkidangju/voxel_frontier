@@ -37,10 +37,12 @@
 
 ```bash
 python3 -m pip install -r requirements.txt
+# 테스트/개발 환경
+python3 -m pip install -r requirements-dev.txt
 PYTHONPATH=src python3 -m voxel_frontier
 ```
 
-자세한 설치·헤드리스 검증·CI/빌드 가이드는 [BUILD_GUIDE.md](BUILD_GUIDE.md)를 참고하세요.
+자세한 설치·`VOXEL_FRONTIER_HOME` 경로 설정·헤드리스 검증·CI/빌드 가이드는 [BUILD_GUIDE.md](BUILD_GUIDE.md)를 참고하세요.
 
 ## 조작 키
 
@@ -52,27 +54,28 @@ PYTHONPATH=src python3 -m voxel_frontier
 | `Q` / `E` | 카메라 -90° / +90° 회전 |
 | `마우스 휠` | 직교 카메라 줌 |
 | `1` ~ `9` | 핫바 슬롯 선택 |
-| `좌클릭` | 공격 / 채굴 / 도구 사용(괭이·낚싯대·씨앗·토템) / 건축 모드 시 배치 |
+| `좌클릭` | 공격 / 채굴(장착 도구 폴백 지원) / 도구 사용(괭이·낚싯대·씨앗·토템) / 건축 모드 시 배치 |
 | `우클릭` | 강공격 / 블록·구조물·탈것 빠른 배치 / 음식·물약 섭취 |
-| `R` / `V` / `C` | 액티브 스킬 (회오리 / 대지 강타 / 활력 파동) |
+| `R` / `V` / `C` | 액티브 스킬 (회오리 베기 / 대지 강타 / 활력 파동) |
 | `Tab` / `B`, `T` | 건축 고스트 모드 토글 / 건축물 90° 회전 |
 | `F` | 상호작용 (탑승·하차 / 수확 / 낚아올리기 / 모닥불·작업대·용광로·요리 솥·연금대·보관함·석상·문·묘비) |
-| `I` | 인벤토리 · 제작(카테고리 필터) · 장비 강화 패널 |
+| `I` | 인벤토리 · 제작(카테고리 필터) · 장비 장착/해제·강화 패널 |
 | `M` | 미니맵 크기 전환 |
 | `F5` / `Esc` | 수동 저장 / 일시정지(음소거 토글 포함) |
 
 ## 테스트 및 패키징
 
 ```bash
-PYTHONPATH=src pytest -q
+PYTHONPATH=src pytest -v
 python3 -m pip wheel --no-deps -w dist .
 ```
 
 ## 문서 구성 (`GHack/` D3D 기준)
 - [spec.md](spec.md) — 마스터 명세서, 타입 계약, 수식, 실데이터 기준표
 - [designs.md](designs.md) — UI/UX, 화면 흐름, 토큰, CTA, 이벤트 매핑
-- [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) — 핵심 기술 의사결정 기록 (ADR)
+- [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) — 핵심 기술 의사결정 기록 (ADR-001~009)
 - [BUILD_GUIDE.md](BUILD_GUIDE.md) — 설치, 실행, 패키징, GitLab CI/CD 가이드
-- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵 및 검증 게이트
+- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, Turn 1 감사 보완, 검증 게이트
 - [CHANGELOG.md](CHANGELOG.md) — 변경 이력
 - [IMPLEMENTATION_SUMMARY.md](IMPLEMENTATION_SUMMARY.md) — 구현 요약 및 검증 증거
+- [docs/audit/audit_report_1.md](docs/audit/audit_report_1.md) — Turn 1 독립 감사 리포트

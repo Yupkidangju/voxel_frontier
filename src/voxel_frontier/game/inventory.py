@@ -139,8 +139,23 @@ class InventoryState:
                 return True
         return False
 
+    def unequip(self, slot_key: str) -> bool:
+        """장착 슬롯 아이템을 백팩(우선) 또는 핫바의 첫 빈 칸으로 해제한다."""
+        if slot_key not in self.equipment:
+            return False
+        item = self.equipment[slot_key]
+        if item is None:
+            return False
+        for dst_list in (self.backpack, self.hotbar):
+            for i, dslot in enumerate(dst_list):
+                if dslot is None:
+                    dst_list[i] = item
+                    self.equipment[slot_key] = None
+                    return True
+        return False
+
     def extract_death_drop(self, ratio: float = 0.35) -> list[ItemStack]:
-        """소프트코어 사망 페널티: 장착 슬롯 제외 스택 가능 자원의 일부를 추출."""
+        """소프트코어 사망 페널티: 장착 슬롯 제외 스택 가능 자원(resource/block/food)의 일부를 추출."""
         dropped: list[ItemStack] = []
         drop_kinds = {"resource", "block", "food"}
         for container in self._all_storage_lists():
@@ -174,15 +189,33 @@ class InventoryState:
         }
 
     @staticmethod
+    def _sanitize_stack(raw: Any) -> ItemStack | None:
+        st = ItemStack.from_dict(raw)
+        if st is None:
+            return None
+        idef = ITEMS.get(st.item_id)
+        if idef is None:
+            return None
+        st.quantity = max(1, min(idef.max_stack, st.quantity))
+        return st
+
+    @staticmethod
     def from_dict(data: dict[str, Any]) -> InventoryState:
         inv = InventoryState()
-        for i, raw in enumerate(data.get("hotbar", [])[:HOTBAR_SIZE]):
-            inv.hotbar[i] = ItemStack.from_dict(raw)
-        for i, raw in enumerate(data.get("backpack", [])[:INVENTORY_SIZE]):
-            inv.backpack[i] = ItemStack.from_dict(raw)
+        if not isinstance(data, dict):
+            return inv
+        raw_hb = data.get("hotbar", [])
+        if isinstance(raw_hb, list):
+            for i, raw in enumerate(raw_hb[:HOTBAR_SIZE]):
+                inv.hotbar[i] = InventoryState._sanitize_stack(raw)
+        raw_bp = data.get("backpack", [])
+        if isinstance(raw_bp, list):
+            for i, raw in enumerate(raw_bp[:INVENTORY_SIZE]):
+                inv.backpack[i] = InventoryState._sanitize_stack(raw)
         eq = data.get("equipment", {})
-        for key in ("weapon", "tool", "armor"):
-            inv.equipment[key] = ItemStack.from_dict(eq.get(key))
+        if isinstance(eq, dict):
+            for key in ("weapon", "tool", "armor"):
+                inv.equipment[key] = InventoryState._sanitize_stack(eq.get(key))
         return inv
 
 

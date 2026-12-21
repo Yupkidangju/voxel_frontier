@@ -102,7 +102,7 @@ class SimulationEngine:
 
         deltas = snapshot.deltas if snapshot else None
         self.world = WorldMap(meta.seed, deltas=deltas)
-        self.world.update_loaded_chunks(0.0, 0.0, load_radius=LOAD_RADIUS)
+        init_added, _ = self.world.update_loaded_chunks(0.0, 0.0, load_radius=LOAD_RADIUS)
 
         self.structures: dict[tuple[int, int, int], StructureInstance] = {}
         self.chests: dict[str, list[ItemStack | None]] = {}
@@ -136,47 +136,116 @@ class SimulationEngine:
             self._seed_initial_mobs()
 
         added, _ = self.world.update_loaded_chunks(self.player.pos.x, self.player.pos.z, load_radius=LOAD_RADIUS)
-        self._populate_chunk_landmarks(added, [])
+        self._populate_chunk_landmarks(init_added + added, [])
+
+    @staticmethod
+    def _safe_float(val: object, default: float) -> float:
+        try:
+            out = float(val)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return default
+        return out if math.isfinite(out) else default
 
     def _restore_snapshot(self, snap: WorldSnapshot) -> None:
-        pd = snap.player
-        pos = Vec3.from_list(pd.get("pos", [0.5, float(self.world.get_surface_y(0, 0)), 0.5]))
-        anchor = Vec3.from_list(pd.get("respawn_anchor", pos.to_list()))
+        pd = snap.player if isinstance(snap.player, dict) else {}
+        spawn_fallback = Vec3(0.5, float(self.world.get_surface_y(0, 0)) + 0.05, 0.5)
+        pos = Vec3.from_list(pd.get("pos", spawn_fallback.to_list()), fallback=spawn_fallback)
+        anchor = Vec3.from_list(pd.get("respawn_anchor", pos.to_list()), fallback=pos)
         raw_up = pd.get("gear_upgrades", {})
+        if not isinstance(raw_up, dict):
+            raw_up = {}
+
+        def _clamp_up(key: str) -> int:
+            try:
+                return max(0, min(MAX_UPGRADE_LEVEL, int(raw_up.get(key, 0))))
+            except (TypeError, ValueError):
+                return 0
+
+        max_hp = max(1.0, self._safe_float(pd.get("max_hp", 100.0), 100.0))
+        hp = clamp(self._safe_float(pd.get("hp", max_hp), max_hp), 0.0, max_hp)
+        max_stam = max(1.0, self._safe_float(pd.get("max_stamina", 100.0), 100.0))
+        stamina = clamp(self._safe_float(pd.get("stamina", max_stam), max_stam), 0.0, max_stam)
+        max_hg = max(1.0, self._safe_float(pd.get("max_hunger", 100.0), 100.0))
+        hunger = clamp(self._safe_float(pd.get("hunger", max_hg), max_hg), 0.0, max_hg)
+        try:
+            level = max(1, int(pd.get("level", 1)))
+        except (TypeError, ValueError):
+            level = 1
+        try:
+            xp = max(0, int(pd.get("xp", 0)))
+        except (TypeError, ValueError):
+            xp = 0
+        try:
+            base_atk = max(1, int(pd.get("base_attack", 8)))
+        except (TypeError, ValueError):
+            base_atk = 8
+        try:
+            base_def = max(0, int(pd.get("base_defense", 0)))
+        except (TypeError, ValueError):
+            base_def = 0
+        raw_bosses = pd.get("defeated_bosses", [])
+        defeated_bosses = [
+            str(bid) for bid in (raw_bosses if isinstance(raw_bosses, list) else [])
+            if isinstance(bid, str) and bid in ENEMIES and ENEMIES[bid].is_boss
+        ]
         self.player = PlayerState(
             pos=pos,
             respawn_anchor=anchor,
-            hp=float(pd.get("hp", 100.0)),
-            max_hp=float(pd.get("max_hp", 100.0)),
-            stamina=float(pd.get("stamina", 100.0)),
-            max_stamina=float(pd.get("max_stamina", 100.0)),
-            hunger=float(pd.get("hunger", 100.0)),
-            max_hunger=float(pd.get("max_hunger", 100.0)),
-            level=int(pd.get("level", 1)),
-            xp=int(pd.get("xp", 0)),
-            base_attack=int(pd.get("base_attack", 8)),
-            base_defense=int(pd.get("base_defense", 0)),
+            hp=hp,
+            max_hp=max_hp,
+            stamina=stamina,
+            max_stamina=max_stam,
+            hunger=hunger,
+            max_hunger=max_hg,
+            level=level,
+            xp=xp,
+            base_attack=base_atk,
+            base_defense=base_def,
             active_hotbar=int(pd.get("active_hotbar", 0)) % HOTBAR_SIZE,
             build_rotation=int(pd.get("build_rotation", 0)) % 4,
-            defeated_bosses=list(pd.get("defeated_bosses", [])),
+            defeated_bosses=defeated_bosses,
             gear_upgrades={
-                "weapon": int(raw_up.get("weapon", 0)),
-                "tool": int(raw_up.get("tool", 0)),
-                "armor": int(raw_up.get("armor", 0)),
+                "weapon": _clamp_up("weapon"),
+                "tool": _clamp_up("tool"),
+                "armor": _clamp_up("armor"),
             },
         )
         self.inventory = InventoryState.from_dict(pd.get("inventory", {}))
         for st in snap.structures:
-            self.structures[(st.x, st.y, st.z)] = st
-        self.chests = {sid: list(slots) for sid, slots in snap.chests.items()}
-        self.gravestones = [GravestoneEntity.from_dict(g) for g in snap.gravestones]
+            if st.structure_type in STRUCTURES:
+                self.structures[(st.x, st.y, st.z)] = st
+        for sid, slots in snap.chests.items():
+            clean_slots = make_empty_chest()
+            for idx, stack in enumerate(slots[: len(clean_slots)]):
+                if stack is not None and stack.item_id in ITEMS:
+                    idef = ITEMS[stack.item_id]
+                    clean_slots[idx] = ItemStack(stack.item_id, max(1, min(idef.max_stack, stack.quantity)))
+            self.chests[str(sid)] = clean_slots
+        for raw_g in snap.gravestones:
+            try:
+                g = GravestoneEntity.from_dict(raw_g)
+                g.items = [
+                    ItemStack(it.item_id, max(1, min(ITEMS[it.item_id].max_stack, it.quantity)))
+                    for it in g.items
+                    if it.item_id in ITEMS
+                ]
+                if g.items:
+                    self.gravestones.append(g)
+            except (KeyError, TypeError, ValueError):
+                continue
         for raw_c in snap.crops:
-            c = CropState.from_dict(raw_c)
-            self.crops[(c.x, c.y, c.z)] = c
+            try:
+                c = CropState.from_dict(raw_c)
+                self.crops[(c.x, c.y, c.z)] = c
+            except (KeyError, TypeError, ValueError):
+                continue
         for raw_v in snap.vehicles:
-            v = VehicleEntity.from_dict(raw_v)
-            self.vehicles[v.vehicle_id] = v
-        self.claimed_landmarks = set(snap.claimed_landmarks)
+            try:
+                v = VehicleEntity.from_dict(raw_v)
+                self.vehicles[v.vehicle_id] = v
+            except (KeyError, TypeError, ValueError):
+                continue
+        self.claimed_landmarks = {str(ck) for ck in snap.claimed_landmarks if isinstance(ck, str)}
 
     def export_snapshot(self) -> WorldSnapshot:
         self.meta.day_number = self.clock.day_number
@@ -271,6 +340,20 @@ class SimulationEngine:
 
     def effective_armor_defense(self) -> int:
         return self.player.base_defense + self.inventory.armor_defense() + self.player.gear_upgrades.get("armor", 0) * 4
+
+    def effective_tool(self) -> tuple[float, str]:
+        """활성 핫바 또는 장착 도구 슬롯(equipment['tool'])에서 (tool_power, tool_kind)를 반환."""
+        active = self.active_item_stack()
+        if active and active.item_id in ITEMS:
+            idef = ITEMS[active.item_id]
+            if idef.kind in ("tool_pickaxe", "weapon_axe"):
+                return idef.tool_power, idef.kind
+        eq_tool = self.inventory.equipment.get("tool")
+        if eq_tool and eq_tool.item_id in ITEMS:
+            idef = ITEMS[eq_tool.item_id]
+            if idef.kind in ("tool_pickaxe", "weapon_axe"):
+                return idef.tool_power, idef.kind
+        return 1.0, "none"
 
     def near_station(self, station_type: str) -> bool:
         p = self.player.pos
@@ -426,11 +509,15 @@ class SimulationEngine:
             return ActionResult(False, "toast.out_of_range"), events
 
         if best.structure_type == "campfire":
+            first_activation = not best.activated
             best.activated = True
             p.respawn_anchor = Vec3(best.x + 0.5, float(best.y) + 0.2, best.z + 0.5)
-            p.hp = min(p.max_hp, p.hp + 20.0)
-            events.append(make_event("toast", text=tr("toast.campfire_set")))
-            return ActionResult(True, data={"station": "campfire"}), events
+            if first_activation:
+                p.hp = min(p.max_hp, p.hp + 20.0)
+                events.append(make_event("toast", text=tr("toast.campfire_healed")))
+            else:
+                events.append(make_event("toast", text=tr("toast.campfire_set")))
+            return ActionResult(True, data={"station": "campfire", "healed": first_activation}), events
 
         if best.structure_type == "wood_door":
             best.is_open = not best.is_open
@@ -697,13 +784,15 @@ class SimulationEngine:
             if inp.primary_pressed or (p.attack_cooldown <= 0.0 and idef and idef.kind.startswith("weapon_")):
                 self._perform_attack(is_heavy=False, events=events)
                 return
-            # 그 외에는 타겟 블록 기본 채굴 지원
+            # 그 외에는 장착 도구(equipment['tool']) 폴백으로 채굴 지원
             if inp.target_block is not None and self._in_reach(inp.target_block):
-                self._mine_block(dt, inp.target_block, 1.0, "none", events)
+                t_power, t_kind = self.effective_tool()
+                self._mine_block(dt, inp.target_block, t_power, t_kind, events)
                 return
         else:
             p.mining_target = None
             p.mining_progress = 0.0
+            p.mining_needed = 0.0
 
     def _in_reach(self, bpos: tuple[int, int, int]) -> bool:
         p = self.player
@@ -727,7 +816,12 @@ class SimulationEngine:
             p.buff_speed_mult = max(p.buff_speed_mult, idef.buff_speed_mult)
             p.buff_timer = max(p.buff_timer, idef.buff_duration)
         events.append(make_event("pickup", item_id=idef.item_id, qty=1))
-        suffix = f" (허기 +{int(idef.hunger_restore)})" if idef.hunger_restore > 0 else (f" (HP +{int(idef.hp_restore)})" if idef.hp_restore > 0 else " 사용!")
+        if idef.hunger_restore > 0:
+            suffix = tr("label.food_hunger_suffix", val=int(idef.hunger_restore))
+        elif idef.hp_restore > 0:
+            suffix = tr("label.food_hp_suffix", val=int(idef.hp_restore))
+        else:
+            suffix = tr("label.food_use_suffix")
         events.append(make_event("toast", text=f"{tr(idef.name_key)}{suffix}"))
 
     def _try_place_active(self, place_pos: tuple[int, int, int] | None, events: list[GameEvent]) -> None:
@@ -812,7 +906,26 @@ class SimulationEngine:
         # 구조물 체크
         if bpos in self.structures:
             st = self.structures.pop(bpos)
-            self.spawn_drop(st.structure_type, 1, Vec3(st.x + 0.5, st.y + 0.4, st.z + 0.5))
+            dpos = Vec3(st.x + 0.5, st.y + 0.4, st.z + 0.5)
+            if st.structure_type == "chest":
+                for stack in self.chests.pop(st.struct_id, []):
+                    if stack is not None:
+                        self.spawn_drop(stack.item_id, stack.quantity, dpos)
+                if self.active_chest_id == st.struct_id:
+                    self.active_chest_id = None
+            elif st.structure_type == "campfire":
+                anc = self.player.respawn_anchor
+                if math.hypot(anc.x - (st.x + 0.5), anc.z - (st.z + 0.5)) <= 0.6:
+                    other_cf = next(
+                        (s for s in self.structures.values() if s.structure_type == "campfire" and s.activated),
+                        None,
+                    )
+                    if other_cf is not None:
+                        self.player.respawn_anchor = Vec3(other_cf.x + 0.5, float(other_cf.y) + 0.2, other_cf.z + 0.5)
+                    else:
+                        spawn_y = float(self.world.get_surface_y(0, 0))
+                        self.player.respawn_anchor = Vec3(0.5, spawn_y + 0.05, 0.5)
+            self.spawn_drop(st.structure_type, 1, dpos)
             events.append(make_event("block_broken", x=st.x, y=st.y, z=st.z, block_id=0))
             return
 
@@ -874,9 +987,10 @@ class SimulationEngine:
 
         events.append(make_event("attack_swing", weapon_kind=kind, combo_step=step, is_heavy=is_heavy))
 
-        # 원거리 무기 (활 / 수정 지팡이)
+        # 원거리 무기 (활 / 수정 지팡이) — 명중 시 대상 방어력 경감 적용
         if kind in ("weapon_bow", "weapon_staff"):
-            dmg = compute_damage(p.base_attack, weapon_atk, 0.0, combo_mult=combo_mult, attack_type_mult=atk_mult, buff_mult=p.buff_attack_mult)
+            raw_dmg = float(p.base_attack + weapon_atk) * combo_mult * atk_mult * p.buff_attack_mult
+            dmg_preview = max(1, round(raw_dmg))
             spd = 20.0 if kind == "weapon_bow" else 14.0
             splash = 0.0 if kind == "weapon_bow" else 1.6
             self._proj_seq += 1
@@ -886,10 +1000,12 @@ class SimulationEngine:
                     owner="player",
                     pos=Vec3(p.pos.x + p.facing_x * 0.7, p.pos.y + 1.15, p.pos.z + p.facing_z * 0.7),
                     vel=Vec3(p.facing_x * spd, 0.0, p.facing_z * spd),
-                    damage=dmg,
+                    damage=dmg_preview,
                     ttl=rng_dist / spd,
                     splash_radius=splash,
                     color_hex="#FDE047" if kind == "weapon_bow" else "#A78BFA",
+                    raw_damage=raw_dmg,
+                    apply_defense=True,
                 )
             )
             return
@@ -924,6 +1040,7 @@ class SimulationEngine:
             heal = p.max_hp * sdef.heal_ratio
             p.hp = min(p.max_hp, p.hp + heal)
             p.buff_attack_mult = max(p.buff_attack_mult, sdef.buff_mult)
+            p.buff_speed_mult = max(p.buff_speed_mult, sdef.buff_mult)
             p.buff_timer = max(p.buff_timer, sdef.buff_duration)
             return
 
@@ -1170,9 +1287,17 @@ class SimulationEngine:
                         if proj.splash_radius > 0.0:
                             for m2 in list(self.monsters):
                                 if math.hypot(m2.pos.x - proj.pos.x, m2.pos.z - proj.pos.z) <= proj.splash_radius:
-                                    self._damage_monster(m2, proj.damage, 3.0, proj.pos.x, proj.pos.z, 0.025, False, events)
+                                    dmg = (
+                                        compute_damage(proj.raw_damage if proj.raw_damage is not None else proj.damage, 0.0, ENEMIES[m2.enemy_id].defense)
+                                        if proj.apply_defense else proj.damage
+                                    )
+                                    self._damage_monster(m2, dmg, 3.0, proj.pos.x, proj.pos.z, 0.025, False, events)
                         else:
-                            self._damage_monster(mob, proj.damage, 2.2, proj.pos.x, proj.pos.z, 0.02, False, events)
+                            dmg = (
+                                compute_damage(proj.raw_damage if proj.raw_damage is not None else proj.damage, 0.0, ENEMIES[mob.enemy_id].defense)
+                                if proj.apply_defense else proj.damage
+                            )
+                            self._damage_monster(mob, dmg, 2.2, proj.pos.x, proj.pos.z, 0.02, False, events)
                         hit = True
                         break
             elif proj.owner == "enemy":
@@ -1478,7 +1603,7 @@ class SimulationEngine:
 
     def _use_summon_item(self, boss_id: str, events: list[GameEvent]) -> None:
         if any(ENEMIES[m.enemy_id].is_boss for m in self.monsters):
-            events.append(make_event("toast", text="이미 보스전이 진행 중입니다!"))
+            events.append(make_event("toast", text=tr("toast.boss_already_active")))
             return
         if not self.inventory.consume_slot("hotbar", self.player.active_hotbar, 1):
             return

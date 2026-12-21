@@ -42,23 +42,29 @@
 - [x] 일반 몬스터 머리 위 미니 HP 바, 채굴 진행도 게이지(`mining_needed`), 미니맵 동적 마커
 - [x] 태양 회전 및 모닥불/횃불 광원 플리커, 일시정지 오디오 음소거 토글(`toggle_mute`)
 - [x] GitLab CI/CD 파이프라인(`.gitlab-ci.yml`: `test_headless`, `smoke_offscreen`, `build_package`, `release_tag`) 및 `voxel-frontier` 휠 패키징 검증
-- **통과 게이트 (`v0.4.0`)**:
-  1. `PYTHONPATH=src pytest -q` 전량 PASS (`35 passed in 55.71s`). (PASS)
-  2. `xvfb-run` 오프스크린 스모크 실행 종료 코드 `0` + `/tmp/vf_phase4.png` 시각 확인. (PASS)
+- **통과 게이트 (`v0.4.0` 초기 / 감사 보완 후)**:
+  1. `PYTHONPATH=src pytest -v` 전량 PASS (**`51 passed in 90.67s`**, 기존 35 + 감사 회귀 16). (PASS)
+  2. `xvfb-run` 오프스크린 스모크 실행 종료 코드 `0` + `/tmp/vf_audit_fix.png` 시각 확인 (`[R] 회오리베기`·`[V] 대지강타`·`[C] 활력파동` 정상 표시). (PASS)
   3. `.gitlab-ci.yml` YAML 구문 파싱 (`ruby -ryaml`) 통과. (PASS)
-  4. `pip wheel --no-deps -w /tmp/vf_dist .` 휠 생성 성공 (`37`파일, `data/i18n/ko.json` 포함). (PASS)
+  4. `pip wheel --no-deps -w /tmp/vf_dist_audit .` 휠 생성 성공 (`39`파일, `ko.json`·`core/config.py` 포함, `numpy` 미포함). (PASS)
+
+### Turn 1 독립 감사 보완 (`docs/audit/audit_report_1.md` — 완료)
+- [x] `Critical` 1건: `DBG-F001` 직교 카메라 마우스 레이 `aspect_ratio` 이중 곱셈 제거 (`compute_ortho_ray_origin`)
+- [x] `Major` 11건: `DBG-F002` 구조물/작물/수면 레이캐스트, `DBG-F003` 결정론적 시드(`blake2b`), `DBG-F004` 미니맵 `Texture.apply()` 재사용·지형 캐시, `DBG-F005` 미사용 `numpy` 제거·`requirements-dev.txt` 분리·`resolve_runtime_root()`, `IMP-F001` `equipment["tool"]` 채굴 연동·장비 해제 버튼, `IMP-F002` 보관함 UI 백팩 27칸, `IMP-F003` `vital_surge` 이속 버프·원거리 적 방어력 적용, `IMP-F004` 초기 `LOAD_RADIUS=3` 랜드마크 생성, `IMP-F005` 보관함 철거 드랍/정리·모닥불 앵커 복구, `SEC-F001` 디렉터리/파일 심볼릭 링크 거부, `SEC-F002` 손상 JSON 안전 복구·스냅샷 값 검증
+- [x] `Minor` 6건: `IMP-F006` `item.alchemy_bench` 등 i18n 보완, `IMP-F007` 문서 `v0.4.0` 동기화, `IMP-F008` 모닥불 최초 1회 회복 및 사망 드랍 범위 명문화, `DBG-F006` 회귀 테스트 16건 추가, `DBG-F007` 인접 청크 `dirty`·물 측면 메시·`mining_needed` 초기화, `SEC-F003` `load_i18n` 경로 검증
+- [x] `Cross-Pass Conflict` 2건(`XPF-F001`, `XPF-F002`) 원인 해소 완료 (재감사 `audit_report_2.md` 대기)
 
 ### Phase 5 후보 (추후 진행 예정)
-- [ ] Git 저장소 초기화(`git init`) 및 GitLab 원격 연결·`v0.4.0` 태그 릴리스 실행
+- [ ] GitHub Actions CI 워크플로 추가 여부 검토 또는 GitLab 원격 미러링·`v0.4.0` 태그 릴리스 실행
 - [ ] GitLab `release_tag`에 `release.assets.links` / Generic Package Registry 업로드 연결
-- [ ] 스킬 버튼 한글 축약 미세 조정(`[R] 회오리베` → `[R] 회오리`) 및 PyInstaller 실행 파일 스펙 검토
-- [ ] 보스 전용 투기장 구조물·업적 시스템·Google Drive(`GHack/`) 백업(요청 시)
+- [ ] PyInstaller 실행 파일 스펙 검토, 보스 전용 투기장 구조물·업적 시스템·Google Drive(`GHack/`) 백업(요청 시)
 
 ## 2. 핵심 리스크 및 완화
 | 리스크 | 심각도 | 완화 전략 |
 |---|---|---|
-| 무한 청크 생성/메싱 프레임 드랍 | 중 | 노출면 컬링 + 프레임당 리빌드 `2`청크 제한 + NumPy/단순 루프 경량화 |
+| 무한 청크 생성/메싱 프레임 드랍 | 중 | 노출면 컬링 + 인접 청크 `dirty` 전파 + 프레임당 리빌드 `2`청크 제한 + 미니맵 캐싱 |
 | Panda3D 한글 `.ttc` 폰트 로딩 실패 | 중 | 다중 후보 탐색 + 런타임 로드 검증 + `BUILD_GUIDE.md` 안내 |
 | GitLab `python:3.12-slim` X11 공유 라이브러리 누락 가능성 | 중 | `smoke_offscreen`에 `xvfb`/`libgl1`/`libglu1-mesa`/`fonts-noto-cjk` 명시, 실제 러너 첫 실행 시 확인 |
+| GitHub 원격 저장소 기준 CI 미실행 | 하 | 현재 `.gitlab-ci.yml`만 존재(GitLab 미러링 또는 추후 GitHub Actions 추가 권장) |
 | 원격 VM 소프트웨어 OpenGL 지연/실패 | 하 | 헤드리스 코어 테스트와 `xvfb-run --smoke-frames` 분리 검증 |
-| 세이브 손상 및 경로 트래버설 | 하 | 정규식 `slot_id` 검증 + `Path.resolve()` 경계 검사 + 원자적 `.tmp → replace` |
+| 세이브 손상 및 경로 트래버설 | 하 | 정규식 `slot_id` + 심볼릭 링크 거부 + 파일 단위 `Path.resolve()` + 손상 JSON/변조 필드 검증 + 원자적 `.tmp → replace` |

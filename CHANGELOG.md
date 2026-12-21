@@ -15,7 +15,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 태양 각도 회전, 모닥불/횃불 광원 플리커, 일시정지 화면 오디오 음소거 토글(`toggle_mute`).
   - 저장 스키마 `v3`(`claimed_landmarks`, `gear_upgrades`) 및 `v1`/`v2` 하위 호환 유지.
   - GitLab CI/CD 파이프라인(`.gitlab-ci.yml`: `test_headless`, `smoke_offscreen`, `build_package`, `release_tag`) 추가.
-  - Phase 4 통합 테스트(`tests/test_phase4_landmarks_and_upgrades.py`) 추가(전체 `35 passed`) 및 휠 패키징 검증(`voxel_frontier-0.4.0-py3-none-any.whl`).
+  - Phase 4 통합 테스트(`tests/test_phase4_landmarks_and_upgrades.py`) 추가 및 휠 패키징 검증(`voxel_frontier-0.4.0-py3-none-any.whl`).
+### Changed
+- **Turn 1 독립 감사(`docs/audit/audit_report_1.md`) 보완**:
+  - 미사용 `numpy` 의존성 제거, `requirements.txt`(런타임)와 `requirements-dev.txt`(`pytest`) 분리, `.gitlab-ci.yml` `test_headless` 설치 명령 갱신 (`DBG-F005`).
+  - `core/config.py:resolve_runtime_root()`로 `VOXEL_FRONTIER_HOME` → 개발 루트 → OS 사용자 데이터 디렉터리 경로 중앙화 (`DBG-F005`).
+  - `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `BUILD_GUIDE.md`, `audit_roadmap.md`를 `v0.4.0` 계약으로 동기화하고 모닥불 1회 회복/사망 드랍 범위/포탑 고정 피해 명문화 (`IMP-F007`, `IMP-F008`).
+  - 회귀 테스트 스위트 `tests/test_audit_regressions.py`(16개 테스트) 추가 → 전체 **`51 passed in 90.67s`** (`DBG-F006`).
+### Fixed
+- 직교 카메라 마우스 레이캐스트 `window.aspect_ratio` 이중 곱셈 결함 제거 (`core/math_utils.py:compute_ortho_ray_origin`, `app.py`, `DBG-F001`).
+- `raycast_voxel` 구조물/작물(`extra_targets`) 및 조건부 수면(`include_water`) 피킹 지원으로 철거·나룻배/낚싯대 조준 복구 (`DBG-F002`).
+- `equipment["tool"]` 채굴 폴백 연동(`effective_tool`) 및 인벤토리 장비 슬롯 클릭 해제 버튼(`unequip`) 구현 (`IMP-F001`).
+- 보관함(`STORAGE`) UI에 백팩 27칸 + 핫바 9칸 전체 렌더링 및 상호 이동 콜백 연결 (`IMP-F002`).
+- `vital_surge` 이동 속도 버프(`1.20x`) 누락 수정 및 플레이어 원거리 투사체 적 방어력 경감 적용 (`IMP-F003`).
+- `SimulationEngine.__init__` 초기 로드 청크(`init_added`) 랜드마크 생성 누락 수정 (`IMP-F004`).
+- 보관함 철거 시 내부 아이템 전량 드랍 및 고아 `chests`/`active_chest_id` 정리, 활성 모닥불 철거 시 부활 앵커 복구 (`IMP-F005`).
+- `item.alchemy_bench` 누락 i18n 키 및 하드코딩 한국어 UI/토스트 문자열 `ko.json` 외부화, 스킬 버튼 5자 표기(`회오리베기`), `door_toggle` SFX 연결 (`IMP-F006`, `IMP-F007`).
+- 문자열 월드 시드 변환을 프로세스 결정론적 `blake2b`(`deterministic_seed`)로 교체 (`DBG-F003`).
+- 미니맵 `Texture.apply()` 인플레이스 갱신 및 지형 배경 캐싱으로 GPU 텍스처 재할당/중복 샘플링 제거 (`DBG-F004`).
+- 청크 로드 시 인접 청크 `dirty` 전파, 물 측면 메시 생성, 채굴 해제 시 `mining_needed` 초기화 (`DBG-F007`).
+### Security
+- `SaveStore` 전 경로(디렉터리·JSON·`.tmp`) 심볼릭 링크 거부 및 파일 단위 `Path.resolve()` 경계 검증 (`SEC-F001`).
+- `SaveStore.load_world()` 손상 JSON 안전 복구(`None` + 토스트) 및 `_restore_snapshot()`/`WorldMap.ensure_chunk()` ID·수량·강화 범위·유한 좌표(`NaN`/`Inf`) 정규화 (`SEC-F002`).
+- `catalog.load_i18n(lang)` 언어 코드 정규식·심볼릭 링크·디렉터리 경계 검증 (`SEC-F003`).
 
 ## [0.3.0] - 2026-12-21
 ### Added

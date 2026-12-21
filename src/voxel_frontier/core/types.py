@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum, IntEnum
+import math
 from typing import Any
 
 
@@ -21,6 +22,14 @@ DAY_CYCLE_SECONDS = 360.0
 INVENTORY_SIZE = 27
 HOTBAR_SIZE = 9
 CHEST_SIZE = 18
+
+
+def _finite_float(val: Any, default: float) -> float:
+    try:
+        out = float(val)
+    except (TypeError, ValueError):
+        return default
+    return out if math.isfinite(out) else default
 
 
 class GameMode(str, Enum):
@@ -68,7 +77,7 @@ class BlockId(IntEnum):
     SLATE_STONE = 16
     FLOWER_PATCH = 17
     BERRY_BUSH = 18
-    FARMLAND = 19       # Phase 2 예약 ID
+    FARMLAND = 19
     BRIDGE_PLANK = 20
 
 
@@ -85,8 +94,19 @@ class Vec3:
         return [round(self.x, 4), round(self.y, 4), round(self.z, 4)]
 
     @staticmethod
-    def from_list(vals: list[float]) -> Vec3:
-        return Vec3(float(vals[0]), float(vals[1]), float(vals[2]))
+    def from_list(vals: list[float], fallback: Vec3 | None = None) -> Vec3:
+        if not isinstance(vals, (list, tuple)) or len(vals) < 3:
+            if fallback is not None:
+                return fallback.copy()
+            raise ValueError("Vec3 좌표 리스트 형식이 올바르지 않습니다.")
+        fx = _finite_float(vals[0], fallback.x if fallback else float("nan"))
+        fy = _finite_float(vals[1], fallback.y if fallback else float("nan"))
+        fz = _finite_float(vals[2], fallback.z if fallback else float("nan"))
+        if not (math.isfinite(fx) and math.isfinite(fy) and math.isfinite(fz)):
+            if fallback is not None:
+                return fallback.copy()
+            raise ValueError("Vec3 좌표에 비유한(NaN/Inf) 값이 포함되었습니다.")
+        return Vec3(fx, fy, fz)
 
 
 @dataclass(slots=True)
@@ -99,9 +119,16 @@ class ItemStack:
 
     @staticmethod
     def from_dict(data: dict[str, Any] | None) -> ItemStack | None:
-        if not data:
+        if not data or not isinstance(data, dict):
             return None
-        return ItemStack(item_id=str(data["item_id"]), quantity=int(data["quantity"]))
+        try:
+            item_id = str(data["item_id"])
+            qty = int(data["quantity"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if not item_id or qty <= 0:
+            return None
+        return ItemStack(item_id=item_id, quantity=qty)
 
 
 @dataclass(slots=True)
@@ -135,6 +162,10 @@ class StructureInstance:
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> StructureInstance:
+        if not isinstance(data, dict):
+            raise ValueError("StructureInstance 형식이 올바르지 않습니다.")
+        max_hp = max(1, int(data.get("max_hp", 100)))
+        hp = max(0, min(max_hp, int(data.get("hp", max_hp))))
         return StructureInstance(
             struct_id=str(data["struct_id"]),
             structure_type=str(data["structure_type"]),
@@ -143,9 +174,9 @@ class StructureInstance:
             z=int(data["z"]),
             rotation=int(data.get("rotation", 0)) % 4,
             is_open=bool(data.get("is_open", False)),
-            hp=int(data.get("hp", 100)),
-            max_hp=int(data.get("max_hp", 100)),
-            cooldown=float(data.get("cooldown", 0.0)),
+            hp=hp,
+            max_hp=max_hp,
+            cooldown=max(0.0, _finite_float(data.get("cooldown", 0.0), 0.0)),
             activated=bool(data.get("activated", False)),
         )
 
@@ -209,6 +240,10 @@ class WorldMeta:
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> WorldMeta:
+        if not isinstance(data, dict):
+            raise ValueError("WorldMeta 형식이 올바르지 않습니다.")
+        tod = _finite_float(data.get("time_of_day", 0.15), 0.15) % 1.0
+        play_s = max(0.0, _finite_float(data.get("play_seconds", 0.0), 0.0))
         return WorldMeta(
             schema_version=int(data.get("schema_version", 1)),
             slot_id=str(data["slot_id"]),
@@ -216,9 +251,9 @@ class WorldMeta:
             seed=int(data["seed"]),
             created_at=str(data["created_at"]),
             updated_at=str(data["updated_at"]),
-            day_number=int(data.get("day_number", 1)),
-            time_of_day=float(data.get("time_of_day", 0.15)),
-            play_seconds=float(data.get("play_seconds", 0.0)),
+            day_number=max(1, int(data.get("day_number", 1))),
+            time_of_day=tod,
+            play_seconds=play_s,
         )
 
 
