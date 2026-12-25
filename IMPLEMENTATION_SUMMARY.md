@@ -65,6 +65,12 @@
 4. **오프스크린 Xvfb 스모크 (`--no-save`, GLSL 130 + `ATLAS_VERSION=3` + G5 + Turn 4 최종 실측)**
    - `xvfb-run -a -s "-screen 0 1280x720x24" env LIBGL_ALWAYS_SOFTWARE=1 VOXEL_FRONTIER_HOME="$TMP_SMK" PYTHONPATH=src python3 -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --no-save --screenshot "$TMP_SMK/smoke.png"`
    - 출력: 종료 코드 `0`, `1280×720 RGBA PNG (1,233,281 bytes, saves=False, stderr_bytes=0)`
+5. **GitHub Actions CI 실측 (커밋 `2aa7d70`, 런 ID `51778087889`)**
+   - `Headless Tests (Linux)`: `success` (`2m39s`, `572 passed`)
+   - `Offscreen Smoke (Linux)`: `success` (`43s`, `ci-smoke-screenshot` 업로드)
+   - `Build Windows Desktop App (.exe zip)`: `success` (`1m13s`)
+     - `Self-check frozen Windows executable`: `self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True` (`110` bytes 로그, 종료 코드 `0`, 오류/트레이스백/`saves/` 부재)
+     - 아티팩트: `VoxelFrontier-v0.5.0-windows-x64.zip` (`71,636,147` bytes) + `.sha256`, 최상위 단일 폴더 `VoxelFrontier/`, Node.js 20 deprecated 경고 `0`건
 
 ### 4.2 `v0.5.0` GitHub Actions CI 실측 이력 (태그 `v0.5.0`, 커밋 `76e338d`, 런 ID `51718255962`)
 - `Headless Tests (Linux)`: `success` (`331 passed`)

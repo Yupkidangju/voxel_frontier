@@ -81,6 +81,7 @@
 - **Turn 4 수정 후 통과 게이트 (`[Unreleased]` 최종 실측)**:
   1. `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider`: **`572 passed in 359.03s (0:05:59)`** (`0 failed, 0 skipped, 0 xfailed`, `tests/test_turn4_audit_regressions.py` `7`건 포함). (PASS)
   2. `python3 -m compileall -q src tests packaging`, Ruby `YAML.safe_load_file` 2건, `git diff --check`, `--self-check`(빈 디렉터리 + 기존 `saves/` 디렉터리 각 `self-check OK: i18n=430 wavs=29 atlas=25110 bytes frozen=False`), `xvfb-run` 12프레임 스모크(`1,233,281` bytes, `1280×720` RGBA, `saves=False`, `stderr_bytes=0`). (PASS)
+  3. GitHub Actions `51778087889` (`main`, 커밋 `2aa7d70`): `Headless Tests` `2m39s` / `Offscreen Smoke` `43s` / `Build Windows Desktop App` `1m13s` 전량 **`success`**, `VoxelFrontier.exe --self-check` 실측(`self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True`, `110` bytes 로그), `VoxelFrontier-v0.5.0-windows-x64.zip` (`71,636,147` bytes, 최상위 단일 폴더 `VoxelFrontier/`), Node.js 20 경고 `0`건. (PASS)
 
 ### Phase 5 후보 (추후 진행 예정)
 - [ ] 실기기 Windows에서 릴리스 ZIP(`VoxelFrontier.exe`) 실행·한글 폰트(`malgun.ttf`)·OpenAL 오디오·마우스 피킹 검증
