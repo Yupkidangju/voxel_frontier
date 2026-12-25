@@ -78,21 +78,21 @@ Ursina(Panda3D) 기반 2.5D 쿼터뷰 직교 카메라와 진짜 3D 복셀 청�
    - `--self-check` 플래그 지정 시 창 생성 없이 번들 import(`ursina`, `panda3d`, `PIL`, `pyperclip`, `screeninfo`, `voxel_frontier`), `load_i18n("ko")`, 아틀라스/오디오 생성, `SimulationEngine` 1틱 실행, `saves/` 미생성을 검증해 `self-check OK` 로그를 남기고 종료 코드 `0`을 반환한다(오류 시 대화상자 없이 `1` 반환).
    - `--no-save` 플래그(또는 `main()`/`VoxelFrontierApp.__init__()` 모두 `smoke_frames > 0` 기본값) 시 `SaveStore` 미초기화(`saves/` 미생성)
    - `data/i18n/ko.json` 로드 (언어 코드 패턴·경계 검증)
-   - 절차적 텍스처 아틀라스(`ATLAS_VERSION=3`, `32×32×2` `voxel_atlas.png`) 및 절차적 WAV(`SYNTH_VERSION=2`, `29`트랙) 생성·자체 검증
-   - Ursina 앱 생성(`window.fps_counter.enabled = False`) + 직교 카메라(스프링 추종·부드러운 FOV·트라우마 쉐이크) 설정 + GLSL 130 셰이더(폴백 안전) + 한글 폰트 적용 + `HudController` `7`개 확장 콜백(`on_graphics_quality` 포함) 연결
+   - 절차적 텍스처 아틀라스(`ATLAS_VERSION=3`, `32×32×2` `voxel_atlas.png`) 및 절차적 WAV(`SYNTH_VERSION=3`, 멀티바 BGM `6` + SFX `23` = `29`트랙) 생성·자체 검증
+   - Ursina 앱 생성(`window.fps_counter.enabled = False`) + 직교 카메라(`clip_plane_near=-80.0`, `clip_plane_far=220.0`, 제로-롤 명시 회전 `rotation=(35.2644°, cam_yaw, 0.0)`, 스프링 추종·부드러운 FOV·평행이동 전용 트라우마 쉐이크) 설정 + GLSL 130 셰이더(폴백 안전) + 한글 폰트 적용 + `HudController` `7`개 확장 콜백(`on_graphics_quality` 포함) 연결
    - 메인 메뉴 화면 표시 (`title_screen`)
 3. 월드 진입 시:
    - `SaveStore`로 슬롯 메타·플레이어·델타 로드(또는 신규 생성 / `--no-save` 인메모리 `WorldMeta`, 손상/심볼릭 링크 차단 시 오류 SFX + 토스트 안내)
    - `SimulationEngine` 인스턴스화 + 초기 청크(`LOAD_RADIUS=3`) 생성 + 지형 안전 유적 랜드마크 배치
    - `_victory_shown`을 로드된 3대 보스 처치 상태로 초기화, 카메라/FX/큐 상태 초기화
-   - `VoxelWorldRenderer.sync(sim, initial_burst=True)` + 카메라 스냅 + `audio.set_ambient(sim.active_ambient_track())`
+   - 카메라 스냅 + `VoxelWorldRenderer.sync(sim, initial_burst=True)` + `audio.set_ambient(sim.active_ambient_track())`
 4. 프레임 루프:
-   - 입력 수집 → 직교 마우스 레이캐스트(`compute_ortho_ray_origin`, 구조물/작물/조건부 수면 피킹) → `InputState` 생성
+   - 카메라 갱신(`_update_camera(dt)`, 1프레임 지연 제거) → 입력 수집 → 직교 마우스 수평면(`y = p.y + 0.9`) 전투 조준 + 로드 전용 블록 피킹(`compute_ortho_ray_origin`, 구조물/작물/조건부 수면) → 시각 `self.cam_yaw` 기반 `InputState` 생성
    - `inp.interact_pressed` 시 `step()` 직전에 `sim.nearest_interactable()`로 예비 시설 탭(`pending_station_tab`)을 확보하고, `step()` 이후 `_station_tab_from_events(events)`가 일치하면 우선 사용(`pending_station_tab`은 폴백)
    - `SimulationEngine.step(dt, inp)` 실행 → `events` 반환 + `sim.consume_physics_cues()` 드레인(틱당 상한 `64`) → `entity_renderer.handle_events(events)` / `entity_renderer.handle_physics_cues(cues, world=sim.world)` & `app._dispatch_events(events)`(`34`종 `EventKind` 전수 처리 + 방향성 트라우마 쉐이크 + 거리 감쇠 오디오) & `app._handle_physics_cues(cues, dt)`(착지 딥 + 기존 `29` WAV 감쇠 재사용)
-   - 모드 전이 시 입력 버퍼(`_edges`) 초기화, 시설 `F` 연동 `open_inventory(initial_category=..., sim=sim)`, `PLAYING` 중 동적 앰비언트 갱신, `world_renderer.sync(sim)` / `entity_renderer.sync(sim, dt, tb, pb)` / `_update_camera(dt)` / `hud.update_hud(sim, dt)`(방사형 비네트 포함)
+   - 모드 전이 시 입력 버퍼(`_edges`) 초기화, 시설 `F` 연동 `open_inventory(initial_category=..., sim=sim)`, `PLAYING` 중 동적 앰비언트 갱신(볼륨 dirty-check), `world_renderer.cam_yaw`/`hud.cam_yaw` 동기화 후 `world_renderer.sync(sim)` / `entity_renderer.sync(sim, dt, tb, pb)` / `hud.update_hud(sim, dt)`(dirty-check, 방사형 비네트, 미니맵 시야 화살표 포함)
    - `not no_save and sim.should_autosave()` 시 자동 저장(`60.0s`)
-   - 스모크 스크린샷 저장 시 `Filename.fromOsSpecific()` 사용 및 반환 `bool` 검증(실패 시 종료 코드 `1`)
+   - 스모크 종료 시 실엔진 Ursina 카메라 불변식(4방향 제로-롤, `clip_near < 0`, `clip_far >= 200`, `WASD` 일치, 구름 비차폐) 검증 + `Filename.fromOsSpecific()` 스크린샷 저장 및 반환 `bool` 검증(실패 시 종료 코드 `1`)
 
 ## 8. 디렉터리 구조
 
@@ -124,15 +124,16 @@ voxel_frontier/
 │   ├── audit_report_3.md         # Turn 3 감사 리포트 (HOLD — Windows 릴리스 파이프라인)
 │   ├── audit_report_4.md         # Turn 4 감사 리포트 (HOLD — M1~M5/Turn 4 보완 완료)
 │   ├── audit_report_5.md         # Turn 5 감사 리포트 (HOLD — 그래픽·물리 Turn 5 보완 완료)
-│   └── audit_report_6.md         # Turn 6 재감사 리포트 (PASS — 지적 0건)
+│   ├── audit_report_6.md         # Turn 6 재감사 리포트 (PASS — 지적 0건)
+│   └── audit_report_7.md         # Turn 7 Windows 10 집중 감사 리포트 (HOLD — 카메라·BGM·성능 전량 보완)
 ├── saves/                        # 런타임 생성 월드 슬롯 (gitignore)
 ├── logs/                         # 런타임 회전 로그 (심볼릭 링크 거부, gitignore)
 ├── .cache/                       # 런타임 생성 오디오/아틀라스 캐시 (gitignore)
 ├── src/
-│   └── voxel_frontier/           # 42개 .py 모듈 (ko.json 포함 43, 22,540 LOC)
+│   └── voxel_frontier/           # 42개 .py 모듈 (ko.json 포함 43, 23,864 LOC)
 │       ├── __init__.py
 │       ├── __main__.py
-│       ├── app.py                # Ursina 엔트리포인트, 34 EventKind, 스프링 카메라·트라우마 쉐이크·PhysicsCue 브리지·품질 연동
+│       ├── app.py                # Ursina 엔트리포인트, 34 EventKind, 제로-롤 2.5D 카메라·수평면 조준·실엔진 스모크 단언·품질 연동
 │       ├── core/
 │       │   ├── __init__.py
 │       │   ├── config.py         # VOXEL_FRONTIER_HOME / sys.frozen / OS 사용자 데이터 경로 해석
@@ -146,13 +147,13 @@ voxel_frontier/
 │       │       └── ko.json       # 한국어 UI 문자열 테이블 (430키)
 │       ├── world/
 │       │   ├── __init__.py
-│       │   ├── generator.py      # 시드 기반 무한 바이옴/강/산/나무/광석 생성기
-│       │   ├── chunk.py          # Chunk, WorldMap, get_terrain_surface_y, get_water_surface_y, 델타 검증, 이웃 dirty
-│       │   ├── mesher.py         # 노출면 컬링 + 코너 AO + 수관 그림자 + 바이옴 틴트 + 수심/해안 + 자발광 + LUT 최적화
-│       │   └── physics.py        # 복셀 AABB 충돌(CollisionResult·서브스테핑·계단 스텝업), compute_submersion, sample_water_wave, DDA 레이캐스트
+│       │   ├── generator.py      # 시드 기반 무한 바이옴/강/산/나무/광석 생성기 (공유 노이즈·컬럼 캐시 생성)
+│       │   ├── chunk.py          # Chunk(biomes/surfaces 캐시), WorldMap(edit_version·max_new_chunks 버짓·델타 검증)
+│       │   ├── mesher.py         # Panda3D 전면 와인딩(double_sided=False), 노출면 컬링·AO·수관 그림자·경량 식생
+│       │   └── physics.py        # 복셀 AABB 충돌(CollisionResult·서브스테핑·계단 스텝업), 수면 부력, 로드 전용 DDA 레이캐스트
 │       ├── game/
 │       │   ├── __init__.py
-│       │   ├── entities.py       # 분리형 버프, 마일스톤/통계 카운터, 비직렬화 운동학 필드(Player/Monster/Projectile/Drop/Vehicle/Fishing)
+│       │   ├── entities.py       # 분리형 버프, 마일스톤/통계 카운터, 비직렬화 운동학·작물 수분 캐시 필드
 │       │   ├── inventory.py      # 인벤토리·핫바(직접 장착)·장비(해제)·보관함·증표 드랍 면제
 │       │   ├── crafting.py       # 스테이션 메타 기반 can_craft, CraftAvailability, execute_craft
 │       │   ├── combat.py         # 콤보·히트박스·투사체·대시·데미지/채굴 계산
@@ -160,27 +161,27 @@ voxel_frontier/
 │       │   ├── save_store.py     # 2단계 3파일 원자적 커밋, 심볼릭 링크·손상 JSON·meta.slot_id 방어
 │       │   ├── persistence.py    # 스냅샷 내보내기/복원/상한 정규화 (비직렬화 물리 필드 리셋)
 │       │   ├── landmarks.py      # 4바이옴 지형 안전 유적, 분리 전리품, 근접 발견
-│       │   ├── lifestyle.py      # 농사·요리/섭취·포물선 낚시(파동 출렁임·장력)·허기 경고
+│       │   ├── lifestyle.py      # 농사(edit_version 수분 캐시)·요리/섭취·포물선 낚시·허기 경고
 │       │   ├── defense.py        # 포탑 LOS(고정 18), 함정(spike_trap 상향 띄우기), 문 토글, 실시간 벽/문 HP
 │       │   ├── transport.py      # 관성 철로/수레(경사/코스팅/뱅킹)·관성 나룻배(항력/파동 부력), 탈것 회수, 웨이포인트
 │       │   ├── bosses.py         # EnemyDef.biome 스폰, 질량 넉백, 포물선 탄도/DDA 법선, 바운스 드랍, 보스 AoE 예고/제단 가호
 │       │   ├── milestones.py     # 개척 마일스톤 8종 평가 및 보상
-│       │   └── simulation.py     # 코디네이터 (1,403 LOC) + PhysicsCue 버스(64/tick) + 운동학 이동/부력 + 읽기 전용/액션 헬퍼 14종
+│       │   └── simulation.py     # 코디네이터 (1,443 LOC) + PhysicsCue 버스(64/tick) + 청크/틱 캐시 + 읽기 전용/액션 헬퍼 14종
 │       ├── audio/
 │       │   ├── __init__.py
-│       │   └── synth.py          # SYNTH_VERSION=2 순수 Python WAV 29종 (앰비언트 6 + SFX 23)
+│       │   └── synth.py          # SYNTH_VERSION=3 순수 Python WAV 29종 (멀티바 BGM 6 + SFX 23, 인메모리 캐시)
 │       └── render/
 │           ├── __init__.py
 │           ├── atlas.py          # ATLAS_VERSION=3 PIL 32×32×2(256×256) 아틀라스 + 순수 PIL 방사형 그림자/비네트
-│           ├── shaders.py        # 신규: 인라인 GLSL 130 지형·수면 셰이더 + 스텁/구형 GPU 안전 폴백 헬퍼
-│           ├── mesh_builders.py  # 신규: 다관절 영웅/몬스터 5/보스 3/탈것/투사체/16분할 링/슬래시 호/그림자 절차적 메시
-│           ├── vfx.py            # 신규: 바운스 3D 파편·슬래시·충격파·보스 예고 링·현수선 낚싯줄·채굴 균열·PhysicsCue VFX
-│           ├── ui_theme.py       # 시맨틱/비네트 색상·타이포 토큰 및 한글 폰트 로더
-│           ├── world_renderer.py # 선형 안개(56,118), 2차 감쇠 점광원, 셰이더 동기화, 살아있는 구조물/입자/구름, set_quality()
-│           ├── entity_renderer.py# 다관절 엔티티·동적 그림자·handle_physics_cues()·set_quality()·이벤트 FX
-│           ├── audio_player.py   # set_ambient/stop_ambient, SFX/BGM 볼륨 채널, Filename.fromOsSpecific
-│           └── hud.py            # 방사형 비네트, Pause 그래픽 품질 토글, FIFO 토스트, 8탭 제작, 페이지네이션, 마일스톤, 승리
-└── tests/                        # 37 테스트 모듈, 580 수집 항목
+│           ├── shaders.py        # 인라인 GLSL 130 지형·수면 셰이더 + panda3d 벡터 클래스 캐시 + 폴백 헬퍼
+│           ├── mesh_builders.py  # 다관절 영웅/몬스터 5/보스 3/탈것/투사체/16분할 링/슬래시 호/그림자 절차적 메시
+│           ├── vfx.py            # 엔티티 풀링 기반 바운스 3D 파편·슬래시·충격파·보스 예고 링·현수선 낚싯줄·PhysicsCue VFX
+│           ├── ui_theme.py       # 시맨틱/비네트/미니맵 화살표 색상·타이포 토큰 및 한글 폰트 로더
+│           ├── world_renderer.py # double_sided=False 청크, cam_yaw 기준 구름/하늘, 정적 구조물 flatten_strong, 셰이더/입자
+│           ├── entity_renderer.py# 다관절 엔티티·장비 dirty-check·정지 그림자 캐시·플로팅 텍스트 풀링·이벤트 FX
+│           ├── audio_player.py   # set_ambient/stop_ambient(60Hz setVolume dirty-check), SFX/BGM 볼륨 채널, Filename.fromOsSpecific
+│           └── hud.py            # 전수 dirty-check, 유휴 _hurt_flash 비활성, 4블록 양자화 미니맵+cam_yaw 화살표, 방사형 비네트, Pause 품질 토글
+└── tests/                        # 38 테스트 모듈, 586 수집 항목
     ├── test_world_generation.py
     ├── test_chunk_and_mesher.py
     ├── test_physics_and_raycast.py

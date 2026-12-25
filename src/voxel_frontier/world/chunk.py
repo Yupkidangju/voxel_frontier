@@ -85,14 +85,23 @@ def sanitize_world_deltas(deltas: object) -> dict[str, dict[str, int]]:
 
 
 class Chunk:
-    __slots__ = ("cx", "cz", "blocks", "dirty", "version")
+    __slots__ = ("cx", "cz", "blocks", "dirty", "version", "biomes", "surfaces")
 
-    def __init__(self, cx: int, cz: int, blocks: bytearray) -> None:
+    def __init__(
+        self,
+        cx: int,
+        cz: int,
+        blocks: bytearray,
+        biomes: list[BiomeId] | None = None,
+        surfaces: list[int] | None = None,
+    ) -> None:
         self.cx = cx
         self.cz = cz
         self.blocks = blocks
         self.dirty = True
         self.version = 0
+        self.biomes = biomes
+        self.surfaces = surfaces
 
     def get(self, lx: int, y: int, lz: int) -> BlockId:
         if y < 0 or y >= WORLD_HEIGHT or lx < 0 or lx >= CHUNK_SIZE or lz < 0 or lz >= CHUNK_SIZE:
@@ -116,6 +125,7 @@ class WorldMap:
         self.chunks: dict[tuple[int, int], Chunk] = {}
         # "cx,cz" -> {"x,y,z": block_id}
         self.deltas: dict[str, dict[str, int]] = sanitize_world_deltas(deltas)
+        self.edit_version: int = 0
 
     def chunk_key(self, cx: int, cz: int) -> str:
         return f"{cx},{cz}"
@@ -125,8 +135,13 @@ class WorldMap:
         chunk = self.chunks.get(coord)
         if chunk is not None:
             return chunk
-        raw = self.generator.generate_chunk_blocks(cx, cz)
-        chunk = Chunk(cx, cz, raw)
+        gen_data = getattr(self.generator, "generate_chunk_data", None)
+        if callable(gen_data):
+            raw, biomes, surfaces = gen_data(cx, cz)
+            chunk = Chunk(cx, cz, raw, biomes=biomes, surfaces=surfaces)
+        else:
+            raw = self.generator.generate_chunk_blocks(cx, cz)
+            chunk = Chunk(cx, cz, raw)
         ckey = self.chunk_key(cx, cz)
         if ckey in self.deltas:
             raw_bucket = self.deltas[ckey]
@@ -164,19 +179,39 @@ class WorldMap:
         return chunk
 
     def update_loaded_chunks(
-        self, center_x: float, center_z: float, load_radius: int = LOAD_RADIUS, unload_radius: int = UNLOAD_RADIUS
+        self,
+        center_x: float,
+        center_z: float,
+        load_radius: int = LOAD_RADIUS,
+        unload_radius: int = UNLOAD_RADIUS,
+        max_new_chunks: int | None = None,
     ) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
-        """플레이어 주변 청크를 로드하고 먼 청크를 언로드한다. (추가됨, 제거됨) 반환."""
+        """플레이어 주변 청크를 로드하고 먼 청크를 언로드한다. (추가됨, 제거됨) 반환.
+
+        `max_new_chunks`가 지정되면 플레이어 중앙 청크를 우선 보장한 뒤 가장 가까운 청크부터
+        프레임당 최대 `max_new_chunks`개만 생성해 이동 중 청크 경계 스파이크를 분산한다.
+        """
         ccx, _ = floor_div_mod(int(round(center_x)), CHUNK_SIZE)
         ccz, _ = floor_div_mod(int(round(center_z)), CHUNK_SIZE)
 
-        added: list[tuple[int, int]] = []
+        missing: list[tuple[int, int, int]] = []
         for dz in range(-load_radius, load_radius + 1):
             for dx in range(-load_radius, load_radius + 1):
                 coord = (ccx + dx, ccz + dz)
                 if coord not in self.chunks:
-                    self.ensure_chunk(coord[0], coord[1])
-                    added.append(coord)
+                    missing.append((dx * dx + dz * dz, coord[0], coord[1]))
+
+        added: list[tuple[int, int]] = []
+        if missing:
+            if max_new_chunks is not None:
+                budget = max(1, int(max_new_chunks))
+                missing.sort(key=lambda item: item[0])
+                selected = missing[:budget]
+            else:
+                selected = missing
+            for _, cx, cz in selected:
+                self.ensure_chunk(cx, cz)
+                added.append((cx, cz))
 
         removed: list[tuple[int, int]] = []
         for coord in list(self.chunks.keys()):
@@ -225,6 +260,7 @@ class WorldMap:
         cz, lz = floor_div_mod(z, CHUNK_SIZE)
         chunk = self.ensure_chunk(cx, cz)
         chunk.set(lx, y, lz, valid_bid)
+        self.edit_version += 1
 
         if record_delta:
             ckey = self.chunk_key(cx, cz)
@@ -325,7 +361,29 @@ class WorldMap:
         return self._water_surface_y_in_chunk(chunk, lx, wy, lz)
 
     def get_biome(self, x: int, z: int) -> BiomeId:
+        if not (isinstance(x, bool) or isinstance(z, bool)) and isinstance(x, int) and isinstance(z, int):
+            cx, lx = floor_div_mod(x, CHUNK_SIZE)
+            cz, lz = floor_div_mod(z, CHUNK_SIZE)
+            chunk = self.chunks.get((cx, cz))
+            if chunk is not None and chunk.biomes is not None:
+                return chunk.biomes[lz * CHUNK_SIZE + lx]
         return self.generator.sample_biome(x, z)
+
+    def get_cached_column(self, x: int, z: int) -> tuple[BiomeId, int, bool] | None:
+        """로드된 청크의 캐시된 (바이옴, 지표면 y, 수면 여부)를 반환한다(미로드 시 None)."""
+        cx, lx = floor_div_mod(x, CHUNK_SIZE)
+        cz, lz = floor_div_mod(z, CHUNK_SIZE)
+        chunk = self.chunks.get((cx, cz))
+        if chunk is None or chunk.biomes is None or chunk.surfaces is None:
+            return None
+        c_idx = lz * CHUNK_SIZE + lx
+        biome = chunk.biomes[c_idx]
+        h = chunk.surfaces[c_idx]
+        # SEA_LEVEL 아래이면 강/수역
+        from voxel_frontier.core.types import SEA_LEVEL
+
+        is_water = h <= SEA_LEVEL and chunk.get(lx, min(SEA_LEVEL, WORLD_HEIGHT - 1), lz) == BlockId.WATER
+        return biome, h, is_water
 
     def get_surface_y(self, x: int, z: int) -> int:
         """해당 (x, z)에서 플레이어가 발을 디딜 수 있는 가장 높은 solid 블록 바로 위 y 반환."""

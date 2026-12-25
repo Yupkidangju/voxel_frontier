@@ -189,10 +189,11 @@ class _StubCamera:
         self.ui = _StubEntity()
         self.orthographic = True
         self.fov = 22.0
-        self.clip_near = -80.0
-        self.clip_far = 220.0
+        self.clip_plane_near = -80.0
+        self.clip_plane_far = 220.0
         self.position = _StubVec3(0.0, 20.0, -20.0)
         self.world_position = self.position
+        self.rotation: tuple[float, float, float] = (35.2644, 45.0, 0.0)
         self.right = _StubVec3(1.0, 0.0, 0.0)
         self.up = _StubVec3(0.0, 1.0, 0.0)
         self.forward = _StubVec3(0.0, -0.6, 0.8)
@@ -526,12 +527,14 @@ def test_g5_camera_spring_follow_lookahead_and_snap() -> None:
             app._update_camera(0.05, snap=False)
         assert env.camera.position.x > snap_x + 0.15
 
-        # snap=True는 yaw 및 포커스를 즉시 타깃으로 맞춘다
+        # snap=True는 yaw 및 포커스를 즉시 타깃으로 맞추고 제로-롤 회전을 설정한다 (look_at 미호출)
         app.cam_yaw_target = 135.0
         app._update_camera(0.0, snap=True)
         assert app.cam_yaw == pytest.approx(135.0)
-        assert env.camera.last_look_at is not None
-        assert env.camera.last_look_at.x == pytest.approx(p.pos.x, abs=1e-5)
+        assert app._cam_focus_x == pytest.approx(p.pos.x, abs=1e-5)
+        assert env.camera.last_look_at is None
+        assert env.camera.rotation[1] == pytest.approx(135.0)
+        assert env.camera.rotation[2] == pytest.approx(0.0)
 
 
 # ---------------------------------------------------------------------------
@@ -1228,8 +1231,9 @@ def test_g5_app_hostile_camera_bounds_yaw_hitstop_and_cue_hardening() -> None:
         assert abs(app._cam_focus_y) <= bound
         assert abs(app._cam_focus_z) <= bound
         assert all(math.isfinite(c) and abs(c) < 1e7 for c in env.camera.position)
-        assert env.camera.last_look_at is not None
-        assert all(math.isfinite(c) and abs(c) < 1e7 for c in env.camera.last_look_at)
+        assert env.camera.last_look_at is None
+        assert all(math.isfinite(c) for c in env.camera.rotation)
+        assert env.camera.rotation[2] == pytest.approx(0.0)
 
         orig_pos = app.sim.player.pos
         app.sim.player.pos = Vec3(0.0, bound, 0.0)

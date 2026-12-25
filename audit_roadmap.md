@@ -97,7 +97,14 @@
 
 ### Turn 6 독립 재감사 (`docs/audit/audit_report_6.md`, `a43ef8f` — **`PASS`** → `v0.6.0` 릴리스)
 - **최종 판정:** **`PASS`** (대상 커밋 `475f84e`, CI 런 `51787438900` — Turn 5 항목 5건(`DBG-F015`~`DBG-F018`, `IMP-F014`) + Info 폴리시 4건 전량 **`Verified`**, Pass 1·2·3 잔여 차단·비차단 이슈 **`0`건**, `580 passed, 0 warnings`).
-- **릴리스 조치:** `pyproject.toml`, `src/voxel_frontier/__init__.py`, `CHANGELOG.md` 및 D3D 문서 일괄 `0.6.0` 동기화 후 `v0.6.0` 태그 푸시로 Windows 데스크톱 GitHub Release 발행.
+- **릴리스 조치:** `pyproject.toml`, `src/voxel_frontier/__init__.py`, `CHANGELOG.md` 및 D3D 문서 일괄 `0.6.0` 동기화 후 `v0.6.0` 태그 푸시로 Windows 데스크톱 GitHub Release 발행 (`85d30a3`, CI 런 `51795618242` PASS).
+
+### Turn 7 Windows 10 실기기 집중 감사 보완 (`docs/audit/audit_report_7.md`, `7e4bfb2` — **`HOLD`** → 전량 보완, Turn 8 재감사 대기)
+- [x] `DBG-F019` / `XPF-F005` (`Critical`): `app.py`에서 `camera.look_at()` 완전 제거 → 제로-롤 명시 회전 `camera.rotation = (35.2644°, self.cam_yaw, 0.0)` + 평행이동 전용 셰이크 적용 + 오프스크린 스모크(`--smoke-frames`) 실엔진 Ursina 카메라 불변식(4방향 제로-롤, `clip_near < 0`, `WASD` 일치, 구름 비차폐) 단언 추가.
+- [x] `DBG-F020` (`Major`): `camera.clip_plane_near = -80.0` / `clip_plane_far = 220.0` 오타 수정, `_update_camera(dt)` 선행 실행 + 시각 `self.cam_yaw`를 `InputState`/`world_renderer`/`hud`에 전달, 전투 조준 수평면(`y = p.y + 0.9`) 교차점 전환, `world_renderer._animate_clouds_and_sky()` `cam_yaw` 기준 회전.
+- [x] `IMP-F015` (`Major`): `audio/synth.py` `SYNTH_VERSION=3` 멀티바(12.8~16.0s) 화성·베이스·아르페지오·멜로디·보스 타악 루프 전면 개편 + 인메모리 WAV 캐시, `audio_player.py` `_last_ambient_applied_vol` 60Hz `setVolume()` 중복 차단.
+- [x] `DBG-F021` (`Critical`) / `IMP-F016` (`Minor`): `hud.py` 24~26개 위젯 dirty-check 및 유휴 `_hurt_flash` 비활성화, 미니맵 4블록 양자화 + `Chunk` 컬럼 캐시 + 단일 패스 델타 파싱 + `cam_yaw` 흰색 시야 화살표(`MINIMAP_ARROW_RGBA`), `simulation.nearest_biome_direction()` 청크 캐시, `CropState.hydrated` (`edit_version` + 1.5s) 캐시.
+- [x] `DBG-F022` (`Major`): `raycast_voxel()` `get_block_if_loaded()` 및 `extra_targets_2`, `generator.py` 공유 노이즈 + `Chunk` `biomes`/`surfaces` 캐시, `update_loaded_chunks(max_new_chunks=2)`, `mesher.py` Panda3D `y-up-left` 전면 와인딩 교정 및 청크 `double_sided=False`(스모크 스크린샷 육안 검증 완료)·`FLOWER_PATCH`/`BERRY_BUSH` `-84%` 경량화, `shaders.py` 벡터 클래스 캐시, `vfx.py`/플로팅 텍스트 엔티티 풀링, 정적 구조물 `flatten_strong()`, 정지 그림자·영웅 장비 dirty-check, `tests/test_turn7_audit_regressions.py`(`6`건) 추가.
 
 ### Phase 5 후보 (추후 진행 예정)
 - [ ] 실기기 Windows에서 릴리스 ZIP(`VoxelFrontier.exe`) 실행·한글 폰트(`malgun.ttf`)·OpenAL 오디오·마우스 피킹 검증

@@ -998,6 +998,7 @@ def test_station_f_movement_race_uses_post_step_event_tab(monkeypatch: pytest.Mo
         sim.player.buff_speed_timer = 5.0
         sim.player.buff_speed_mult = 5.0
         app, rec = _make_recorder_app(app_mod, sim)
+        app.cam_yaw = 0.0
         app.cam_yaw_target = 0.0
         monkeypatch.setitem(app_mod.held_keys, "d", 1)
         monkeypatch.setattr(app_mod.utime, "dt", 0.016, raising=False)
@@ -1023,6 +1024,7 @@ def test_station_f_movement_race_uses_post_step_event_tab(monkeypatch: pytest.Mo
         sim.player.buff_speed_timer = 5.0
         sim.player.buff_speed_mult = 5.0
         app, rec = _make_recorder_app(app_mod, sim)
+        app.cam_yaw = 0.0
         app.cam_yaw_target = 0.0
         monkeypatch.setitem(app_mod.held_keys, "d", 1)
         monkeypatch.setattr(app_mod.utime, "dt", 0.016, raising=False)

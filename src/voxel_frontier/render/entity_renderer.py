@@ -468,8 +468,35 @@ class EntityRenderer:
         self._dash_afterimage_cd = 0.0
         self._bobber_ripple_cd = 0.0
         self._last_weapon_id: str | None = None
+        self._last_weapon_sig: object = object()
+        self._last_armor_sig: object = object()
+        self._shadow_ground_cache: dict[object, tuple[int, int, float, float, float, float]] = {}
+        self._float_text_pool: list[Any] = []
         self._last_world: Any | None = None
         self._initialized: bool = True
+
+    def _cached_ground_y(self, key: object, world: Any, x: float, y: float, z: float) -> float:
+        """정지 엔티티의 접지 그림자 지면 스캔 결과를 world.edit_version 기준으로 캐시한다."""
+        cache = getattr(self, "_shadow_ground_cache", None)
+        if not isinstance(cache, dict):
+            return _find_ground_y_below(world, x, y, z)
+        wid = id(world) if world is not None else 0
+        ever = int(getattr(world, "edit_version", 0)) if world is not None else 0
+        prev = cache.get(key)
+        if (
+            prev is not None
+            and prev[0] == wid
+            and prev[1] == ever
+            and abs(x - prev[2]) < 0.02
+            and abs(y - prev[3]) < 0.02
+            and abs(z - prev[4]) < 0.02
+        ):
+            return prev[5]
+        gy = _find_ground_y_below(world, x, y, z)
+        if len(cache) > 512:
+            cache.clear()
+        cache[key] = (wid, ever, x, y, z, gy)
+        return gy
 
     def set_quality(self, level: str) -> None:
         """그래픽 품질 등급('high' | 'medium')을 설정한다(부분 인스턴스 안전)."""
@@ -568,7 +595,12 @@ class EntityRenderer:
         self._dash_afterimage_cd = 0.0
         self._bobber_ripple_cd = 0.0
         self._last_weapon_id = None
+        self._last_weapon_sig = object()
+        self._last_armor_sig = object()
         self._last_world = None
+        sh_cache = getattr(self, "_shadow_ground_cache", None)
+        if isinstance(sh_cache, dict):
+            sh_cache.clear()
 
         for d_name in ("mob_nodes", "vehicle_nodes", "proj_nodes", "drop_nodes", "_mob_shadows", "_vehicle_shadows"):
             d = getattr(self, d_name, None)
@@ -595,12 +627,18 @@ class EntityRenderer:
             for pt in particles:
                 _safe_destroy(getattr(pt, "ent", None))
             particles.clear()
+        vfx.clear_pool(getattr(self, "root", None))
 
         ftexts = getattr(self, "float_texts", None)
         if isinstance(ftexts, list):
             for ft in ftexts:
                 _safe_destroy(getattr(ft, "ent", None))
             ftexts.clear()
+        ft_pool = getattr(self, "_float_text_pool", None)
+        if isinstance(ft_pool, list):
+            for ent in ft_pool:
+                _safe_destroy(ent)
+            ft_pool.clear()
 
     def _evict_particle_if_needed(self, incoming: int = 1) -> None:
         vfx.evict_particles(self.particles, incoming, MAX_PARTICLES)
@@ -939,6 +977,19 @@ class EntityRenderer:
     ) -> None:
         vfx.spawn_tracer(self.root, self.particles, origin, target, hex_col, ttl=ttl, max_particles=MAX_PARTICLES)
 
+    def _recycle_float_text(self, ent: Any) -> None:
+        if ent is None:
+            return
+        pool = getattr(self, "_float_text_pool", None)
+        if isinstance(pool, list) and len(pool) < MAX_FLOAT_TEXTS and not getattr(ent, "destroyed", False):
+            try:
+                ent.enabled = False
+                pool.append(ent)
+                return
+            except Exception:  # noqa: BLE001
+                pass
+        _safe_destroy(ent)
+
     def _spawn_float_text(
         self,
         x: float,
@@ -951,22 +1002,42 @@ class EntityRenderer:
     ) -> None:
         if len(self.float_texts) >= MAX_FLOAT_TEXTS:
             old = self.float_texts.pop(0)
-            _safe_destroy(old.ent)
+            self._recycle_float_text(old.ent)
         rgb = _hex_to_rgb255(hex_col)
         fx = _world_coord_or(x, 0.0) + random.uniform(-0.18, 0.18)
         fy = _world_coord_or(y, 0.0)
         fz = _world_coord_or(z, 0.0) + random.uniform(-0.18, 0.18)
         safe_scale = _safe_int(scale, 9, 1, 64)
         safe_ttl = _safe_float(ttl, 0.80, 0.05, 10.0)
-        t = Text(
-            text=txt,
-            parent=self.root,
-            position=(fx, fy, fz),
-            scale=safe_scale,
-            color=color.rgba32(rgb[0], rgb[1], rgb[2], 255),
-            billboard=True,
-            unlit=True,
-        )
+        col = color.rgba32(rgb[0], rgb[1], rgb[2], 255)
+        t = None
+        pool = getattr(self, "_float_text_pool", None)
+        if isinstance(pool, list):
+            while pool:
+                cand = pool.pop()
+                if getattr(cand, "destroyed", False):
+                    continue
+                if getattr(cand, "parent", None) is not self.root:
+                    _safe_destroy(cand)
+                    continue
+                t = cand
+                break
+        if t is not None:
+            t.text = txt
+            t.position = (fx, fy, fz)
+            t.scale = safe_scale
+            t.color = col
+            t.enabled = True
+        else:
+            t = Text(
+                text=txt,
+                parent=self.root,
+                position=(fx, fy, fz),
+                scale=safe_scale,
+                color=col,
+                billboard=True,
+                unlit=True,
+            )
         self.float_texts.append(_FloatingText(t, safe_ttl, rgb, pos=(fx, fy, fz)))
 
     def _hide_weapon_parts(self) -> None:
@@ -1000,7 +1071,10 @@ class EntityRenderer:
             if isinstance(eff_wid, str) and eff_wid in ITEMS:
                 display_id = eff_wid
 
+        if display_id == getattr(self, "_last_weapon_sig", None) and display_id == self._last_weapon_id:
+            return
         self._last_weapon_id = display_id
+        self._last_weapon_sig = display_id
         self._hide_weapon_parts()
         if display_id is None:
             self._weapon_blade.enabled = False
@@ -1075,8 +1149,12 @@ class EntityRenderer:
         eq = getattr(inv, "equipment", None) if inv is not None else None
         armor_stack = eq.get("armor") if isinstance(eq, dict) else None
         armor_iid = getattr(armor_stack, "item_id", None) if armor_stack is not None else None
-        if isinstance(armor_iid, str) and armor_iid in ITEMS:
-            acol = color.hex(ITEMS[armor_iid].color_hex)
+        armor_sig = armor_iid if isinstance(armor_iid, str) and armor_iid in ITEMS else None
+        if armor_sig == getattr(self, "_last_armor_sig", object()):
+            return
+        self._last_armor_sig = armor_sig
+        if armor_sig is not None:
+            acol = color.hex(ITEMS[armor_sig].color_hex)
             self._hero_torso.color = acol
             self._hero_shoulder_l.enabled = True
             self._hero_shoulder_r.enabled = True
@@ -1465,7 +1543,7 @@ class EntityRenderer:
         if riding_veh is not None:
             self._hero_shadow.enabled = False
         else:
-            hero_gy = _find_ground_y_below(world, px, py, pz)
+            hero_gy = self._cached_ground_y(("hero",), world, px, py, pz)
             _update_world_shadow(self._hero_shadow, px, py, pz, hero_gy, base_radius=0.52, base_alpha=175)
 
         # 피격 무적 깜빡임
@@ -1519,6 +1597,7 @@ class EntityRenderer:
         self._sync_mining_crack_overlay(p)
 
         # 탈것(광산 수레/나룻배) 동기화 + 기울기·부력·애니메이션·접지 그림자
+        sh_cache = getattr(self, "_shadow_ground_cache", None)
         valid_vehicles: list[tuple[str, Any]] = []
         for veh in vehicles.values():
             if veh is None:
@@ -1532,6 +1611,8 @@ class EntityRenderer:
             if vid not in v_ids:
                 _safe_destroy(self.vehicle_nodes.pop(vid))
                 _safe_destroy(self._vehicle_shadows.pop(vid, None))
+                if isinstance(sh_cache, dict):
+                    sh_cache.pop(("veh", vid), None)
         for vid, veh in valid_vehicles:
             raw_vkind = getattr(veh, "kind", "rowboat")
             vkind = raw_vkind if isinstance(raw_vkind, str) else "rowboat"
@@ -1557,7 +1638,7 @@ class EntityRenderer:
                 vy_p = float(veh.pos.y)
                 vz_p = float(veh.pos.z)
                 ent.position = (vx_p, vy_p, vz_p)
-                v_gy = _find_ground_y_below(world, vx_p, vy_p, vz_p)
+                v_gy = self._cached_ground_y(("veh", vid), world, vx_p, vy_p, vz_p)
                 v_rad = 0.85 if vkind == "minecart" else 1.05
                 _update_world_shadow(vsh, vx_p, vy_p, vz_p, v_gy, base_radius=v_rad, base_alpha=155)
             else:
@@ -1674,6 +1755,8 @@ class EntityRenderer:
             if mid not in m_ids:
                 _safe_destroy(self.mob_nodes.pop(mid))
                 _safe_destroy(self._mob_shadows.pop(mid, None))
+                if isinstance(sh_cache, dict):
+                    sh_cache.pop(("mob", mid), None)
                 tel_entry = self._telegraph_nodes.pop(mid, None)
                 if tel_entry is not None:
                     tel_entry[0].enabled = False
@@ -1710,7 +1793,7 @@ class EntityRenderer:
                 ent.enabled = True
                 mx, my, mz = float(mob.pos.x), float(mob.pos.y), float(mob.pos.z)
                 ent.position = (mx, my, mz)
-                mob_gy = _find_ground_y_below(world, mx, my, mz)
+                mob_gy = self._cached_ground_y(("mob", mid), world, mx, my, mz)
                 _update_world_shadow(
                     msh,
                     mx,
@@ -1856,6 +1939,8 @@ class EntityRenderer:
         for did in list(self.drop_nodes.keys()):
             if did not in d_ids:
                 _safe_destroy(self.drop_nodes.pop(did))
+                if isinstance(sh_cache, dict):
+                    sh_cache.pop(("drop", did), None)
         for did, d in valid_drops:
             ent = self.drop_nodes.get(did)
             if ent is None:
@@ -1878,7 +1963,7 @@ class EntityRenderer:
                     ent.rotation_y = (bphase * 55.0) % 360.0
                 dsh = getattr(ent, "_shadow", None)
                 if dsh is not None:
-                    d_gy = _find_ground_y_below(world, dx, dy, dz)
+                    d_gy = self._cached_ground_y(("drop", did), world, dx, dy, dz)
                     h = max(0.0, (dy + bob_y) - d_gy)
                     if h > 8.0:
                         dsh.enabled = False
@@ -1902,7 +1987,7 @@ class EntityRenderer:
         for ft in list(self.float_texts):
             ft.ttl -= safe_dt
             if not math.isfinite(ft.ttl) or ft.ttl <= 0.0:
-                _safe_destroy(ft.ent)
+                self._recycle_float_text(ft.ent)
                 self.float_texts.remove(ft)
                 continue
             ft.py += ft.vy * phys_dt

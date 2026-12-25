@@ -153,7 +153,7 @@ def normalize_2d(dx: float, dz: float) -> tuple[float, float]:
 def camera_to_world_move(forward: float, right: float, yaw_deg: float) -> tuple[float, float]:
     """쿼터뷰 직교 카메라 Yaw 기준 이동 벡터를 월드 (dx, dz)로 변환.
 
-    Panda3D/Ursina Y-up 오른손 좌표계에서 yaw=0 은 +Z 방향을 바라본다고 가정한다.
+    Ursina/Panda3D `y-up-left` 좌표계에서 `yaw=0`은 `+Z` 방향, `right`는 `+X` 방향을 향한다.
     """
     rad = math.radians(yaw_deg)
     fwd_x = math.sin(rad)

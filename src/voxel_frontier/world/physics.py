@@ -506,8 +506,9 @@ def raycast_voxel(
     max_dist: float,
     world: WorldMap,
     include_non_solid: bool = True,
-    extra_targets: set[tuple[int, int, int]] | None = None,
+    extra_targets: set[tuple[int, int, int]] | dict[tuple[int, int, int], object] | None = None,
     include_water: bool = False,
+    extra_targets_2: set[tuple[int, int, int]] | dict[tuple[int, int, int], object] | None = None,
 ) -> RaycastHit | None:
     """Amanatides & Woo DDA 기반 복셀 레이캐스트."""
     if not (
@@ -564,10 +565,12 @@ def raycast_voxel(
     normal = (0, 0, 0)
     dist = 0.0
     max_steps = int(max_dist * 3) + 6
+    # 로드 경계를 넘은 광선이 언로드 청크를 강제 생성하지 않도록 로드 전용 조회 사용
+    get_block = getattr(world, "get_block_if_loaded", world.get_block)
 
     for _ in range(max_steps):
         cell = (bx, by, bz)
-        if extra_targets and cell in extra_targets:
+        if (extra_targets and cell in extra_targets) or (extra_targets_2 and cell in extra_targets_2):
             place_pos = (bx + normal[0], by + normal[1], bz + normal[2])
             return RaycastHit(
                 block_pos=cell,
@@ -575,8 +578,8 @@ def raycast_voxel(
                 normal=normal,
                 distance=dist,
             )
-        bid = world.get_block(bx, by, bz)
-        if include_water and bid == BlockId.WATER and world.get_block(bx, by + 1, bz) == BlockId.AIR:
+        bid = get_block(bx, by, bz)
+        if include_water and bid == BlockId.WATER and get_block(bx, by + 1, bz) == BlockId.AIR:
             place_pos = (bx, by + 1, bz)
             return RaycastHit(
                 block_pos=cell,

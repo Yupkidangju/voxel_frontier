@@ -356,18 +356,37 @@ def _safe_float(v: object, fallback: float = 0.0) -> float:
     return fv
 
 
+_P3D_VEC_CACHE: tuple[Any, Any, Any] | None = None
+
+
+def _get_p3d_vec_classes() -> tuple[Any, Any]:
+    global _P3D_VEC_CACHE
+    import sys
+
+    cur_mod = sys.modules.get("panda3d.core")
+    if _P3D_VEC_CACHE is not None and _P3D_VEC_CACHE[0] is cur_mod and cur_mod is not None:
+        return _P3D_VEC_CACHE[1], _P3D_VEC_CACHE[2]
+    try:
+        if cur_mod is None:
+            import panda3d.core as cur_mod
+        vec3_cls = getattr(cur_mod, "LVecBase3f", getattr(cur_mod, "LVecBase3", None))
+        vec4_cls = getattr(cur_mod, "LVecBase4f", getattr(cur_mod, "LVecBase4", None))
+        _P3D_VEC_CACHE = (cur_mod, vec3_cls, vec4_cls)
+        return vec3_cls, vec4_cls
+    except Exception:  # noqa: BLE001
+        return None, None
+
+
 def _make_vec3(x: float, y: float, z: float) -> Any:
     vx = _safe_float(x, 0.0)
     vy = _safe_float(y, 0.0)
     vz = _safe_float(z, 0.0)
-    try:
-        import panda3d.core as p3d_core
-
-        vec_cls = getattr(p3d_core, "LVecBase3f", getattr(p3d_core, "LVecBase3", None))
-        if vec_cls is not None:
+    vec_cls, _ = _get_p3d_vec_classes()
+    if vec_cls is not None:
+        try:
             return vec_cls(vx, vy, vz)
-    except Exception:  # noqa: BLE001
-        pass
+        except Exception:  # noqa: BLE001
+            pass
     return (vx, vy, vz)
 
 
@@ -376,14 +395,12 @@ def _make_vec4(x: float, y: float, z: float, w: float) -> Any:
     vy = _safe_float(y, 0.0)
     vz = _safe_float(z, 0.0)
     vw = _safe_float(w, 0.0)
-    try:
-        import panda3d.core as p3d_core
-
-        vec_cls = getattr(p3d_core, "LVecBase4f", getattr(p3d_core, "LVecBase4", None))
-        if vec_cls is not None:
+    _, vec_cls = _get_p3d_vec_classes()
+    if vec_cls is not None:
+        try:
             return vec_cls(vx, vy, vz, vw)
-    except Exception:  # noqa: BLE001
-        pass
+        except Exception:  # noqa: BLE001
+            pass
     return (vx, vy, vz, vw)
 
 

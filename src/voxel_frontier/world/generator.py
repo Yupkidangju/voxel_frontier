@@ -17,6 +17,50 @@ class WorldGenerator:
     def __init__(self, seed: int) -> None:
         self.seed = int(seed)
 
+    def _mountain_noise_oct3_and_oct4(self, wx: int, wz: int) -> tuple[float, float]:
+        """seed+53 산악 fBm의 3옥타브(능선)와 4옥타브(바이옴)를 단일 패스로 계산해 중복 노이즈를 제거한다."""
+        from voxel_frontier.core.math_utils import gradient_noise_2d
+
+        x = wx * 0.011
+        z = wz * 0.011
+        seed = self.seed + 53
+        total = 0.0
+        amp = 0.5
+        freq = 1.0
+        norm = 0.0
+        for i in range(3):
+            total += gradient_noise_2d(x * freq, z * freq, seed + i * 1013) * amp
+            norm += amp
+            freq *= 2.0
+            amp *= 0.5
+        oct3 = total / norm
+        total += gradient_noise_2d(x * freq, z * freq, seed + 3 * 1013) * amp
+        norm += amp
+        oct4 = total / norm
+        return oct3, oct4
+
+    def _sample_biome_and_ridge(self, wx: int, wz: int) -> tuple[BiomeId, float]:
+        dist = math.hypot(wx, wz)
+        oct3, oct4 = self._mountain_noise_oct3_and_oct4(wx, wz)
+        mountain_ridge = 1.0 - abs(oct3)
+        # 스폰 주변(반경 18블록)은 안전한 들판·강변으로 고정
+        if dist < 18.0:
+            return BiomeId.MEADOW_RIVER, mountain_ridge
+
+        temp = fbm2d(wx * 0.008, wz * 0.008, self.seed + 11, octaves=3)
+        moist = fbm2d(wx * 0.009, wz * 0.009, self.seed + 37, octaves=3)
+        crystal_n = fbm2d(wx * 0.007, wz * 0.007, self.seed + 91, octaves=2)
+
+        if dist >= 88.0 and crystal_n > 0.24:
+            return BiomeId.ANCIENT_CRYSTAL, mountain_ridge
+
+        # 높은 능선은 바위·설산 바이옴으로 판정
+        if oct4 > 0.28 and temp < 0.25:
+            return BiomeId.ROCK_SNOW_MOUNTAIN, mountain_ridge
+        if moist > 0.06:
+            return BiomeId.FOREST, mountain_ridge
+        return BiomeId.MEADOW_RIVER, mountain_ridge
+
     def sample_biome(self, wx: int, wz: int) -> BiomeId:
         dist = math.hypot(wx, wz)
         # 스폰 주변(반경 18블록)은 안전한 들판·강변으로 고정
@@ -40,12 +84,11 @@ class WorldGenerator:
 
     def sample_column(self, wx: int, wz: int) -> tuple[BiomeId, int, bool]:
         """(바이옴, 지표면 y, 강 여부)를 반환한다."""
-        biome = self.sample_biome(wx, wz)
+        biome, mountain_ridge = self._sample_biome_and_ridge(wx, wz)
         dist = math.hypot(wx, wz)
 
         base_n = fbm2d(wx * 0.014, wz * 0.014, self.seed + 3, octaves=4)
         detail_n = fbm2d(wx * 0.045, wz * 0.045, self.seed + 19, octaves=2)
-        mountain_ridge = 1.0 - abs(fbm2d(wx * 0.011, wz * 0.011, self.seed + 53, octaves=3))
 
         if biome == BiomeId.ROCK_SNOW_MOUNTAIN:
             height_f = SEA_LEVEL + 6.0 + base_n * 8.0 + (mountain_ridge ** 2) * 18.0 + detail_n * 2.5
@@ -76,34 +119,40 @@ class WorldGenerator:
         height = int(round(clamp(height_f, 3.0, WORLD_HEIGHT - 8.0)))
         return biome, height, is_river
 
-    def generate_chunk_blocks(self, cx: int, cz: int) -> bytearray:
-        """16×16×48 청크의 원시 블록 배열(index = (y * 16 + z) * 16 + x) 생성."""
+    def generate_chunk_data(self, cx: int, cz: int) -> tuple[bytearray, list[BiomeId], list[int]]:
+        """16×16×48 청크 원시 블록 배열과 16×16 캐시 바이옴·지표면 높이를 함께 생성한다."""
         blocks = bytearray(CHUNK_SIZE * CHUNK_SIZE * WORLD_HEIGHT)
         base_x = cx * CHUNK_SIZE
         base_z = cz * CHUNK_SIZE
 
         columns: list[tuple[BiomeId, int, bool]] = []
+        biomes: list[BiomeId] = []
+        surfaces: list[int] = []
         for lz in range(CHUNK_SIZE):
             wz = base_z + lz
             for lx in range(CHUNK_SIZE):
                 wx = base_x + lx
                 biome, h, is_river = self.sample_column(wx, wz)
                 columns.append((biome, h, is_river))
+                biomes.append(biome)
+                surfaces.append(h)
 
                 # 수직 지층 채우기
-                for y in range(WORLD_HEIGHT):
-                    idx = (y * CHUNK_SIZE + lz) * CHUNK_SIZE + lx
-                    if y == 0:
-                        blocks[idx] = BlockId.SLATE_STONE
-                    elif y <= h:
-                        blocks[idx] = self._pick_terrain_block(wx, y, wz, h, biome, is_river)
-                    elif y <= SEA_LEVEL:
-                        blocks[idx] = BlockId.WATER
-                    else:
-                        blocks[idx] = BlockId.AIR
+                col_base = lz * CHUNK_SIZE + lx
+                blocks[col_base] = BlockId.SLATE_STONE
+                for y in range(1, h + 1):
+                    blocks[y * 256 + col_base] = self._pick_terrain_block(wx, y, wz, h, biome, is_river)
+                if h < SEA_LEVEL:
+                    for y in range(h + 1, SEA_LEVEL + 1):
+                        blocks[y * 256 + col_base] = BlockId.WATER
 
         # 청크 내부 장식/자원 배치 (나무, 꽃, 산딸기 덤불, 수정 기둥)
         self._populate_features(blocks, base_x, base_z, columns)
+        return blocks, biomes, surfaces
+
+    def generate_chunk_blocks(self, cx: int, cz: int) -> bytearray:
+        """16×16×48 청크의 원시 블록 배열(index = (y * 16 + z) * 16 + x) 생성."""
+        blocks, _, _ = self.generate_chunk_data(cx, cz)
         return blocks
 
     def _pick_terrain_block(

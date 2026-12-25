@@ -846,15 +846,15 @@ def test_mesher_emissive_alpha_flag_and_color_clamping() -> None:
 
 
 def test_mesher_rich_botanicals_flower_patch_and_berry_bush() -> None:
-    # 1) FLOWER_PATCH 검증 (다줄기/다꽃잎 260 정점, 130 삼각형, 단위 복셀 내부)
+    # 1) FLOWER_PATCH 검증 (경량화 -86%: 44 정점, 18 삼각형, 단위 복셀 내부)
     observed_petal_hues: set[tuple[int, int, int]] = set()
     for lx in range(1, 9):
         world = _make_empty_chunk_world()
         world.set_block(lx, 10, 5, BlockId.FLOWER_PATCH, record_delta=False)
         buf = build_chunk_mesh(world, 0, 0)
         s = buf.solid
-        assert len(s.vertices) == 260
-        assert len(s.triangles) == 130
+        assert len(s.vertices) == 44
+        assert len(s.triangles) == 18
         assert len(s.vertices) == len(s.normals) == len(s.uvs) == len(s.colors)
         assert all(0 <= i < len(s.vertices) for tri in s.triangles for i in tri)
         for vx, vy, vz in s.vertices:
@@ -864,19 +864,19 @@ def test_mesher_rich_botanicals_flower_patch_and_berry_bush() -> None:
         assert all(c[3] == pytest.approx(1.0) for c in s.colors)
         assert any(c[1] > c[0] and c[1] > c[2] for c in s.colors)  # 녹색 줄기/잎
         bright_petals = [c for c in s.colors if max(c[0], c[1], c[2]) > 0.7]
-        assert len(bright_petals) >= 40
+        assert len(bright_petals) >= 20
         for r, g, b, _ in bright_petals:
             observed_petal_hues.add((round(r * 10), round(g * 10), round(b * 10)))
 
     assert len(observed_petal_hues) >= 3
 
-    # 2) BERRY_BUSH 검증 (계층형 수관 + 6개 열매 클러스터 200 정점, 100 삼각형)
+    # 2) BERRY_BUSH 검증 (경량화 -82%: 36 정점, 18 삼각형)
     world_b = _make_empty_chunk_world()
     world_b.set_block(6, 10, 6, BlockId.BERRY_BUSH, record_delta=False)
     buf_b = build_chunk_mesh(world_b, 0, 0)
     sb = buf_b.solid
-    assert len(sb.vertices) == 200
-    assert len(sb.triangles) == 100
+    assert len(sb.vertices) == 36
+    assert len(sb.triangles) == 18
     assert len(sb.vertices) == len(sb.normals) == len(sb.uvs) == len(sb.colors)
     assert all(0 <= i < len(sb.vertices) for tri in sb.triangles for i in tri)
     for vx, vy, vz in sb.vertices:
@@ -890,7 +890,7 @@ def test_mesher_rich_botanicals_flower_patch_and_berry_bush() -> None:
     # 3) _append_decor_cross 5인자 하위 호환 직접 호출 확인
     direct_mesh = ChunkMeshData()
     _append_decor_cross(direct_mesh, 2, 10, 3, BlockId.FLOWER_PATCH)
-    assert len(direct_mesh.vertices) == 260
+    assert len(direct_mesh.vertices) == 44
 
 
 # ---------------------------------------------------------------------------

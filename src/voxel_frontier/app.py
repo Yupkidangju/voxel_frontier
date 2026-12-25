@@ -21,7 +21,7 @@ from ursina import Entity, Ursina, Vec3 as UVec3, application, camera, held_keys
 from voxel_frontier.audio.synth import ensure_audio_assets
 from voxel_frontier.core.config import resolve_runtime_root
 from voxel_frontier.core.events import EventKind, GameEvent
-from voxel_frontier.core.math_utils import compute_ortho_ray_origin, lerp
+from voxel_frontier.core.math_utils import camera_to_world_move, compute_ortho_ray_origin, lerp
 from voxel_frontier.core.types import CURRENT_SCHEMA_VERSION, GameMode, InputState, StructureInstance, Vec3, WorldMeta
 from voxel_frontier.data.catalog import ITEMS, STRUCTURES, load_i18n, tr
 from voxel_frontier.game.entities import CropState, VehicleEntity
@@ -46,6 +46,7 @@ _MAX_HIT_STOP = 0.25
 _CAM_FOV_DEFAULT = 22.0
 _CAM_FOV_MIN = 12.0
 _CAM_FOV_MAX = 38.0
+_CAM_PITCH_DEFAULT = math.degrees(math.atan(1.0 / math.sqrt(2.0)))  # 35.264° 정통 2.5D 아이소메트릭
 _CAM_FOLLOW_RATE = 9.0
 _CAM_LOOKAHEAD_RATE = 6.0
 _CAM_VEL_LOOKAHEAD_SCALE = 0.16
@@ -210,11 +211,11 @@ class VoxelFrontierApp:
         # 쿼터뷰 직교 카메라 초기화
         camera.orthographic = True
         camera.fov = _CAM_FOV_DEFAULT
-        camera.clip_near = -80.0
-        camera.clip_far = 220.0
+        camera.clip_plane_near = -80.0
+        camera.clip_plane_far = 220.0
         self.cam_yaw_target = 45.0
         self.cam_yaw = 45.0
-        self.cam_pitch = 38.0
+        self.cam_pitch = _CAM_PITCH_DEFAULT
         self.cam_dist = 42.0
         self.cam_fov_target = _CAM_FOV_DEFAULT
         self._cam_focus_x: float | None = None
@@ -550,8 +551,9 @@ class VoxelFrontierApp:
         self._victory_shown = bool(progress) and all(b.defeated for b in progress)
         self.mode = GameMode.PLAYING
         self.sim.mode = GameMode.PLAYING
-        self.world_renderer.sync(self.sim, initial_burst=True)
         self._update_camera(0.0, snap=True)
+        self.world_renderer.cam_yaw = self.cam_yaw
+        self.world_renderer.sync(self.sim, initial_burst=True)
         self.hud.show_playing()
         self.audio.set_ambient(self.sim.active_ambient_track())
 
@@ -788,8 +790,9 @@ class VoxelFrontierApp:
             return
         self._reset_camera_and_fx_state(reset_focus=True)
         self._drain_sim_physics_cues()
-        self.world_renderer.sync(self.sim, initial_burst=True)
         self._update_camera(0.0, snap=True)
+        self.world_renderer.cam_yaw = self.cam_yaw
+        self.world_renderer.sync(self.sim, initial_burst=True)
         self.audio.set_ambient(self.sim.active_ambient_track())
         self.entity_renderer.handle_events(evs)
         self._dispatch_events(evs)
@@ -988,7 +991,20 @@ class VoxelFrontierApp:
             dir_np = camera.forward
             ray_orig = Vec3(orig_t[0], orig_t[1], orig_t[2])
             ray_dir = Vec3(float(dir_np.x), float(dir_np.y), float(dir_np.z))
-            extra_targets = set(sim.structures.keys()) | set(sim.crops.keys())
+
+            # 전투 시선 (ax, az): 마우스 직교 광선과 플레이어 수평면(y = p.y + 0.9) 교점으로 고도 시차 제거
+            aim_x: float | None = None
+            aim_z: float | None = None
+            if math.isfinite(ray_dir.y) and abs(ray_dir.y) > 1e-6:
+                plane_y = float(p.y) + 0.9
+                t_plane = (plane_y - ray_orig.y) / ray_dir.y
+                if math.isfinite(t_plane) and t_plane > 0.0:
+                    hx = ray_orig.x + ray_dir.x * t_plane
+                    hz = ray_orig.z + ray_dir.z * t_plane
+                    if math.isfinite(hx) and math.isfinite(hz):
+                        aim_x = hx - float(p.x)
+                        aim_z = hz - float(p.z)
+
             active = sim.active_item_stack()
             idef = ITEMS.get(active.item_id) if active else None
             include_water = bool(idef and (idef.place_vehicle == "rowboat" or idef.kind == "tool_fishing"))
@@ -998,13 +1014,18 @@ class VoxelFrontierApp:
                 max_dist=140.0,
                 world=sim.world,
                 include_non_solid=True,
-                extra_targets=extra_targets,
+                extra_targets=sim.structures,
                 include_water=include_water,
+                extra_targets_2=sim.crops,
             )
+            target_block = hit.block_pos if hit is not None else None
+            place_block = hit.place_pos if hit is not None else None
+            if aim_x is not None and aim_z is not None:
+                return aim_x, aim_z, target_block, place_block
             if hit is not None:
                 ax = (hit.block_pos[0] + 0.5) - p.x
                 az = (hit.block_pos[2] + 0.5) - p.z
-                return ax, az, hit.block_pos, hit.place_pos
+                return ax, az, target_block, place_block
         except Exception:  # noqa: BLE001
             pass
         return (
@@ -1148,7 +1169,10 @@ class VoxelFrontierApp:
         yaw_target = _normalize_yaw_deg(getattr(self, "cam_yaw_target", 45.0), 45.0)
         self.cam_yaw_target = yaw_target
         cur_yaw = _normalize_yaw_deg(getattr(self, "cam_yaw", yaw_target), yaw_target)
-        cam_pitch = max(10.0, min(80.0, _strict_finite_float(getattr(self, "cam_pitch", 38.0), 38.0)))
+        cam_pitch = max(
+            10.0,
+            min(80.0, _strict_finite_float(getattr(self, "cam_pitch", _CAM_PITCH_DEFAULT), _CAM_PITCH_DEFAULT)),
+        )
         cam_dist = max(5.0, min(120.0, _strict_finite_float(getattr(self, "cam_dist", 42.0), 42.0)))
 
         if snap:
@@ -1241,14 +1265,22 @@ class VoxelFrontierApp:
                 boss_zoom = 0.0
 
         fov_kick = max(-2.0, min(0.0, _strict_finite_float(getattr(self, "_fov_kick", 0.0), 0.0)))
+        fov_out_of_bounds = not (_CAM_FOV_MIN <= cam_fov_now <= _CAM_FOV_MAX)
         if snap:
             self._fov_kick = 0.0
-            camera.fov = max(_CAM_FOV_MIN, min(_CAM_FOV_MAX, fov_target + boss_zoom))
+            new_fov = max(_CAM_FOV_MIN, min(_CAM_FOV_MAX, fov_target + boss_zoom))
+            if fov_out_of_bounds or abs(new_fov - cam_fov_now) > 1e-5:
+                camera.fov = new_fov
         else:
             desired_fov = max(_CAM_FOV_MIN, min(_CAM_FOV_MAX, fov_target + dash_kick + boss_zoom + fov_kick))
             cur_fov = max(_CAM_FOV_MIN, min(_CAM_FOV_MAX, cam_fov_now))
-            a_fov = 1.0 - math.exp(-safe_dt * _CAM_FOV_RATE) if safe_dt > 0.0 else 0.0
-            camera.fov = max(_CAM_FOV_MIN, min(_CAM_FOV_MAX, lerp(cur_fov, desired_fov, a_fov)))
+            if fov_out_of_bounds or abs(desired_fov - cur_fov) > 1e-4:
+                a_fov = 1.0 - math.exp(-safe_dt * _CAM_FOV_RATE) if safe_dt > 0.0 else 0.0
+                new_fov = max(_CAM_FOV_MIN, min(_CAM_FOV_MAX, lerp(cur_fov, desired_fov, a_fov)))
+                if abs(new_fov - desired_fov) <= 1e-4:
+                    new_fov = desired_fov
+                if fov_out_of_bounds or abs(new_fov - cam_fov_now) > 1e-5:
+                    camera.fov = new_fov
             fov_kick *= math.exp(-safe_dt * 14.0)
             self._fov_kick = 0.0 if abs(fov_kick) < 1e-4 else fov_kick
 
@@ -1297,16 +1329,112 @@ class VoxelFrontierApp:
         horiz = math.cos(pitch_rad) * cam_dist
         vert = math.sin(pitch_rad) * cam_dist
 
-        target = UVec3(fx + lx, fy + dip, fz + lz)
+        target_x = fx + lx
+        target_y = fy + dip
+        target_z = fz + lz
+        # 직교 2.5D 카메라는 camera.look_at()(Ursina look_in_direction 롤 누적 결함) 대신
+        # 명시적 제로-롤 오일러 회전(pitch, yaw, 0.0)과 평행 이동 쉐이크만 사용한다.
         camera.position = UVec3(
-            target.x - math.sin(yaw_rad) * horiz + sx,
-            target.y + vert + sy,
-            target.z - math.cos(yaw_rad) * horiz + sz,
+            target_x - math.sin(yaw_rad) * horiz + sx,
+            target_y + vert + sy,
+            target_z - math.cos(yaw_rad) * horiz + sz,
         )
-        camera.look_at(target)
+        camera.rotation = (cam_pitch, self.cam_yaw, 0.0)
+
+    def _verify_camera_invariants_for_smoke(self) -> bool:
+        """실제 Ursina 런타임(--smoke-frames)에서 4방향 Q/E 제로-롤, 클리핑, WASD 축 일치, 구름 비간섭을 단언한다."""
+        lens = getattr(camera, "lens", None)
+        if lens is None or getattr(self, "sim", None) is None:
+            return True
+        sim = self.sim
+        assert sim is not None
+        saved_yaw = _normalize_yaw_deg(getattr(self, "cam_yaw", 45.0), 45.0)
+        saved_target = _normalize_yaw_deg(getattr(self, "cam_yaw_target", saved_yaw), saved_yaw)
+        wr = getattr(self, "world_renderer", None)
+        try:
+            near_plane = float(lens.get_near())
+            far_plane = float(lens.get_far())
+            if near_plane >= 0.0 or far_plane < 200.0:
+                logger.error("스모크 카메라 클리핑 평면 불일치: near=%s far=%s", near_plane, far_plane)
+                return False
+
+            # 4방향 아이소메트릭 각도 + E 키 4회전 전 구간 제로-롤/수평/WASD 축 검증
+            self.cam_yaw_target = 45.0
+            self._update_camera(0.0, snap=True)
+            for step_idx in range(4):
+                yaw = _normalize_yaw_deg(self.cam_yaw, 45.0)
+                rot_z = float(getattr(camera, "rotation_z", 0.0))
+                rgt = camera.right
+                fwd = camera.forward
+                if abs(rot_z) >= 1e-3:
+                    logger.error("스모크 카메라 롤 누적 검출(step=%d yaw=%.1f): rotation_z=%.6f", step_idx, yaw, rot_z)
+                    return False
+                if abs(float(rgt.y)) >= 1e-3:
+                    logger.error("스모크 카메라 수평 축 기울어짐(step=%d yaw=%.1f): right.y=%.6f", step_idx, yaw, float(rgt.y))
+                    return False
+
+                fxz_len = math.hypot(float(fwd.x), float(fwd.z))
+                if fxz_len < 1e-6:
+                    logger.error("스모크 카메라 forward 투영 0(yaw=%.1f)", yaw)
+                    return False
+                wx, wz = camera_to_world_move(1.0, 0.0, yaw)
+                rx, rz = camera_to_world_move(0.0, 1.0, yaw)
+                dot_w = (float(fwd.x) / fxz_len) * wx + (float(fwd.z) / fxz_len) * wz
+                dot_d = float(rgt.x) * rx + float(rgt.z) * rz
+                if dot_w < 0.999 or dot_d < 0.999:
+                    logger.error(
+                        "스모크 WASD 축 불일치(yaw=%.1f): dot_w=%.6f dot_d=%.6f",
+                        yaw,
+                        dot_w,
+                        dot_d,
+                    )
+                    return False
+
+                # 구름이 카메라-플레이어 사이에 침입하지 않는지(전방 원경) 확인
+                if wr is not None:
+                    wr.sync(sim, initial_burst=False, cam_yaw=yaw)
+                    p = sim.player.pos
+                    for item in getattr(wr, "_cloud_nodes", ()):
+                        ent = item.get("ent")
+                        if ent is None or not getattr(ent, "enabled", False):
+                            continue
+                        cpos = ent.position
+                        rel_fwd = (float(cpos.x) - float(p.x)) * wx + (float(cpos.z) - float(p.z)) * wz
+                        if rel_fwd <= 0.0:
+                            logger.error("스모크 구름 시야 간섭 검출(yaw=%.1f): rel_fwd=%.3f", yaw, rel_fwd)
+                            return False
+
+                # E 키로 +90° 회전 후 스냅
+                self._on_input("e")
+                self._update_camera(0.0, snap=True)
+
+            if abs(float(getattr(camera, "rotation_z", 0.0))) >= 1e-3 or abs(self.cam_yaw - 45.0) > 1e-3:
+                logger.error("스모크 4회전 복귀 실패: yaw=%.3f rot_z=%.6f", self.cam_yaw, float(camera.rotation_z))
+                return False
+
+            logger.info(
+                "스모크 실제 Ursina 카메라 불변식 통과 (4방향 제로-롤, clip_near=%.1f, clip_far=%.1f, WASD 일치)",
+                near_plane,
+                far_plane,
+            )
+            return True
+        except Exception as exc:  # noqa: BLE001
+            logger.error("스모크 카메라 불변식 검증 예외: %s", exc)
+            return False
+        finally:
+            self.cam_yaw_target = saved_target
+            self.cam_yaw = saved_yaw
+            self._update_camera(0.0, snap=True)
+            if wr is not None:
+                try:
+                    wr.sync(sim, initial_burst=False, cam_yaw=self.cam_yaw)
+                except TypeError:
+                    wr.sync(sim)
 
     def _finish_smoke_run(self) -> None:
-        """스모크 검증 종료 시 스크린샷 캡처 및 실패 플래그 설정 후 종료한다."""
+        """스모크 검증 종료 시 카메라 불변식 검증·스크린샷 캡처 및 실패 플래그 설정 후 종료한다."""
+        if not self._verify_camera_invariants_for_smoke():
+            self._smoke_failed = True
         shot_path = getattr(self, "screenshot_path", None)
         if shot_path is not None:
             try:
@@ -1348,11 +1476,17 @@ class VoxelFrontierApp:
                     self._finish_smoke_run()
                 return
 
+            # 카메라 회전·위치·FOV를 마우스 레이캐스트/WASD 입력 전에 선반영해 1프레임 지연과 방향 불일치를 제거
+            self._update_camera(dt)
+
             modal_open = bool(
                 getattr(hud, "_milestones_open", False)
                 or getattr(hud, "_victory_open", False)
             )
-            yaw_deg = _normalize_yaw_deg(getattr(self, "cam_yaw_target", 45.0), 45.0)
+            yaw_deg = _normalize_yaw_deg(
+                getattr(self, "cam_yaw", getattr(self, "cam_yaw_target", 45.0)),
+                45.0,
+            )
             if modal_open:
                 edges.clear()
                 ax, az, target_block, place_block = 0.0, 0.0, None, None
@@ -1438,13 +1572,18 @@ class VoxelFrontierApp:
                 if callable(set_ambient):
                     set_ambient(sim.active_ambient_track())
 
-            wr_sync = getattr(getattr(self, "world_renderer", None), "sync", None)
+            wr = getattr(self, "world_renderer", None)
+            wr_sync = getattr(wr, "sync", None)
             if callable(wr_sync):
+                if wr is not None:
+                    try:
+                        wr.cam_yaw = yaw_deg
+                    except Exception:  # noqa: BLE001
+                        pass
                 wr_sync(sim)
             er_sync = getattr(er, "sync", None)
             if callable(er_sync):
                 er_sync(sim, dt, target_block, place_block)
-            self._update_camera(dt)
 
             if not getattr(self, "no_save", True) and sim.should_autosave():
                 self.manual_save()
@@ -1453,6 +1592,15 @@ class VoxelFrontierApp:
         if cur_sim is not None:
             update_hud = getattr(hud, "update_hud", None)
             if callable(update_hud):
+                cur_yaw = _normalize_yaw_deg(
+                    getattr(self, "cam_yaw", getattr(self, "cam_yaw_target", 45.0)),
+                    45.0,
+                )
+                if hud is not None:
+                    try:
+                        hud.cam_yaw = cur_yaw
+                    except Exception:  # noqa: BLE001
+                        pass
                 update_hud(cur_sim, dt)
 
         # 스모크 검증/스크린샷 캡처 옵션

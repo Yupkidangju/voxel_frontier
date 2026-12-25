@@ -80,10 +80,10 @@ python3 -m pip wheel --no-deps -w dist .
 ## 문서 구성 (`GHack/` D3D 기준)
 - [spec.md](spec.md) — 마스터 명세서, 타입 계약, 수식, 실데이터 기준표
 - [designs.md](designs.md) — UI/UX, 화면 흐름, 토큰, CTA, 34종 `EventKind` 매핑
-- [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) — 핵심 기술 의사결정 기록 (ADR-001~012)
+- [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) — 핵심 기술 의사결정 기록 (ADR-001~013)
 - [BUILD_GUIDE.md](BUILD_GUIDE.md) — 설치, 실행, `--no-save`, `--self-check`, 패키징, Windows/GitLab CI/CD 가이드
-- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, Turn 1~6 감사 `PASS`, `v0.5.0`·`v0.6.0` 배포 이력
-- [CHANGELOG.md](CHANGELOG.md) — 상세 변경 이력 (`[0.6.0]`~`[0.1.0]`)
+- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, Turn 1~7 감사 보완, `v0.5.0`·`v0.6.0` 배포 이력
+- [CHANGELOG.md](CHANGELOG.md) — 상세 변경 이력 (`[Unreleased]` Turn 7 보완, `[0.6.0]`~`[0.1.0]`)
 - [IMPLEMENTATION_SUMMARY.md](IMPLEMENTATION_SUMMARY.md) — 구현 요약 및 검증 증거
 - [LESSONS_LEARNED.md](LESSONS_LEARNED.md) — 엔지니어링 회고 및 교훈
 - [SECURITY.md](SECURITY.md) — 보안 모델, 경로/역직렬화/AST 검증 경계 및 잔여 리스크
@@ -93,3 +93,4 @@ python3 -m pip wheel --no-deps -w dist .
 - [docs/audit/audit_report_4.md](docs/audit/audit_report_4.md) — Turn 4 독립 감사 리포트 (`HOLD` — M1~M5/Turn 4 보완 완료)
 - [docs/audit/audit_report_5.md](docs/audit/audit_report_5.md) — Turn 5 독립 감사 리포트 (`HOLD` — 그래픽·물리 Turn 5 보완 완료)
 - [docs/audit/audit_report_6.md](docs/audit/audit_report_6.md) — Turn 6 재감사 리포트 (`PASS`, 지적 0건)
+- [docs/audit/audit_report_7.md](docs/audit/audit_report_7.md) — Turn 7 Windows 10 실기기 집중 감사 리포트 (`HOLD` — 카메라·BGM·성능 전량 보완 완료)

@@ -169,6 +169,10 @@ class CropState:
     z: int
     growth: float = 0.0
     stage: int = 0
+    # 일시적(비직렬화) 수분 판정 캐시 (매 프레임 243블록 재스캔 방지)
+    hydrated: bool = False
+    hydration_timer: float = 0.0
+    hydration_world_ver: int = -1
 
     def to_dict(self) -> dict[str, Any]:
         return {

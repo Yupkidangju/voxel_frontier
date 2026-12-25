@@ -160,6 +160,72 @@ def resolve_slash_color(weapon_id: str | None, weapon_kind: str = "", *, is_heav
     return "#E2E8F0"
 
 
+_ENTITY_POOLS: dict[tuple[int, object], list[Any]] = {}
+_POOL_CAPS: dict[str, int] = {
+    "cube_unlit_opaque": 64,
+    "cube_unlit_alpha": 64,
+    "cube_lit_debris": 64,
+    "cube_afterimage": 16,
+    "ring": 16,
+    "slash": 8,
+}
+
+
+def _pool_cap_for(pool_key: object) -> int:
+    if isinstance(pool_key, tuple) and pool_key:
+        return _POOL_CAPS.get(str(pool_key[0]), 16)
+    return _POOL_CAPS.get(str(pool_key), 32)
+
+
+def _acquire_pooled_entity(root: Any, pool_key: object) -> Any | None:
+    """동일 root·렌더 상태 버킷의 비활성 풀 엔티티를 꺼내 재사용한다."""
+    bucket = _ENTITY_POOLS.get((id(root), pool_key))
+    while bucket:
+        ent = bucket.pop()
+        if getattr(ent, "destroyed", False):
+            continue
+        if getattr(ent, "parent", None) is not root:
+            _safe_destroy(ent)
+            continue
+        ent.enabled = True
+        return ent
+    return None
+
+
+def _release_particle(pt: Particle) -> None:
+    """만료/축출된 파티클 엔티티를 풀로 반환하거나 상한 초과 시 파괴한다."""
+    ent = getattr(pt, "ent", None)
+    if ent is None:
+        return
+    pool_key = getattr(pt, "pool_key", None)
+    root_id = getattr(pt, "root_id", 0)
+    if pool_key is not None and root_id and not getattr(ent, "destroyed", False):
+        key = (root_id, pool_key)
+        bucket = _ENTITY_POOLS.setdefault(key, [])
+        if len(bucket) < _pool_cap_for(pool_key):
+            try:
+                ent.enabled = False
+                bucket.append(ent)
+                return
+            except Exception:  # noqa: BLE001
+                pass
+    _safe_destroy(ent)
+
+
+def clear_pool(root: Any | None = None) -> None:
+    """지정 root(또는 전체)의 대기 중인 풀 엔티티를 모두 파괴한다."""
+    if root is None:
+        for bucket in list(_ENTITY_POOLS.values()):
+            for ent in bucket:
+                _safe_destroy(ent)
+        _ENTITY_POOLS.clear()
+        return
+    rid = id(root)
+    for key in [k for k in _ENTITY_POOLS if k[0] == rid]:
+        for ent in _ENTITY_POOLS.pop(key, ()):
+            _safe_destroy(ent)
+
+
 class Particle:
     """물리 연동 3D 파티클·파편·충격파·베기 아크·잔상 상태."""
 
@@ -193,6 +259,8 @@ class Particle:
         "start_radius",
         "base_alpha",
         "yaw_spin",
+        "root_id",
+        "pool_key",
     )
 
     def __init__(
@@ -219,6 +287,8 @@ class Particle:
         start_radius: float = 0.25,
         base_alpha: int = 230,
         yaw_spin: float = 0.0,
+        root_id: int = 0,
+        pool_key: object = None,
     ) -> None:
         self.ent = ent
         p_pos = _safe_vec3_tuple(pos, (0.0, 0.0, 0.0))
@@ -260,6 +330,8 @@ class Particle:
         self.start_radius = _safe_float(start_radius, 0.25, 0.05, 32.0)
         self.base_alpha = _clamp_byte(base_alpha)
         self.yaw_spin = _safe_float(yaw_spin, 0.0, -1440.0, 1440.0)
+        self.root_id = int(root_id) if isinstance(root_id, int) else 0
+        self.pool_key = pool_key
 
 
 def evict_particles(particles: list[Particle], incoming: int, max_particles: int) -> None:
@@ -270,7 +342,7 @@ def evict_particles(particles: list[Particle], incoming: int, max_particles: int
     cap = _safe_int(max_particles, 120, 1, 10000)
     while len(particles) + inc > cap and particles:
         old = particles.pop(0)
-        _safe_destroy(getattr(old, "ent", None))
+        _release_particle(old)
 
 
 def spawn_burst(
@@ -313,18 +385,29 @@ def spawn_burst(
     ttl_lo, ttl_hi = _safe_range(ttl_range, 0.24, 0.48, 0.05, 10.0)
     pkind = kind if isinstance(kind, str) and kind else "spark"
     evict_particles(particles, n, cap)
+    pool_key = "cube_unlit_alpha" if a_byte < 250 else "cube_unlit_opaque"
+    rid = id(root)
 
     for _ in range(n):
-        ent = Entity(
-            parent=root,
-            model="cube",
-            color=col,
-            scale=(sc, sc, sc),
-            position=(sx, sy, sz),
-            unlit=True,
-        )
-        if a_byte < 250:
-            apply_alpha_transparency(ent)
+        ent = _acquire_pooled_entity(root, pool_key)
+        if ent is not None:
+            ent.color = col
+            ent.scale = (sc, sc, sc)
+            ent.position = (sx, sy, sz)
+            ent.rotation_x = 0.0
+            ent.rotation_y = 0.0
+            ent.rotation_z = 0.0
+        else:
+            ent = Entity(
+                parent=root,
+                model="cube",
+                color=col,
+                scale=(sc, sc, sc),
+                position=(sx, sy, sz),
+                unlit=True,
+            )
+            if a_byte < 250:
+                apply_alpha_transparency(ent)
         ang = random.uniform(0.0, math.tau)
         spd = random.uniform(spd_lo, spd_hi)
         vy = random.uniform(up_lo, up_hi)
@@ -342,6 +425,8 @@ def spawn_burst(
                 gravity=gravity,
                 base_scale=sc,
                 base_alpha=a_byte,
+                root_id=rid,
+                pool_key=pool_key,
             )
         )
 
@@ -382,6 +467,8 @@ def spawn_debris_burst(
     sc_lo, sc_hi = _safe_range(scale_range, 0.11, 0.19, 0.03, 1.5)
     rgb = _hex_to_rgb255(hex_col)
     evict_particles(particles, n, cap)
+    pool_key = "cube_lit_debris"
+    rid = id(root)
 
     for idx in range(n):
         is_last = idx == n - 1
@@ -397,17 +484,27 @@ def spawn_debris_burst(
         oy = sy + random.uniform(-0.14, 0.20)
         oz = sz + random.uniform(-0.22, 0.22)
 
-        ent = Entity(
-            parent=root,
-            model="cube",
-            color=color.rgba32(p_rgb[0], p_rgb[1], p_rgb[2], 255),
-            scale=(sc, sc, sc),
-            position=(ox, oy, oz),
-            rotation_x=rx,
-            rotation_y=ry,
-            rotation_z=rz,
-            unlit=False,
-        )
+        col_d = color.rgba32(p_rgb[0], p_rgb[1], p_rgb[2], 255)
+        ent = _acquire_pooled_entity(root, pool_key)
+        if ent is not None:
+            ent.color = col_d
+            ent.scale = (sc, sc, sc)
+            ent.position = (ox, oy, oz)
+            ent.rotation_x = rx
+            ent.rotation_y = ry
+            ent.rotation_z = rz
+        else:
+            ent = Entity(
+                parent=root,
+                model="cube",
+                color=col_d,
+                scale=(sc, sc, sc),
+                position=(ox, oy, oz),
+                rotation_x=rx,
+                rotation_y=ry,
+                rotation_z=rz,
+                unlit=False,
+            )
         ang = random.uniform(0.0, math.tau)
         rad_spd = random.uniform(1.4, 3.8) * sp
         vx = math.cos(ang) * rad_spd + nx * 1.6 * sp
@@ -437,6 +534,8 @@ def spawn_debris_burst(
                 max_bounces=3,
                 base_scale=sc,
                 base_alpha=255,
+                root_id=rid,
+                pool_key=pool_key,
             )
         )
 
@@ -473,19 +572,33 @@ def spawn_ring_vfx(
     pkind = kind if isinstance(kind, str) and kind else "ring"
 
     evict_particles(particles, 1, cap)
-    ring_mesh = build_ring_mesh(segments=16, inner_r=inner_r, outer_r=1.0)
-    is_quad_fallback = ring_mesh == "quad"
-    ent = Entity(
-        parent=root,
-        model=ring_mesh,
-        color=color.rgba32(rgb[0], rgb[1], rgb[2], a_byte),
-        position=(sx, sy, sz),
-        rotation_x=90.0 if is_quad_fallback else 0.0,
-        scale=(start_r, start_r, 1.0) if is_quad_fallback else (start_r, 1.0, start_r),
-        unlit=True,
-        double_sided=True,
-    )
-    apply_additive_blend(ent)
+    safe_inner = _safe_float(inner_r, 0.78, 0.0, 0.96)
+    pool_key = ("ring", int(round(safe_inner * 1000.0)))
+    rid = id(root)
+    ent = _acquire_pooled_entity(root, pool_key)
+    if ent is not None:
+        is_quad_fallback = bool(getattr(ent, "_vf_quad_fallback", False))
+        ent.color = color.rgba32(rgb[0], rgb[1], rgb[2], a_byte)
+        ent.position = (sx, sy, sz)
+        ent.rotation_x = 90.0 if is_quad_fallback else 0.0
+        ent.rotation_y = 0.0
+        ent.rotation_z = 0.0
+        ent.scale = (start_r, start_r, 1.0) if is_quad_fallback else (start_r, 1.0, start_r)
+    else:
+        ring_mesh = build_ring_mesh(segments=16, inner_r=inner_r, outer_r=1.0)
+        is_quad_fallback = ring_mesh == "quad"
+        ent = Entity(
+            parent=root,
+            model=ring_mesh,
+            color=color.rgba32(rgb[0], rgb[1], rgb[2], a_byte),
+            position=(sx, sy, sz),
+            rotation_x=90.0 if is_quad_fallback else 0.0,
+            scale=(start_r, start_r, 1.0) if is_quad_fallback else (start_r, 1.0, start_r),
+            unlit=True,
+            double_sided=True,
+        )
+        ent._vf_quad_fallback = is_quad_fallback  # type: ignore[attr-defined]
+        apply_additive_blend(ent)
     particles.append(
         Particle(
             ent,
@@ -500,6 +613,8 @@ def spawn_ring_vfx(
             rot=(90.0 if is_quad_fallback else 0.0, 0.0, 0.0),
             start_radius=start_r,
             base_alpha=a_byte,
+            root_id=rid,
+            pool_key=pool_key,
         )
     )
 
@@ -543,22 +658,35 @@ def spawn_slash_arc(
     a_byte = 240 if finisher else 210
 
     evict_particles(particles, 1, cap)
-    arc_mesh = build_slash_arc_mesh(segments=10, arc_deg=arc_deg, inner_r=0.68, outer_r=1.65)
-    is_quad_fallback = arc_mesh == "quad"
     tilt_z = sdir * (16.0 if finisher else 11.0)
-    ent = Entity(
-        parent=root,
-        model=arc_mesh,
-        color=color.rgba32(rgb[0], rgb[1], rgb[2], a_byte),
-        position=(sx, sy, sz),
-        rotation_x=90.0 if is_quad_fallback else 0.0,
-        rotation_y=yaw - sdir * 20.0,
-        rotation_z=tilt_z,
-        scale=(scale_f, scale_f, scale_f),
-        unlit=True,
-        double_sided=True,
-    )
-    apply_additive_blend(ent)
+    pool_key = ("slash", int(round(arc_deg)))
+    rid = id(root)
+    ent = _acquire_pooled_entity(root, pool_key)
+    if ent is not None:
+        is_quad_fallback = bool(getattr(ent, "_vf_quad_fallback", False))
+        ent.color = color.rgba32(rgb[0], rgb[1], rgb[2], a_byte)
+        ent.position = (sx, sy, sz)
+        ent.rotation_x = 90.0 if is_quad_fallback else 0.0
+        ent.rotation_y = yaw - sdir * 20.0
+        ent.rotation_z = tilt_z
+        ent.scale = (scale_f, scale_f, scale_f)
+    else:
+        arc_mesh = build_slash_arc_mesh(segments=10, arc_deg=arc_deg, inner_r=0.68, outer_r=1.65)
+        is_quad_fallback = arc_mesh == "quad"
+        ent = Entity(
+            parent=root,
+            model=arc_mesh,
+            color=color.rgba32(rgb[0], rgb[1], rgb[2], a_byte),
+            position=(sx, sy, sz),
+            rotation_x=90.0 if is_quad_fallback else 0.0,
+            rotation_y=yaw - sdir * 20.0,
+            rotation_z=tilt_z,
+            scale=(scale_f, scale_f, scale_f),
+            unlit=True,
+            double_sided=True,
+        )
+        ent._vf_quad_fallback = is_quad_fallback  # type: ignore[attr-defined]
+        apply_additive_blend(ent)
     particles.append(
         Particle(
             ent,
@@ -573,6 +701,8 @@ def spawn_slash_arc(
             base_scale=scale_f,
             base_alpha=a_byte,
             yaw_spin=sdir * (190.0 if finisher else 155.0),
+            root_id=rid,
+            pool_key=pool_key,
         )
     )
 
@@ -603,17 +733,28 @@ def spawn_afterimage(
     a_byte = 140
 
     evict_particles(particles, 1, cap)
-    ent = Entity(
-        parent=root,
-        model="cube",
-        color=color.rgba32(rgb[0], rgb[1], rgb[2], a_byte),
-        position=(sx, sy + 0.84, sz),
-        rotation_y=yaw,
-        scale=(0.56, 1.46, 0.36),
-        unlit=True,
-        double_sided=True,
-    )
-    apply_additive_blend(ent)
+    pool_key = "cube_afterimage"
+    rid = id(root)
+    ent = _acquire_pooled_entity(root, pool_key)
+    if ent is not None:
+        ent.color = color.rgba32(rgb[0], rgb[1], rgb[2], a_byte)
+        ent.position = (sx, sy + 0.84, sz)
+        ent.rotation_x = 0.0
+        ent.rotation_y = yaw
+        ent.rotation_z = 0.0
+        ent.scale = (0.56, 1.46, 0.36)
+    else:
+        ent = Entity(
+            parent=root,
+            model="cube",
+            color=color.rgba32(rgb[0], rgb[1], rgb[2], a_byte),
+            position=(sx, sy + 0.84, sz),
+            rotation_y=yaw,
+            scale=(0.56, 1.46, 0.36),
+            unlit=True,
+            double_sided=True,
+        )
+        apply_additive_blend(ent)
     particles.append(
         Particle(
             ent,
@@ -628,6 +769,8 @@ def spawn_afterimage(
             gravity=0.0,
             base_scale=1.0,
             base_alpha=a_byte,
+            root_id=rid,
+            pool_key=pool_key,
         )
     )
 
@@ -742,17 +885,29 @@ def spawn_directional_sparks(
     pkind = kind if isinstance(kind, str) and kind else "spark"
 
     evict_particles(particles, n, cap)
+    pool_key = "cube_unlit_alpha" if a_byte < 250 else "cube_unlit_opaque"
+    rid = id(root)
+    col_s = color.rgba32(rgb[0], rgb[1], rgb[2], a_byte)
     for _ in range(n):
-        ent = Entity(
-            parent=root,
-            model="cube",
-            color=color.rgba32(rgb[0], rgb[1], rgb[2], a_byte),
-            scale=(sc, sc, sc),
-            position=(sx, sy, sz),
-            unlit=True,
-        )
-        if a_byte < 250:
-            apply_alpha_transparency(ent)
+        ent = _acquire_pooled_entity(root, pool_key)
+        if ent is not None:
+            ent.color = col_s
+            ent.scale = (sc, sc, sc)
+            ent.position = (sx, sy, sz)
+            ent.rotation_x = 0.0
+            ent.rotation_y = 0.0
+            ent.rotation_z = 0.0
+        else:
+            ent = Entity(
+                parent=root,
+                model="cube",
+                color=col_s,
+                scale=(sc, sc, sc),
+                position=(sx, sy, sz),
+                unlit=True,
+            )
+            if a_byte < 250:
+                apply_alpha_transparency(ent)
         ang = random.uniform(0.0, math.tau)
         spread = random.uniform(0.35, 1.0) * spd * 0.65
         out_spd = random.uniform(0.65, 1.25) * spd
@@ -774,6 +929,8 @@ def spawn_directional_sparks(
                 bounce_world=bounce_world,
                 base_scale=sc,
                 base_alpha=a_byte,
+                root_id=rid,
+                pool_key=pool_key,
             )
         )
 
@@ -1128,7 +1285,7 @@ def update_particles(
     for pt in list(particles):
         pt.ttl -= safe_dt
         if not math.isfinite(pt.ttl) or pt.ttl <= 0.0:
-            _safe_destroy(pt.ent)
+            _release_particle(pt)
             particles.remove(pt)
             continue
 
@@ -1140,7 +1297,7 @@ def update_particles(
         if k in ("ring", "shockwave", "ripple"):
             cur_r = pt.start_radius + (pt.target_radius - pt.start_radius) * prog
             if not math.isfinite(cur_r):
-                _safe_destroy(pt.ent)
+                _release_particle(pt)
                 particles.remove(pt)
                 continue
             if abs(pt.rot_x - 90.0) < 1.0:
@@ -1181,7 +1338,7 @@ def update_particles(
                 and abs(ny) <= _WORLD_BOUND
                 and abs(nz) <= _WORLD_BOUND
             ):
-                _safe_destroy(pt.ent)
+                _release_particle(pt)
                 particles.remove(pt)
                 continue
 

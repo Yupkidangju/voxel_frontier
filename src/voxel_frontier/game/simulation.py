@@ -190,6 +190,10 @@ class SimulationEngine:
         self._mob_seq = 0
         self._proj_seq = 0
         self._drop_seq = 0
+        self._biome_dir_cache: dict[tuple[BiomeId, int, int], tuple[float, float, float] | None] = {}
+        self._in_step: bool = False
+        self._tick_blocked_cells: set[tuple[int, int, int]] | None = None
+        self._tick_trophy_summary: dict[str, float] | None = None
 
         if snapshot is not None:
             persistence.restore_snapshot(self, snapshot)
@@ -343,10 +347,19 @@ class SimulationEngine:
         self._move_vel_z = 0.0
 
     def _blocked_structure_cells(self) -> set[tuple[int, int, int]]:
-        return {
+        if self._in_step and self._tick_blocked_cells is not None:
+            return self._tick_blocked_cells
+        cells = {
             pos for pos, st in self.structures.items()
             if (sdef := STRUCTURES.get(st.structure_type)) and sdef.solid and not (sdef.is_door and st.is_open)
         }
+        if self._in_step:
+            self._tick_blocked_cells = cells
+        return cells
+
+    def _invalidate_step_caches(self) -> None:
+        self._tick_blocked_cells = None
+        self._tick_trophy_summary = None
 
     def _spawn_monster(self, enemy_id: str, wx: int, wz: int, is_raider: bool = False) -> MonsterEntity | None:
         return bosses.spawn_monster(self, enemy_id, wx, wz, is_raider)
@@ -408,7 +421,12 @@ class SimulationEngine:
         return self.inventory.hotbar[self.player.active_hotbar]
 
     def trophy_buff_summary(self) -> dict[str, float]:
-        return bosses.trophy_buff_summary(self)
+        if self._in_step and self._tick_trophy_summary is not None:
+            return self._tick_trophy_summary
+        summary = bosses.trophy_buff_summary(self)
+        if self._in_step:
+            self._tick_trophy_summary = summary
+        return summary
 
     def effective_max_hp(self) -> float:
         return self.player.max_hp + self.trophy_buff_summary()["max_hp_bonus"]
@@ -511,25 +529,34 @@ class SimulationEngine:
         return milestones.milestone_progress(self, MilestoneStatus)
 
     def nearest_biome_direction(self, biome_id: str | BiomeId) -> tuple[float, float, float] | None:
-        """청크를 할당하지 않고 순수 생성기 수학으로 가장 가까운 바이옴 방향(단위벡터, 거리)을 찾는다."""
+        """청크를 할당하지 않고 순수 생성기 수학으로 가장 가까운 바이옴 방향(단위벡터, 거리)을 찾는다(청크별 캐시)."""
         try:
             target = biome_id if isinstance(biome_id, BiomeId) else BiomeId(biome_id)
         except ValueError:
             return None
         px, pz = math.floor(self.player.pos.x), math.floor(self.player.pos.z)
-        if self.world.generator.sample_biome(px, pz) == target:
+        if self.world.get_biome(px, pz) == target:
             return (0.0, 0.0, 0.0)
+        cx, _ = floor_div_mod(px, CHUNK_SIZE)
+        cz, _ = floor_div_mod(pz, CHUNK_SIZE)
+        cache_key = (target, cx, cz)
+        if cache_key in self._biome_dir_cache:
+            return self._biome_dir_cache[cache_key]
         step, best, best_dist = 12, None, float("inf")
+        sample_biome = self.world.generator.sample_biome
         for ring in range(1, 41):
             r = ring * step
             for offset in range(-r, r + 1, step):
                 for dx, dz in ((offset, -r), (offset, r), (-r, offset), (r, offset)):
-                    if (abs(dx) == r or abs(dz) == r) and self.world.generator.sample_biome(px + dx, pz + dz) == target:
+                    if (abs(dx) == r or abs(dz) == r) and sample_biome(px + dx, pz + dz) == target:
                         d = math.hypot(dx, dz)
                         if d < best_dist:
                             best_dist, best = d, (dx / d, dz / d, d)
             if best is not None and best_dist <= (ring + 1) * step:
-                return best
+                break
+        if len(self._biome_dir_cache) >= 64:
+            self._biome_dir_cache.clear()
+        self._biome_dir_cache[cache_key] = best
         return best
 
     def nearest_interactable(self, max_dist: float = 4.2) -> InteractPrompt | None:
@@ -576,7 +603,7 @@ class SimulationEngine:
             return "ambient_boss"
         if self.clock.phase == DayPhase.NIGHT:
             return "ambient_night"
-        return _AMBIENT_TRACK_MAP.get(self.world.generator.sample_biome(math.floor(self.player.pos.x), math.floor(self.player.pos.z)), "ambient_meadow")
+        return _AMBIENT_TRACK_MAP.get(self.world.get_biome(math.floor(self.player.pos.x), math.floor(self.player.pos.z)), "ambient_meadow")
 
     # ---------------- 플레이어 액션 API ----------------
 
@@ -800,92 +827,105 @@ class SimulationEngine:
         dt = clamp(dt_f, 0.0, 0.05)
         if self.mode != GameMode.PLAYING:
             return events
-        if self._pending_events:
-            events.extend(self._pending_events)
-            self._pending_events.clear()
-        self.play_seconds = max(0.0, _finite_float(self.play_seconds, 0.0)) + dt
-        self._autosave_timer = max(0.0, _finite_float(self._autosave_timer, 0.0)) + dt
-        p = self.player
-        if not _is_finite_real(p.max_hp) or float(p.max_hp) <= 0.0:
-            p.max_hp = 100.0
-        if not _is_finite_real(p.max_stamina) or float(p.max_stamina) <= 0.0:
-            p.max_stamina = 100.0
-        if not _is_finite_real(p.max_hunger) or float(p.max_hunger) <= 0.0:
-            p.max_hunger = 100.0
-        if not _is_finite_real(p.hp):
-            p.hp = 0.0
-        if not _is_finite_real(p.stamina):
-            p.stamina = 0.0
-        if not _is_finite_real(p.hunger):
-            p.hunger = 0.0
-        self._ensure_valid_player_pos()
-        p.combo_timer = max(0.0, _finite_float(p.combo_timer, 0.0) - dt)
-        if p.combo_timer == 0.0:
-            p.combo_step = 0
-        p.attack_cooldown = max(0.0, _finite_float(p.attack_cooldown, 0.0) - dt)
-        p.dash_cooldown = max(0.0, _finite_float(p.dash_cooldown, 0.0) - dt)
-        p.dash_inv_timer = max(0.0, _finite_float(p.dash_inv_timer, 0.0) - dt)
-        p.hit_inv_timer = max(0.0, _finite_float(p.hit_inv_timer, 0.0) - dt)
-        p.out_of_combat_timer = max(0.0, _finite_float(p.out_of_combat_timer, 0.0)) + dt
-        for k in p.skill_cooldowns:
-            p.skill_cooldowns[k] = max(0.0, _finite_float(p.skill_cooldowns[k], 0.0) - dt)
-        lifestyle.update_buff_timers(self, dt)
+        self._in_step = True
+        self._invalidate_step_caches()
+        try:
+            if self._pending_events:
+                events.extend(self._pending_events)
+                self._pending_events.clear()
+            self.play_seconds = max(0.0, _finite_float(self.play_seconds, 0.0)) + dt
+            self._autosave_timer = max(0.0, _finite_float(self._autosave_timer, 0.0)) + dt
+            p = self.player
+            if not _is_finite_real(p.max_hp) or float(p.max_hp) <= 0.0:
+                p.max_hp = 100.0
+            if not _is_finite_real(p.max_stamina) or float(p.max_stamina) <= 0.0:
+                p.max_stamina = 100.0
+            if not _is_finite_real(p.max_hunger) or float(p.max_hunger) <= 0.0:
+                p.max_hunger = 100.0
+            if not _is_finite_real(p.hp):
+                p.hp = 0.0
+            if not _is_finite_real(p.stamina):
+                p.stamina = 0.0
+            if not _is_finite_real(p.hunger):
+                p.hunger = 0.0
+            self._ensure_valid_player_pos()
+            p.combo_timer = max(0.0, _finite_float(p.combo_timer, 0.0) - dt)
+            if p.combo_timer == 0.0:
+                p.combo_step = 0
+            p.attack_cooldown = max(0.0, _finite_float(p.attack_cooldown, 0.0) - dt)
+            p.dash_cooldown = max(0.0, _finite_float(p.dash_cooldown, 0.0) - dt)
+            p.dash_inv_timer = max(0.0, _finite_float(p.dash_inv_timer, 0.0) - dt)
+            p.hit_inv_timer = max(0.0, _finite_float(p.hit_inv_timer, 0.0) - dt)
+            p.out_of_combat_timer = max(0.0, _finite_float(p.out_of_combat_timer, 0.0)) + dt
+            for k in p.skill_cooldowns:
+                p.skill_cooldowns[k] = max(0.0, _finite_float(p.skill_cooldowns[k], 0.0) - dt)
+            lifestyle.update_buff_timers(self, dt)
 
-        was_raid_active, was_raid_spawned, pre_raid_damage = self.clock.raid_active, self.clock.raid_spawned_today, self.clock.raid_damage_taken
-        raid_trigger, dawn_trigger = self.clock.advance(dt)
-        bosses.handle_day_cycle_events(self, raid_trigger, dawn_trigger, was_raid_active, was_raid_spawned, pre_raid_damage, events)
+            was_raid_active, was_raid_spawned, pre_raid_damage = self.clock.raid_active, self.clock.raid_spawned_today, self.clock.raid_damage_taken
+            raid_trigger, dawn_trigger = self.clock.advance(dt)
+            bosses.handle_day_cycle_events(self, raid_trigger, dawn_trigger, was_raid_active, was_raid_spawned, pre_raid_damage, events)
 
-        if inp.build_toggle_pressed:
-            p.build_mode = not p.build_mode
-        if inp.rotate_build_pressed:
-            p.build_rotation = (p.build_rotation + 1) % 4
-        raw_ax = _finite_float(inp.aim_dir_x, 0.0)
-        raw_az = _finite_float(inp.aim_dir_z, 0.0)
-        ax, az = normalize_2d(raw_ax, raw_az)
-        if math.isfinite(ax) and math.isfinite(az) and (ax != 0.0 or az != 0.0):
-            p.facing_x, p.facing_z = ax, az
-        if p.riding_vehicle_id is not None:
-            transport.update_vehicle_riding(self, dt, inp, events)
-        else:
-            self._update_player_movement(dt, inp, events)
-        self._ensure_valid_player_pos()
-        lifestyle.update_survival(self, dt, events)
-        if inp.interact_pressed:
-            events.extend(self.interact_nearest()[1])
-            if self.mode != GameMode.PLAYING:
-                if not _is_finite_real(p.hp):
-                    p.hp = 0.0
-                if p.hp <= 0.0 and self.mode != GameMode.DEAD:
-                    self._handle_player_death(events)
-                return events
-        if inp.skill_1_pressed:
-            bosses.cast_skill(self, "whirlwind", events)
-        if inp.skill_2_pressed:
-            bosses.cast_skill(self, "ground_slam", events)
-        if inp.skill_3_pressed:
-            bosses.cast_skill(self, "vital_surge", events)
-        self._handle_primary_secondary(dt, inp, events)
+            if inp.build_toggle_pressed:
+                p.build_mode = not p.build_mode
+            if inp.rotate_build_pressed:
+                p.build_rotation = (p.build_rotation + 1) % 4
+            raw_ax = _finite_float(inp.aim_dir_x, 0.0)
+            raw_az = _finite_float(inp.aim_dir_z, 0.0)
+            ax, az = normalize_2d(raw_ax, raw_az)
+            if math.isfinite(ax) and math.isfinite(az) and (ax != 0.0 or az != 0.0):
+                p.facing_x, p.facing_z = ax, az
+            if p.riding_vehicle_id is not None:
+                transport.update_vehicle_riding(self, dt, inp, events)
+            else:
+                self._update_player_movement(dt, inp, events)
+            self._ensure_valid_player_pos()
+            lifestyle.update_survival(self, dt, events)
+            if inp.interact_pressed:
+                events.extend(self.interact_nearest()[1])
+                self._invalidate_step_caches()
+                if self.mode != GameMode.PLAYING:
+                    if not _is_finite_real(p.hp):
+                        p.hp = 0.0
+                    if p.hp <= 0.0 and self.mode != GameMode.DEAD:
+                        self._handle_player_death(events)
+                    return events
+            if inp.skill_1_pressed:
+                bosses.cast_skill(self, "whirlwind", events)
+            if inp.skill_2_pressed:
+                bosses.cast_skill(self, "ground_slam", events)
+            if inp.skill_3_pressed:
+                bosses.cast_skill(self, "vital_surge", events)
+            self._handle_primary_secondary(dt, inp, events)
+            self._invalidate_step_caches()
 
-        self._ensure_valid_player_pos()
-        added, _ = self.world.update_loaded_chunks(p.pos.x, p.pos.z, load_radius=LOAD_RADIUS)
-        if added:
-            self._populate_chunk_landmarks(added, events)
-        landmarks.update_landmark_discovery(self, events)
-        lifestyle.update_crops(self, dt)
-        lifestyle.update_fishing(self, dt, events)
-        transport.update_vehicles(self, dt)
-        defense.update_traps(self, dt, events)
-        defense.update_turrets(self, dt, events)
-        self._update_ambient_spawns(dt)
-        bosses.update_monsters(self, dt, events)
-        bosses.update_projectiles(self, dt, events)
-        bosses.update_drops(self, dt, events)
-        milestones.evaluate_milestones(self, events)
-        if not _is_finite_real(p.hp):
-            p.hp = 0.0
-        if p.hp <= 0.0 and self.mode != GameMode.DEAD:
-            self._handle_player_death(events)
-        return events
+            self._ensure_valid_player_pos()
+            added, _ = self.world.update_loaded_chunks(
+                p.pos.x,
+                p.pos.z,
+                load_radius=LOAD_RADIUS,
+                max_new_chunks=2,
+            )
+            if added:
+                self._populate_chunk_landmarks(added, events)
+            landmarks.update_landmark_discovery(self, events)
+            lifestyle.update_crops(self, dt)
+            lifestyle.update_fishing(self, dt, events)
+            transport.update_vehicles(self, dt)
+            defense.update_traps(self, dt, events)
+            defense.update_turrets(self, dt, events)
+            self._update_ambient_spawns(dt)
+            bosses.update_monsters(self, dt, events)
+            bosses.update_projectiles(self, dt, events)
+            bosses.update_drops(self, dt, events)
+            milestones.evaluate_milestones(self, events)
+            if not _is_finite_real(p.hp):
+                p.hp = 0.0
+            if p.hp <= 0.0 and self.mode != GameMode.DEAD:
+                self._handle_player_death(events)
+            return events
+        finally:
+            self._in_step = False
+            self._invalidate_step_caches()
 
     def _update_player_movement(self, dt: float, inp: InputState, events: list[GameEvent]) -> None:
         p = self.player

@@ -6,18 +6,20 @@ Invariant: 외부 음원/엔진 의존성 없이 표준 라이브러리만으로
 
 from __future__ import annotations
 
+from array import array
 from collections.abc import Callable
 import math
 import os
 from pathlib import Path
 import random
 import struct
+import sys
 import tempfile
 import wave
 
 
 SAMPLE_RATE = 22050
-SYNTH_VERSION = 2
+SYNTH_VERSION = 3
 _VERSION_MARKER = ".synth_version"
 _MIN_VALID_FRAMES = 101
 
@@ -74,44 +76,35 @@ def _write_bytes_atomic(path: Path, data: bytes) -> None:
                 pass
 
 
+_WAV_BYTES_CACHE: dict[tuple[int, str], bytes] = {}
+
+
+def _render_wav_bytes(samples: list[float]) -> bytes:
+    """정규화 부동소수 샘플 목록을 16-bit 모노 PCM WAV 바이트열로 인코딩한다."""
+    import io
+
+    isfinite = math.isfinite
+    pcm = array(
+        "h",
+        (
+            int((1.0 if s > 1.0 else (-1.0 if s < -1.0 else s)) * 32767) if isfinite(s) else 0
+            for s in samples
+        ),
+    )
+    if sys.byteorder != "little":
+        pcm.byteswap()
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(SAMPLE_RATE)
+        wf.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
 def _write_wav(path: Path, samples: list[float]) -> None:
     """정규화 부동소수 샘플 목록을 16-bit 모노 PCM WAV 파일로 원자적으로 저장한다."""
-    base_resolved = _reject_symlink_cache_dir(path.parent)
-    _reject_symlink_cache_file(path, base_resolved)
-    frames = bytearray(len(samples) * 2)
-    idx = 0
-    for s in samples:
-        if not math.isfinite(s):
-            s = 0.0
-        val = max(-1.0, min(1.0, s))
-        struct.pack_into("<h", frames, idx, int(val * 32767))
-        idx += 2
-
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=path.parent,
-            prefix=f".{path.stem}_",
-            suffix=".tmp",
-            delete=False,
-        ) as tf:
-            tmp_path = Path(tf.name)
-            with wave.open(tf, "wb") as wf:
-                wf.setnchannels(1)
-                wf.setsampwidth(2)
-                wf.setframerate(SAMPLE_RATE)
-                wf.writeframes(frames)
-            tf.flush()
-            os.fsync(tf.fileno())
-        os.replace(tmp_path, path)
-        tmp_path = None
-    finally:
-        if tmp_path is not None:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
+    _write_bytes_atomic(path, _render_wav_bytes(samples))
 
 
 def _is_valid_wav(path: Path) -> bool:
@@ -253,64 +246,384 @@ def _apply_loop_crossfade(samples: list[float], xfade_sec: float = 0.12) -> list
     return out[: n - xfade] if n > xfade + _MIN_VALID_FRAMES else out
 
 
-def _ambient_loop(
-    dur: float,
+_WT_BITS = 10
+_WT_SIZE = 1 << _WT_BITS  # 1024
+_WT_FRAC_BITS = 16
+_WT_MASK = (_WT_SIZE << _WT_FRAC_BITS) - 1
+_WT_SCALE = (_WT_SIZE << _WT_FRAC_BITS) / float(SAMPLE_RATE)
+
+
+def _make_wavetable(harmonics: tuple[tuple[int, float], ...]) -> list[float]:
+    """배음 조합으로부터 정규화된 단일 주기 웨이브테이블(1024샘플)을 생성한다."""
+    tbl = [0.0] * _WT_SIZE
+    peak = 0.0
+    for i in range(_WT_SIZE):
+        theta = (math.tau * i) / _WT_SIZE
+        val = 0.0
+        for h, w in harmonics:
+            val += math.sin(theta * h) * w
+        tbl[i] = val
+        av = abs(val)
+        if av > peak:
+            peak = av
+    if peak > 1e-6:
+        inv = 1.0 / peak
+        for i in range(_WT_SIZE):
+            tbl[i] *= inv
+    return tbl
+
+
+_WT_PAD = _make_wavetable(((1, 1.0), (2, 0.28), (3, 0.09), (4, 0.03)))
+_WT_PLUCK = _make_wavetable(((1, 1.0), (2, 0.46), (3, 0.24), (4, 0.12), (5, 0.05)))
+_WT_BELL = _make_wavetable(((1, 1.0), (2, 0.14), (3, 0.34), (5, 0.16), (6, 0.06)))
+_WT_BASS = _make_wavetable(((1, 1.0), (2, 0.38), (3, 0.14)))
+_WT_STRINGS = _make_wavetable(((1, 1.0), (2, 0.52), (3, 0.30), (4, 0.18), (5, 0.10), (6, 0.06)))
+
+_WAVETABLES: dict[str, list[float]] = {
+    "pad": _WT_PAD,
+    "pluck": _WT_PLUCK,
+    "bell": _WT_BELL,
+    "bass": _WT_BASS,
+    "strings": _WT_STRINGS,
+}
+
+
+def _midi_hz(midi: float) -> float:
+    return 440.0 * (2.0 ** ((midi - 69.0) / 12.0))
+
+
+def _add_note_wrap(
+    buf: list[float],
+    n_total: int,
+    start_idx: int,
+    dur_samples: int,
+    freq: float,
+    amp: float,
+    wt: list[float],
+    *,
+    attack_sec: float = 0.015,
+    decay_rate: float = 2.8,
+    release_sec: float = 0.08,
+    phase_init: int = 0,
+) -> None:
+    """단일 음표를 무이음 루프 버퍼에 wrap-around 가산한다 (초월함수 없는 고속 루프)."""
+    if dur_samples <= 0 or amp <= 0.0 or freq <= 0.0:
+        return
+    atk_n = max(1, min(dur_samples // 2, int(attack_sec * SAMPLE_RATE)))
+    rel_n = max(1, min(dur_samples - atk_n, int(release_sec * SAMPLE_RATE)))
+    body_n = max(0, dur_samples - atk_n - rel_n)
+    inc = int(freq * _WT_SCALE)
+    if inc <= 0:
+        return
+    decay_mul = math.exp(-decay_rate / SAMPLE_RATE) if decay_rate > 0.0 else 1.0
+    mask = _WT_MASK
+    shift = _WT_FRAC_BITS
+    phase = phase_init & mask
+    pos = start_idx % n_total
+
+    # 1) Attack ramp
+    atk_step = amp / atk_n
+    env = 0.0
+    for _ in range(atk_n):
+        env += atk_step
+        buf[pos] += wt[phase >> shift] * env
+        phase = (phase + inc) & mask
+        pos += 1
+        if pos == n_total:
+            pos = 0
+
+    # 2) Exponential sustain/decay body
+    for _ in range(body_n):
+        buf[pos] += wt[phase >> shift] * env
+        env *= decay_mul
+        phase = (phase + inc) & mask
+        pos += 1
+        if pos == n_total:
+            pos = 0
+
+    # 3) Smooth release to zero
+    rel_step = env / rel_n
+    for _ in range(rel_n):
+        env -= rel_step
+        if env < 0.0:
+            env = 0.0
+        buf[pos] += wt[phase >> shift] * env
+        phase = (phase + inc) & mask
+        pos += 1
+        if pos == n_total:
+            pos = 0
+
+
+def _add_drum_wrap(
+    buf: list[float],
+    n_total: int,
+    start_idx: int,
+    f0: float,
+    f1: float,
+    dur_sec: float,
+    amp: float,
+) -> None:
+    """보스/리듬 트랙용 피치 스윕 킥·탐 타악음을 버퍼에 wrap-around 가산한다."""
+    n = max(1, int(dur_sec * SAMPLE_RATE))
+    wt = _WT_BASS
+    mask = _WT_MASK
+    shift = _WT_FRAC_BITS
+    phase = 0
+    pos = start_idx % n_total
+    inc0 = f0 * _WT_SCALE
+    inc1 = f1 * _WT_SCALE
+    inc_delta = (inc1 - inc0) / n
+    inc_f = inc0
+    decay_mul = math.exp(-10.0 / (dur_sec * SAMPLE_RATE))
+    env = amp
+    for i in range(n):
+        fade = 1.0 if i > 16 else (i / 16.0)
+        buf[pos] += wt[phase >> shift] * (env * fade)
+        env *= decay_mul
+        phase = (phase + int(inc_f)) & mask
+        inc_f += inc_delta
+        pos += 1
+        if pos == n_total:
+            pos = 0
+
+
+def _add_chord_pad_wrap(
+    buf: list[float],
+    n_total: int,
+    start_idx: int,
+    dur_samples: int,
     freqs: tuple[float, ...],
-    amp: float = 0.12,
-    lfo_cycles: int = 1,
-    lfo_depth: float = 0.30,
-    noise_amp: float = 0.0,
-    smooth_alpha: float = 0.04,
-    pulse_cycles: int = 0,
-    pulse_amp: float = 0.0,
-    pulse_freq: float = 0.0,
-    shimmer_freqs: tuple[float, ...] = (),
-    shimmer_amp: float = 0.0,
-    wave_mode: str = "sine",
+    amp: float,
+    wt: list[float],
+    *,
+    attack_sec: float = 0.35,
+    decay_rate: float = 0.45,
+    release_sec: float = 0.45,
+) -> None:
+    """화음 패드를 단일 패스(2샘플 보간)로 합산해 저주파 따뜻함은 유지하면서 생성 속도를 4배 높인다."""
+    if dur_samples < 4 or amp <= 0.0 or not freqs:
+        return
+    n_pairs = dur_samples // 2
+    atk_n = max(1, min(n_pairs // 2, int(attack_sec * SAMPLE_RATE) // 2))
+    rel_n = max(1, min(n_pairs - atk_n, int(release_sec * SAMPLE_RATE) // 2))
+    body_n = max(0, n_pairs - atk_n - rel_n)
+    per_v = amp / len(freqs)
+    mask = _WT_MASK
+    shift = _WT_FRAC_BITS
+    # 2샘플 단위 위상 증가량
+    incs = [int(f * _WT_SCALE * 2.0) for f in freqs]
+    phases = [(i * 17000) & mask for i in range(len(freqs))]
+    n_voices = len(incs)
+    decay_mul = math.exp(-decay_rate * 2.0 / SAMPLE_RATE) if decay_rate > 0.0 else 1.0
+    pos = start_idx % n_total
+    prev_val = 0.0
+
+    def _step_voices() -> float:
+        s = 0.0
+        for vi in range(n_voices):
+            p = phases[vi]
+            s += wt[p >> shift]
+            phases[vi] = (p + incs[vi]) & mask
+        return s
+
+    # 1) Attack
+    atk_step = per_v / atk_n
+    env = 0.0
+    for _ in range(atk_n):
+        env += atk_step
+        cur = _step_voices() * env
+        buf[pos] += 0.5 * (prev_val + cur)
+        pos += 1
+        if pos == n_total:
+            pos = 0
+        buf[pos] += cur
+        pos += 1
+        if pos == n_total:
+            pos = 0
+        prev_val = cur
+
+    # 2) Sustain/decay
+    for _ in range(body_n):
+        cur = _step_voices() * env
+        env *= decay_mul
+        buf[pos] += 0.5 * (prev_val + cur)
+        pos += 1
+        if pos == n_total:
+            pos = 0
+        buf[pos] += cur
+        pos += 1
+        if pos == n_total:
+            pos = 0
+        prev_val = cur
+
+    # 3) Release
+    rel_step = env / rel_n
+    for _ in range(rel_n):
+        env -= rel_step
+        if env < 0.0:
+            env = 0.0
+        cur = _step_voices() * env
+        buf[pos] += 0.5 * (prev_val + cur)
+        pos += 1
+        if pos == n_total:
+            pos = 0
+        buf[pos] += cur
+        pos += 1
+        if pos == n_total:
+            pos = 0
+        prev_val = cur
+
+
+def _music_loop(
+    *,
+    bar_sec: float,
+    chords: tuple[tuple[int, ...], ...],
+    bass_notes: tuple[int | None, ...],
+    arp_pattern: tuple[int | None, ...],
+    melody: tuple[tuple[float, int, float, float], ...],
+    pad_amp: float = 0.055,
+    pad_wave: str = "pad",
+    bass_amp: float = 0.085,
+    bass_steps_per_bar: int = 2,
+    arp_amp: float = 0.055,
+    arp_wave: str = "pluck",
+    arp_decay: float = 4.2,
+    mel_amp: float = 0.085,
+    mel_wave: str = "pluck",
+    mel_decay: float = 3.2,
+    drum_steps: tuple[tuple[float, float, float, float], ...] = (),
+    breeze_amp: float = 0.0,
     seed: int = 100,
 ) -> list[float]:
-    """정수 주기 패드와 필터링된 환경음을 결합한 무이음(seamless) 루프를 생성한다."""
-    xfade_sec = 0.12
-    total_dur = dur + xfade_sec
-    n_total = int(SAMPLE_RATE * total_dur)
-    q_freqs = tuple(_quantize_freq(f, dur) for f in freqs)
-    q_shimmer = tuple(_quantize_freq(f, dur) for f in shimmer_freqs)
-    q_pulse_f = _quantize_freq(pulse_freq, dur) if pulse_freq > 0.0 else 0.0
-    rng = random.Random(seed)
-    filtered_noise = 0.0
-    raw: list[float] = []
+    """다마디 코드 진행·저역 베이스·부드러운 패드 스웰·아르페지오/멜로디·여백으로 구성된 무이음 BGM 루프를 합성한다."""
+    num_bars = len(chords)
+    dur = bar_sec * num_bars
+    n_total = max(_MIN_VALID_FRAMES + 16, int(round(dur * SAMPLE_RATE)))
+    buf = [0.0] * n_total
 
-    for i in range(n_total):
-        sec = i / SAMPLE_RATE
-        cyc = sec / dur
-        lfo = (1.0 - lfo_depth * 0.5) + (lfo_depth * 0.5) * math.sin(math.tau * lfo_cycles * cyc)
-        pad = 0.0
-        for idx, f in enumerate(q_freqs):
-            detune_phase = idx * 0.7
-            pad += _osc(math.tau * f * sec + detune_phase, wave_mode)
-        pad /= max(1, len(q_freqs))
-        val = pad * amp * lfo
+    wt_pad = _WAVETABLES.get(pad_wave, _WT_PAD)
+    wt_arp = _WAVETABLES.get(arp_wave, _WT_PLUCK)
+    wt_mel = _WAVETABLES.get(mel_wave, _WT_PLUCK)
+    wt_bass = _WT_BASS
 
-        if q_shimmer and shimmer_amp > 0.0:
-            shim = 0.0
-            for idx, f in enumerate(q_shimmer):
-                gate = 0.5 + 0.5 * math.sin(math.tau * (idx + 1) * cyc + idx * 1.1)
-                shim += math.sin(math.tau * f * sec) * (gate ** 2.2)
-            val += (shim / len(q_shimmer)) * shimmer_amp
+    bar_samples = n_total / num_bars
+    steps_per_bar = max(1, len(arp_pattern))
+    step_samples = bar_samples / steps_per_bar
 
-        if pulse_cycles > 0 and pulse_amp > 0.0 and q_pulse_f > 0.0:
-            beat = 0.5 + 0.5 * math.sin(math.tau * pulse_cycles * cyc)
-            env = beat ** 5.0
-            val += math.sin(math.tau * q_pulse_f * sec) * env * pulse_amp
+    for bar_idx, chord in enumerate(chords):
+        bar_start = int(round(bar_idx * bar_samples))
 
-        if noise_amp > 0.0:
-            filtered_noise += (rng.uniform(-1.0, 1.0) - filtered_noise) * smooth_alpha
-            wind_lfo = 0.65 + 0.35 * math.sin(math.tau * 2 * cyc + 0.4)
-            val += filtered_noise * noise_amp * wind_lfo
+        # 1) 부드럽게 숨 쉬는 코드 패드 (단일 패스 보간 합산으로 '뚜~' 평탄 드론 제거 + 고속 생성)
+        if pad_amp > 0.0 and chord:
+            pad_len = int(round(bar_samples * 0.92))
+            _add_chord_pad_wrap(
+                buf,
+                n_total,
+                bar_start,
+                pad_len,
+                tuple(_midi_hz(m) for m in chord),
+                pad_amp,
+                wt_pad,
+                attack_sec=min(0.42, bar_sec * 0.25),
+                decay_rate=0.45,
+                release_sec=min(0.55, bar_sec * 0.30),
+            )
 
-        raw.append(val)
+        # 2) 따뜻한 저역 베이스 펄스 (마디 내 호흡감 있는 리듬)
+        b_midi = bass_notes[bar_idx] if bar_idx < len(bass_notes) else None
+        if bass_amp > 0.0 and b_midi is not None:
+            b_step_len = bar_samples / max(1, bass_steps_per_bar)
+            b_note_len = int(round(b_step_len * 0.72))
+            for bs in range(bass_steps_per_bar):
+                accent = 1.0 if bs == 0 else (0.76 if bs % 2 == 0 else 0.58)
+                b_start = int(round(bar_idx * bar_samples + bs * b_step_len))
+                _add_note_wrap(
+                    buf,
+                    n_total,
+                    b_start,
+                    b_note_len,
+                    _midi_hz(b_midi),
+                    bass_amp * accent,
+                    wt_bass,
+                    attack_sec=0.018,
+                    decay_rate=2.6,
+                    release_sec=0.08,
+                )
 
-    return _apply_loop_crossfade(raw, xfade_sec=xfade_sec)
+        # 3) 코드 톤 아르페지오/플럭 (None 스텝은 자연스러운 쉼표)
+        if arp_amp > 0.0 and chord:
+            arp_len = int(round(step_samples * 1.25))
+            for s_idx, degree in enumerate(arp_pattern):
+                if degree is None:
+                    continue
+                oct_shift = 12 * (degree // len(chord))
+                midi = chord[degree % len(chord)] + oct_shift
+                accent = 1.0 if s_idx % 2 == 0 else 0.78
+                a_start = int(round(bar_idx * bar_samples + s_idx * step_samples))
+                _add_note_wrap(
+                    buf,
+                    n_total,
+                    a_start,
+                    arp_len,
+                    _midi_hz(midi),
+                    arp_amp * accent,
+                    wt_arp,
+                    attack_sec=0.008,
+                    decay_rate=arp_decay,
+                    release_sec=0.09,
+                )
+
+    # 4) 독립 프레이즈 멜로디 (beat_offset, midi, dur_beats, vel_scale) — 4박=1마디 기준
+    beat_samples = bar_samples / 4.0
+    if mel_amp > 0.0:
+        for beat_pos, midi, dur_beats, vel in melody:
+            m_start = int(round(beat_pos * beat_samples))
+            m_len = int(round(dur_beats * beat_samples))
+            _add_note_wrap(
+                buf,
+                n_total,
+                m_start,
+                m_len,
+                _midi_hz(midi),
+                mel_amp * vel,
+                wt_mel,
+                attack_sec=0.012,
+                decay_rate=mel_decay,
+                release_sec=0.12,
+            )
+
+    # 5) 선택적 리듬 타악음 (보스전 등)
+    for beat_pos, f0, f1, vel in drum_steps:
+        d_start = int(round(beat_pos * beat_samples))
+        _add_drum_wrap(buf, n_total, d_start, f0, f1, 0.14, vel)
+
+    # 6) 극히 부드러운 산들바람/대기 질감 (저대역 필터링, 완만한 호흡)
+    if breeze_amp > 0.0:
+        rng = random.Random(seed)
+        lp = 0.0
+        alpha = 0.025
+        # 64샘플 단위로 저역 노이즈를 보간해 고속 생성
+        step_blk = 16
+        lfo_scale = math.tau * 2.0 / n_total
+        for base_i in range(0, n_total, step_blk):
+            end_i = min(n_total, base_i + step_blk)
+            env = breeze_amp * (0.45 + 0.55 * (0.5 - 0.5 * math.cos(base_i * lfo_scale)))
+            lp += (rng.uniform(-1.0, 1.0) - lp) * (alpha * 4.0)
+            v = lp * env
+            for j in range(base_i, end_i):
+                buf[j] += v
+
+    # 소프트 클리핑 및 안전 헤드룸 정규화
+    peak = 0.0
+    for s in buf:
+        av = abs(s)
+        if av > peak:
+            peak = av
+    if peak > 0.42:
+        scale = 0.42 / peak
+        for i in range(n_total):
+            buf[i] *= scale
+    return buf
 
 
 def _synth_eat() -> list[float]:
@@ -465,75 +778,249 @@ def _build_specs() -> dict[str, Callable[[], list[float]]]:
         "fishing_bite": _synth_fishing_bite,
         "harvest": _synth_harvest,
         "milestone": _synth_milestone,
-        # 앰비언트 루프 6종 (정수 주기 + 코사인 크로스페이드로 무이음 루프)
-        "ambient_meadow": lambda: _ambient_loop(
-            3.5,
-            (220.0, 277.18, 329.63, 440.0),
-            amp=0.14,
-            lfo_cycles=1,
-            lfo_depth=0.28,
-            noise_amp=0.05,
-            smooth_alpha=0.03,
+        # 앰비언트 BGM 루프 6종 (다마디 코드 진행·아르페지오·멜로디·여백의 무이음 음악 루프)
+        "ambient_meadow": lambda: _music_loop(
+            # 밝은 목가적 모험 (C장조 I-V-vi-IV / I-V-IV-V, 8마디 16.0s)
+            bar_sec=2.0,
+            chords=(
+                (60, 64, 67),  # C
+                (55, 59, 62),  # G
+                (57, 60, 64),  # Am
+                (53, 57, 60),  # F
+                (60, 64, 67),  # C
+                (55, 59, 62),  # G
+                (53, 57, 60),  # F
+                (55, 59, 62),  # G
+            ),
+            bass_notes=(48, 43, 45, 41, 48, 43, 41, 43),
+            arp_pattern=(0, 1, 2, None, 1, 2, 3, None),
+            melody=(
+                # 마디 1~2 (C -> G)
+                (0.0, 76, 1.0, 0.95), (1.0, 79, 1.0, 0.90), (2.0, 81, 1.5, 1.00), (3.5, 79, 0.5, 0.78),
+                (4.0, 76, 1.0, 0.92), (5.0, 74, 1.5, 0.85), (6.5, 71, 1.0, 0.75),
+                # 마디 3~4 (Am -> F, 여백 포함)
+                (8.0, 72, 1.0, 0.90), (9.0, 76, 1.0, 0.92), (10.0, 79, 1.5, 0.96),
+                (12.0, 77, 1.0, 0.90), (13.0, 76, 1.0, 0.86), (14.0, 72, 1.5, 0.80),
+                # 마디 5~6 (C -> G)
+                (16.0, 79, 1.0, 0.95), (17.0, 81, 1.0, 0.98), (18.0, 84, 1.5, 1.00), (19.5, 81, 0.5, 0.82),
+                (20.0, 79, 1.5, 0.92), (21.5, 76, 1.0, 0.85), (22.5, 74, 1.0, 0.80),
+                # 마디 7~8 (F -> G, 마무리 해결)
+                (24.0, 72, 1.0, 0.88), (25.0, 74, 1.0, 0.90), (26.0, 76, 1.5, 0.92),
+                (28.0, 74, 1.5, 0.88), (29.5, 71, 1.5, 0.78),
+            ),
+            pad_amp=0.050,
+            pad_wave="pad",
+            bass_amp=0.085,
+            bass_steps_per_bar=2,
+            arp_amp=0.055,
+            arp_wave="pluck",
+            arp_decay=4.2,
+            mel_amp=0.095,
+            mel_wave="pluck",
+            mel_decay=3.0,
+            breeze_amp=0.012,
             seed=101,
         ),
-        "ambient_forest": lambda: _ambient_loop(
-            3.5,
-            (146.83, 174.61, 220.0, 261.63),
-            amp=0.13,
-            lfo_cycles=1,
-            lfo_depth=0.35,
-            noise_amp=0.08,
-            smooth_alpha=0.06,
-            shimmer_freqs=(587.33, 659.25),
-            shimmer_amp=0.02,
-            wave_mode="triangle",
+        "ambient_forest": lambda: _music_loop(
+            # 신비로운 숲길 (D 도리안 Dm-C-Bb-Am / Dm-F-Gm-Am, 8마디 16.0s)
+            bar_sec=2.0,
+            chords=(
+                (50, 53, 57),  # Dm
+                (48, 52, 55),  # C
+                (46, 50, 53),  # Bb
+                (45, 48, 52),  # Am
+                (50, 53, 57),  # Dm
+                (53, 57, 60),  # F
+                (55, 58, 62),  # Gm
+                (57, 60, 64),  # Am
+            ),
+            bass_notes=(38, 36, 34, 33, 38, 41, 43, 45),
+            arp_pattern=(0, None, 1, 2, None, 2, 1, None),
+            melody=(
+                (0.5, 69, 1.5, 0.90), (2.0, 72, 1.0, 0.92), (3.0, 74, 1.0, 0.95),
+                (4.0, 72, 1.5, 0.88), (6.0, 67, 1.5, 0.80),
+                (8.5, 69, 1.0, 0.86), (9.5, 70, 1.5, 0.92), (11.0, 69, 1.0, 0.84),
+                (12.5, 64, 2.0, 0.80),
+                (16.0, 74, 1.5, 0.95), (17.5, 76, 0.5, 0.85), (18.0, 77, 1.5, 0.98),
+                (20.0, 76, 1.0, 0.90), (21.0, 72, 1.5, 0.86),
+                (24.0, 74, 1.0, 0.90), (25.0, 70, 1.5, 0.86), (27.0, 69, 1.0, 0.82),
+                (28.5, 67, 1.5, 0.80), (30.0, 64, 1.5, 0.75),
+            ),
+            pad_amp=0.048,
+            pad_wave="pad",
+            bass_amp=0.075,
+            bass_steps_per_bar=2,
+            arp_amp=0.052,
+            arp_wave="pluck",
+            arp_decay=4.8,
+            mel_amp=0.088,
+            mel_wave="bell",
+            mel_decay=2.8,
+            breeze_amp=0.020,
             seed=102,
         ),
-        "ambient_mountain": lambda: _ambient_loop(
-            3.5,
-            (130.81, 196.0, 293.66, 392.0),
-            amp=0.11,
-            lfo_cycles=1,
-            lfo_depth=0.38,
-            noise_amp=0.14,
-            smooth_alpha=0.025,
+        "ambient_mountain": lambda: _music_loop(
+            # 광활한 고산·설원 (G장조/E단조 5도 화성 G-D-Em-C / G-D-C-D, 8마디 16.0s)
+            bar_sec=2.0,
+            chords=(
+                (55, 62, 67),  # G5
+                (50, 57, 62),  # D5
+                (52, 59, 64),  # Em5
+                (48, 55, 60),  # C5
+                (55, 62, 67),  # G5
+                (50, 57, 62),  # D5
+                (48, 55, 60),  # C5
+                (50, 57, 62),  # D5
+            ),
+            bass_notes=(43, 38, 40, 36, 43, 38, 36, 38),
+            arp_pattern=(0, None, None, 1, None, 2, None, None),
+            melody=(
+                (0.0, 74, 2.0, 0.92), (2.0, 79, 1.5, 0.96),
+                (4.0, 78, 1.5, 0.90), (6.0, 74, 1.5, 0.82),
+                (8.0, 71, 2.0, 0.88), (10.5, 74, 1.5, 0.84),
+                (12.0, 72, 2.5, 0.86),
+                (16.0, 79, 2.0, 0.98), (18.0, 83, 1.5, 1.00),
+                (20.0, 81, 1.5, 0.92), (22.0, 78, 1.5, 0.84),
+                (24.0, 76, 1.5, 0.88), (26.0, 74, 1.5, 0.84),
+                (28.0, 74, 2.5, 0.86),
+            ),
+            pad_amp=0.058,
+            pad_wave="strings",
+            bass_amp=0.080,
+            bass_steps_per_bar=1,
+            arp_amp=0.045,
+            arp_wave="bell",
+            arp_decay=2.6,
+            mel_amp=0.088,
+            mel_wave="pad",
+            mel_decay=1.8,
+            breeze_amp=0.028,
             seed=103,
         ),
-        "ambient_crystal": lambda: _ambient_loop(
-            3.5,
-            (164.81, 246.94, 329.63, 369.99),
-            amp=0.11,
-            lfo_cycles=2,
-            lfo_depth=0.30,
-            shimmer_freqs=(659.25, 987.77, 1318.51),
-            shimmer_amp=0.055,
+        "ambient_crystal": lambda: _music_loop(
+            # 영롱한 고대 수정지대 (E 리디안 Emaj7-F#-G#m7-B / Emaj7-C#m7-A-B, 8마디 14.4s)
+            bar_sec=1.8,
+            chords=(
+                (64, 68, 71, 75),  # Emaj7
+                (66, 70, 73),      # F#
+                (68, 71, 75),      # G#m
+                (59, 63, 66),      # B
+                (64, 68, 71, 75),  # Emaj7
+                (61, 64, 68),      # C#m
+                (57, 61, 64),      # A
+                (59, 63, 66),      # B
+            ),
+            bass_notes=(40, 42, 44, 47, 40, 37, 45, 47),
+            arp_pattern=(0, 2, 1, 3, None, 2, 3, None),
+            melody=(
+                (0.0, 83, 1.5, 0.90), (2.0, 87, 1.5, 0.94),
+                (4.0, 85, 1.5, 0.88), (6.0, 82, 1.5, 0.82),
+                (8.5, 83, 1.5, 0.92), (10.5, 87, 1.0, 0.86),
+                (12.0, 83, 2.0, 0.84),
+                (16.0, 88, 1.5, 0.96), (18.0, 87, 1.0, 0.90),
+                (20.0, 85, 1.5, 0.90), (22.0, 80, 1.5, 0.82),
+                (24.0, 81, 1.5, 0.88), (26.0, 83, 1.5, 0.90),
+                (28.0, 78, 2.0, 0.84),
+            ),
+            pad_amp=0.044,
+            pad_wave="pad",
+            bass_amp=0.070,
+            bass_steps_per_bar=2,
+            arp_amp=0.058,
+            arp_wave="bell",
+            arp_decay=3.6,
+            mel_amp=0.082,
+            mel_wave="bell",
+            mel_decay=2.4,
+            breeze_amp=0.008,
             seed=104,
         ),
-        "ambient_night": lambda: _ambient_loop(
-            3.5,
-            (110.0, 164.81, 196.0, 261.63),
-            amp=0.11,
-            lfo_cycles=1,
-            lfo_depth=0.40,
-            noise_amp=0.04,
-            smooth_alpha=0.05,
-            pulse_cycles=7,
-            pulse_amp=0.025,
-            pulse_freq=2200.0,
+        "ambient_night": lambda: _music_loop(
+            # 고요하고 긴장감 있는 밤 (A단조 Am-Fmaj7-Dm-Em / Am-G-F-E, 8마디 16.0s)
+            bar_sec=2.0,
+            chords=(
+                (57, 60, 64),  # Am
+                (53, 57, 60),  # F
+                (50, 53, 57),  # Dm
+                (52, 55, 59),  # Em
+                (57, 60, 64),  # Am
+                (55, 59, 62),  # G
+                (53, 57, 60),  # F
+                (52, 56, 59),  # E
+            ),
+            bass_notes=(45, 41, 38, 40, 45, 43, 41, 40),
+            arp_pattern=(0, None, 2, None, 1, None, None, None),
+            melody=(
+                (0.5, 76, 1.5, 0.82), (2.5, 72, 1.5, 0.78),
+                (4.5, 74, 2.0, 0.84),
+                (8.5, 72, 1.5, 0.82), (10.5, 69, 1.5, 0.76),
+                (12.5, 71, 2.0, 0.78),
+                (16.5, 76, 1.0, 0.84), (17.5, 79, 1.5, 0.88),
+                (20.0, 74, 2.0, 0.82),
+                (24.5, 72, 1.5, 0.80), (26.5, 71, 1.5, 0.78),
+                (28.5, 68, 2.0, 0.82),
+            ),
+            pad_amp=0.042,
+            pad_wave="pad",
+            bass_amp=0.072,
+            bass_steps_per_bar=1,
+            arp_amp=0.044,
+            arp_wave="bell",
+            arp_decay=4.4,
+            mel_amp=0.078,
+            mel_wave="bell",
+            mel_decay=3.2,
+            breeze_amp=0.015,
             seed=105,
         ),
-        "ambient_boss": lambda: _ambient_loop(
-            3.0,
-            (82.41, 116.54, 155.56, 164.81),
-            amp=0.16,
-            lfo_cycles=2,
-            lfo_depth=0.32,
-            noise_amp=0.05,
-            smooth_alpha=0.09,
-            pulse_cycles=6,
-            pulse_amp=0.14,
-            pulse_freq=65.41,
-            wave_mode="soft_square",
+        "ambient_boss": lambda: _music_loop(
+            # 박진감 있는 보스 전투 (E단조 Em-C-D-B / Em-G-Am-B, 8마디 12.8s @ 150 BPM)
+            bar_sec=1.6,
+            chords=(
+                (52, 55, 59),  # Em
+                (48, 52, 55),  # C
+                (50, 54, 57),  # D
+                (47, 51, 54),  # B
+                (52, 55, 59),  # Em
+                (55, 59, 62),  # G
+                (57, 60, 64),  # Am
+                (59, 63, 66),  # B
+            ),
+            bass_notes=(40, 36, 38, 35, 40, 43, 45, 47),
+            arp_pattern=(0, 2, 1, 2, 0, 2, 3, 2),
+            melody=(
+                # 마디 1~4
+                (0.0, 76, 0.75, 1.00), (1.0, 79, 0.75, 0.96), (2.0, 78, 1.0, 0.94), (3.0, 76, 0.75, 0.90),
+                (4.0, 72, 1.25, 0.94), (5.5, 74, 0.5, 0.86), (6.0, 76, 1.5, 0.96),
+                (8.0, 74, 1.0, 0.92), (9.0, 78, 1.0, 0.96), (10.0, 81, 1.5, 1.00),
+                (12.0, 79, 0.75, 0.92), (13.0, 78, 0.75, 0.92), (14.0, 75, 1.5, 0.96),
+                # 마디 5~8
+                (16.0, 76, 0.75, 1.00), (17.0, 79, 0.75, 0.96), (18.0, 83, 1.25, 1.00), (19.5, 81, 0.5, 0.88),
+                (20.0, 79, 1.25, 0.96), (21.5, 76, 0.5, 0.86), (22.0, 74, 1.5, 0.92),
+                (24.0, 76, 0.75, 0.94), (25.0, 79, 0.75, 0.96), (26.0, 81, 1.5, 1.00),
+                (28.0, 79, 0.75, 0.94), (29.0, 78, 0.75, 0.94), (30.0, 75, 1.5, 0.98),
+            ),
+            pad_amp=0.050,
+            pad_wave="strings",
+            bass_amp=0.115,
+            bass_steps_per_bar=4,
+            arp_amp=0.058,
+            arp_wave="pluck",
+            arp_decay=6.0,
+            mel_amp=0.105,
+            mel_wave="strings",
+            mel_decay=3.6,
+            drum_steps=tuple(
+                step
+                for bar in range(8)
+                for step in (
+                    (bar * 4.0 + 0.0, 128.0, 44.0, 0.17),
+                    (bar * 4.0 + 1.5, 110.0, 48.0, 0.11),
+                    (bar * 4.0 + 2.0, 155.0, 62.0, 0.14),
+                    (bar * 4.0 + 3.0, 120.0, 44.0, 0.15),
+                )
+            ),
+            breeze_amp=0.0,
             seed=106,
         ),
     }
@@ -555,7 +1042,12 @@ def ensure_audio_assets(cache_dir: Path | str) -> dict[str, Path]:
         wav_path = base / f"{name}.wav"
         _reject_symlink_cache_file(wav_path, base_resolved)
         if not version_match or not _is_valid_wav(wav_path):
-            _write_wav(wav_path, fn())
+            cache_key = (SYNTH_VERSION, name)
+            wav_bytes = _WAV_BYTES_CACHE.get(cache_key)
+            if wav_bytes is None:
+                wav_bytes = _render_wav_bytes(fn())
+                _WAV_BYTES_CACHE[cache_key] = wav_bytes
+            _write_bytes_atomic(wav_path, wav_bytes)
             all_reused = False
         paths[name] = wav_path
 

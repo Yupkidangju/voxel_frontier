@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Turn 7 Windows 10 실기기 집중 감사 보완 (`docs/audit/audit_report_7.md`, `7e4bfb2`)
+- **`DBG-F019` / `XPF-F005` (2.5D 아이소메트릭 카메라 롤 제거 및 4방향 `Q`/`E`·`WASD` 정합화)**:
+  - `app.py`에서 시작 시 `-16.23°` 롤과 `Q`/`E` 90° 회전 시 최대 `+177.48°` 상하 반전 롤을 누적하던 `camera.look_at()` 호출을 완전 제거하고, 제로-롤 명시 회전 `camera.rotation = (35.2644°, self.cam_yaw, 0.0)` 및 평행이동 전용 트라우마 셰이크로 교체했습니다.
+  - 오프스크린 스모크(`--smoke-frames`) 종료 직전 실제 Ursina 8.3.0 / Panda3D 런타임에서 `camera.lens.get_near() < 0`, `get_far() >= 200`, 4각(`45°/135°/225°/315°`) `E` 회전 시 `abs(camera.rotation_z) < 1e-3`, `abs(camera.right.y) < 1e-3`, `WASD` 이동 벡터 정합(`dot >= 0.999`), 구름 전방 비차폐 불변식을 직접 단언하도록 추가했습니다.
+- **`DBG-F020` (직교 클립 평면·시각 `cam_yaw` 입력·수평면 조준·4방향 하늘/구름 보정)**:
+  - `app.py`의 무효 속성 오타 `camera.clip_near`/`clip_far`를 실제 Ursina/Panda3D 속성 `camera.clip_plane_near = -80.0`, `camera.clip_plane_far = 220.0`으로 교정했습니다.
+  - `app._update()`에서 `_update_camera(dt)`를 마우스 조준/입력 계산보다 먼저 실행해 1프레임 카메라 지연을 제거하고, 목표 각도 `cam_yaw_target` 대신 현재 시각 각도 `self.cam_yaw`를 `InputState`·`world_renderer.cam_yaw`·`hud.cam_yaw`에 전달하도록 수정했습니다.
+  - 전투 조준 `(ax, az)`을 직교 마우스 광선과 플레이어 수평면(`y = p.y + 0.9`) 교점으로 계산해 고지대 블록/기둥 시차 왜곡을 제거하고(블록 채굴/배치 `raycast_voxel`은 유지), `world_renderer.py:_animate_clouds_and_sky()`가 `cam_yaw` 기준으로 구름·태양·달·별을 배치해 `Q`/`E` 회전 시 구름이 카메라 앞을 가리지 않도록 수정했습니다.
+- **`IMP-F015` (절차적 멀티바 음악 BGM 전면 개편 및 60Hz `setVolume()` 스팸 제거)**:
+  - `audio/synth.py`를 `SYNTH_VERSION = 3`(기존 Windows 캐시 자동 재생성)으로 올리고, 3.0~3.5초 정적 사인 드론 6종(`ambient_meadow`/`forest`/`mountain`/`crystal`/`night`/`boss`)을 12.8~16.0초 8마디 화성 진행·베이스·아르페지오·멜로디·타악(보스전) 기반 무심(seamless wrap) 멀티바 루프로 전면 교체했으며, 인프로세스 결정론적 WAV 바이트 캐시와 `array("h")` 직렬화로 생성 속도를 최적화했습니다.
+  - `render/audio_player.py`에 `_last_ambient_applied_vol` dirty-check를 도입해 동일 트랙/볼륨의 60Hz `set_ambient()` 호출 시 중복 `setVolume()` 호출을 차단했습니다.
+- **`DBG-F021` / `IMP-F016` (Windows 10 프레임 병목 해소 & 미니맵 시야 화살표)**:
+  - `render/hud.py:update_hud()`의 `24~26`개 `Text`/`Button`/게이지 속성을 전수 dirty-check(`_set_text_if_changed` 등)하여 동일 상태 프레임의 Ursina `TextNode` 메시 재빌드를 `0`회로 줄였고, 유휴 `_hurt_flash`를 `enabled=False`로 비활성화했습니다.
+  - `hud.py:_refresh_minimap()`에 4블록 격자 양자화, `world.get_cached_column()` + 컬럼 캐시, 단일 패스 델타 검증을 적용하고, `simulation.py:nearest_biome_direction()`을 청크 `(px//16, pz//16)` 단위로 캐시해 0.5초 주기 212~271ms 프리징을 해소했습니다.
+  - 미니맵 플레이어 마커에 현재 `cam_yaw` 정면을 가리키는 고대비 흰색 시야 화살표(`MINIMAP_ARROW_RGBA`)를 추가하고 `cam_yaw` `>= 5°` 회전 시 즉시 갱신하도록 연결했습니다.
+  - `CropState.hydrated`를 `world.edit_version` + 1.5초 타이머로 캐시해 `lifestyle.py`와 `world_renderer.py:_sync_crops()`의 20개 건조 작물 매 프레임 반복 스캔(20.91ms/frame)을 제거했습니다.
+- **`DBG-F022` (청크/메셔/레이캐스트/VFX/드로우콜 최적화)**:
+  - `world/physics.py:raycast_voxel()`을 `get_block_if_loaded()` 및 `extra_targets_2` 인자로 전환해 미로드 청크 생성 및 프레임당 `set` 합집합 할당을 제거했습니다.
+  - `world/generator.py`의 중복 `fbm2d(seed+53)` 노이즈를 통합하고 `Chunk`에 `16×16` `biomes`/`surfaces` 캐시를 추가했으며, `WorldMap.update_loaded_chunks(..., max_new_chunks=2)`로 보행 중 청크 생성을 거리순 분산(프레임당 최대 2청크)했습니다.
+  - `world/mesher.py`에서 Panda3D `y-up-left` 전면 와인딩 교정 후 청크 엔티티를 `double_sided=False`로 전환(실엔진 스모크 스크린샷 백페이스 홀 `0`건 육안 검증), `_block_micro_variation()`을 면 컬링 이후로 이동, 6면 매립 블록 즉시 스킵 및 `FLOWER_PATCH`/`BERRY_BUSH` 폴리곤 `-84%` 경량화를 적용했습니다.
+  - `render/shaders.py` `panda3d.core` 벡터 클래스 캐시, `render/vfx.py` 엔티티 풀링(`clear_pool`), `render/entity_renderer.py` 플로팅 텍스트 풀링·영웅 무기/방어구 dirty-check·정지 엔티티 접지 그림자 캐시, `render/world_renderer.py` 비애니메이션 정적 구조물 `flatten_strong()` 병합, `simulation.py` 틱 단위 `_blocked_structure_cells()`/`trophy_buff_summary()` 캐시를 적용했습니다.
+- **신규 회귀 테스트**: `tests/test_turn7_audit_regressions.py` (`6`개 테스트: `DBG-F019`~`F022`, `XPF-F005`, `IMP-F015`, `IMP-F016` 전수 검증) 추가.
+
 ## [0.6.0] - 2026-12-25
 
 > `v0.5.0`(`76e338d`) 이후 수행된 **그래픽 및 물리효과 표현 대폭 업그레이드(G1~G5 + E2E `gfx-phys-v1` + Final `F18` Tier 5 강화)** 및 **Turn 4~5 독립 감사(`docs/audit/audit_report_4.md` `1374a58`, `docs/audit/audit_report_5.md` `6afa1fa`) 보완** 후 **Turn 6 재감사(`docs/audit/audit_report_6.md`, `a43ef8f`) `PASS`**(지적 `0`건, `580 passed, 0 warnings`)를 확정해 발행하는 릴리스입니다. 외부 에셋·`numpy` 없이 순수 절차적 Python + Pillow + Ursina/Panda3D(GLSL 130)로 3D 조명·안개·수면·그림자·다관절 모델·물리 운동학·탄도·VFX·카메라·화면 비네트·품질 설정을 전면 업그레이드하고, Turn 4(9/9 `Verified`)와 Turn 5(`Major` 2건 `DBG-F015`/`DBG-F016` + `Minor` 3건 `DBG-F017`/`DBG-F018`/`IMP-F014`)를 전량 보완했습니다.

@@ -65,6 +65,7 @@ class AudioPlayer:
         self._ambient: Any = None
         self._ambient_name: str | None = None
         self._ambient_active = False
+        self._last_ambient_applied_vol: float | None = None
 
         if loader is None:
             self.enabled = False
@@ -106,11 +107,15 @@ class AudioPlayer:
         base = self._base_volumes.get(track_name, DEFAULT_BGM_BASE_VOL)
         return max(0.0, min(1.0, base * self.bgm_volume))
 
-    def _apply_ambient_volume(self) -> None:
+    def _apply_ambient_volume(self, *, force: bool = False) -> None:
         if self._ambient is None or self._ambient_name is None:
             return
+        target_vol = self._ambient_effective_volume(self._ambient_name)
+        if not force and self._last_ambient_applied_vol is not None and abs(target_vol - self._last_ambient_applied_vol) < 1e-6:
+            return
         try:
-            self._ambient.setVolume(self._ambient_effective_volume(self._ambient_name))
+            self._ambient.setVolume(target_vol)
+            self._last_ambient_applied_vol = target_vol
         except Exception:  # noqa: BLE001
             pass
 
@@ -121,10 +126,11 @@ class AudioPlayer:
             try:
                 if self.muted:
                     self._ambient.setVolume(0.0)
+                    self._last_ambient_applied_vol = 0.0
                     if self._ambient_active:
                         self._ambient.stop()
                 else:
-                    self._apply_ambient_volume()
+                    self._apply_ambient_volume(force=True)
                     if self._ambient_active and self._ambient.status() != self._ambient.PLAYING:
                         self._ambient.play()
             except Exception:  # noqa: BLE001
@@ -141,7 +147,7 @@ class AudioPlayer:
         self._apply_ambient_volume()
 
     def set_ambient(self, track_name: str) -> None:
-        """지정한 앰비언트 트랙으로 즉시 전환한다(동일 트랙 재생 중이면 무시)."""
+        """지정한 앰비언트 트랙으로 즉시 전환한다(동일 트랙 재생 중·볼륨 동일 시 중복 호출 생략)."""
         if not self.enabled or not isinstance(track_name, str):
             return
         snd = self._ambient_tracks.get(track_name)
@@ -168,9 +174,10 @@ class AudioPlayer:
         self._ambient_name = track_name
         self._ambient = snd
         self._ambient_active = True
+        self._last_ambient_applied_vol = None
         try:
             snd.setLoop(True)
-            snd.setVolume(self._ambient_effective_volume(track_name))
+            self._apply_ambient_volume(force=True)
             if not self.muted:
                 snd.play()
         except Exception:  # noqa: BLE001

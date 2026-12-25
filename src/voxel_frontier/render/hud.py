@@ -63,6 +63,7 @@ from voxel_frontier.render.ui_theme import (
     HUNGER_BAR,
     HURT_FLASH_RGB,
     MINIMAP_ANCHOR_RGBA,
+    MINIMAP_ARROW_RGBA,
     MINIMAP_BG_RGBA,
     MINIMAP_BOSS_RGBA,
     MINIMAP_CAMPFIRE_RGBA,
@@ -310,16 +311,43 @@ def _set_bg_text(node: Text, text: str, padding: tuple[float, float] = (0.025, 0
     if not text:
         if node.text != "":
             node.text = ""
-        if bg_ent is not None:
+        if bg_ent is not None and getattr(bg_ent, "enabled", True):
             bg_ent.enabled = False
         return
     if node.text == text:
-        if bg_ent is not None:
+        if bg_ent is not None and not getattr(bg_ent, "enabled", False):
             bg_ent.enabled = True
         return
     node.text = text
     if hasattr(node, "create_background"):
         node.create_background(padding=padding, radius=0.1, color=color.rgba(0.0, 0.0, 0.0, _TOAST_BG_BASE_ALPHA))
+
+
+def _set_text_if_changed(node: Text | Button, text: str) -> None:
+    """실제 문자열이 바뀔 때만 .text 를 대입해 Ursina TextNode 매 프레임 재빌드를 방지한다."""
+    if getattr(node, "text", None) != text:
+        node.text = text
+
+
+def _set_color_if_changed(node: Entity, col) -> None:
+    if getattr(node, "color", None) != col:
+        node.color = col
+
+
+def _set_text_color_if_changed(node: Button, col) -> None:
+    if getattr(node, "text_color", None) != col:
+        node.text_color = col
+
+
+def _set_scale_x_if_changed(node: Entity, sx: float) -> None:
+    prev = getattr(node, "scale_x", None)
+    if not isinstance(prev, (int, float)) or abs(float(prev) - sx) > 1e-4:
+        node.scale_x = sx
+
+
+def _set_enabled_if_changed(node: Entity, enabled: bool) -> None:
+    if bool(getattr(node, "enabled", not enabled)) != enabled:
+        node.enabled = enabled
 
 
 def _slot_visual(st) -> tuple[str, object]:
@@ -500,8 +528,11 @@ class HudController:
         self._keybinds_open = False
         self._last_sim: SimulationEngine | None = None
 
+        self.cam_yaw = 45.0
         self._minimap_expanded = False
         self._minimap_timer = 0.0
+        self._minimap_last_yaw: float | None = None
+        self._minimap_col_cache: dict[tuple[int, int, int], tuple[BiomeId, int]] = {}
         self._minimap_img = Image.new("RGBA", (32, 32), MINIMAP_BG_RGBA)
         self._minimap_base_img: Image.Image | None = None
         self._minimap_cache_key: tuple[object, ...] | None = None
@@ -544,6 +575,7 @@ class HudController:
             scale=(2.0, 1.2),
             position=(0, 0, _Z_HURT_FLASH),
             color=color.rgba32(*HURT_FLASH_RGB, 0),
+            enabled=False,
         )
         self._hurt_flash_timer = 0.0
 
@@ -706,8 +738,8 @@ class HudController:
         r_i = int(max(0, min(255, round(cur_rgb[0]))))
         g_i = int(max(0, min(255, round(cur_rgb[1]))))
         b_i = int(max(0, min(255, round(cur_rgb[2]))))
-        vignette.color = color.rgba32(r_i, g_i, b_i, alpha_32)
-        vignette.enabled = alpha_32 > 0
+        _set_color_if_changed(vignette, color.rgba32(r_i, g_i, b_i, alpha_32))
+        _set_enabled_if_changed(vignette, alpha_32 > 0)
 
     def reset_screen_fx(self) -> None:
         """부활·월드 전환 시 피격 플래시와 화면 가장자리 비네트를 즉시 초기화한다."""
@@ -715,6 +747,7 @@ class HudController:
         hurt_flash = getattr(self, "_hurt_flash", None)
         if hurt_flash is not None:
             hurt_flash.color = color.rgba32(*HURT_FLASH_RGB, 0)
+            hurt_flash.enabled = False
         self._reset_vignette()
 
     def clear_transient_state(self) -> None:
@@ -739,12 +772,19 @@ class HudController:
             self._clear_children(modal_root)
         self.reset_screen_fx()
         self._minimap_timer = 0.0
+        self._minimap_last_yaw = None
         self._minimap_cache_key = None
         self._minimap_base_img = None
+        col_cache = getattr(self, "_minimap_col_cache", None)
+        if isinstance(col_cache, dict):
+            col_cache.clear()
         self._last_sim = None
 
     def flash_hurt(self) -> None:
         self._hurt_flash_timer = 0.25
+        hurt_flash = getattr(self, "_hurt_flash", None)
+        if hurt_flash is not None:
+            hurt_flash.enabled = True
 
     def _sync_minimap_labels(self) -> None:
         if self._minimap_expanded:
@@ -1871,9 +1911,13 @@ class HudController:
             Text(parent=self.modal_root, text=tr("label.page_indicator", page=self._waypoint_page + 1, total=total_pages), position=(0, -0.235), origin=(0, 0), scale=0.80, color=TEXT_PRIMARY)
             Button(parent=self.modal_root, text=tr("btn.next"), scale=(0.11, 0.046), position=(0.15, -0.235), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, on_click=lambda: _turn_wp(1))
 
-    def update_hud(self, sim: SimulationEngine, dt: float) -> None:
+    def update_hud(self, sim: SimulationEngine, dt: float, *, cam_yaw: float | None = None) -> None:
         self._last_sim = sim
         dt_f = _safe_nonneg_finite(dt, 0.0)
+        if cam_yaw is not None:
+            yaw_f = _safe_finite_float(cam_yaw, float("nan"))
+            if math.isfinite(yaw_f):
+                self.cam_yaw = yaw_f % 360.0
 
         # 토스트 큐 타이머 갱신 및 알파 페이드 아웃
         toast_q = _safe_getattr(self, "_toast_queue", None)
@@ -1915,13 +1959,16 @@ class HudController:
         if hurt_timer <= 0.0:
             self._hurt_flash_timer = 0.0
             if hurt_flash is not None:
-                hurt_flash.color = color.rgba32(*HURT_FLASH_RGB, 0)
+                if bool(_safe_getattr(hurt_flash, "enabled", True)):
+                    hurt_flash.color = color.rgba32(*HURT_FLASH_RGB, 0)
+                    hurt_flash.enabled = False
         else:
             self._hurt_flash_timer = max(0.0, hurt_timer - dt_f)
             ratio = max(0.0, min(1.0, self._hurt_flash_timer / 0.25))
             alpha_32 = max(0, min(255, int(115 * ratio)))
             if hurt_flash is not None:
-                hurt_flash.color = color.rgba32(*HURT_FLASH_RGB, alpha_32)
+                _set_color_if_changed(hurt_flash, color.rgba32(*HURT_FLASH_RGB, alpha_32))
+                _set_enabled_if_changed(hurt_flash, alpha_32 > 0)
 
         if sim is None or _safe_getattr(sim, "mode", None) != GameMode.PLAYING:
             return
@@ -1950,7 +1997,7 @@ class HudController:
 
         raw_lv = _safe_int_value(_safe_getattr(p, "level", 1))
         safe_lv = max(1, raw_lv) if raw_lv is not None else 1
-        self._lv_txt.text = tr("label.level", lv=safe_lv)
+        _set_text_if_changed(self._lv_txt, tr("label.level", lv=safe_lv))
         eq_def = sim.effective_armor_defense()
         w_atk, _, _, _, _ = sim.effective_weapon()
         atk_timer = _safe_nonneg_finite(_safe_getattr(p, "buff_attack_timer", 0.0), 0.0)
@@ -1972,55 +2019,61 @@ class HudController:
             raw_atk = base_plus_w
             has_atk_buff = False
         total_atk = max(1, round(raw_atk))
-        self._atk_txt.text = f"ATK {total_atk}  DEF {eq_def}"
+        _set_text_if_changed(self._atk_txt, f"ATK {total_atk}  DEF {eq_def}")
 
         # 보스 / 마일스톤 진행 요약 및 증표 제단 가호
         boss_list = sim.boss_progress()
         ms_list = sim.milestone_progress()
         boss_done = sum(1 for b in boss_list if b.defeated)
         ms_done = sum(1 for m in ms_list if m.completed)
-        self._tracker_txt.text = tr(
-            "label.tracker_summary",
-            bosses=boss_done,
-            boss_total=len(boss_list),
-            ms=ms_done,
-            ms_total=len(ms_list),
+        _set_text_if_changed(
+            self._tracker_txt,
+            tr(
+                "label.tracker_summary",
+                bosses=boss_done,
+                boss_total=len(boss_list),
+                ms=ms_done,
+                ms_total=len(ms_list),
+            ),
         )
         buffs = sim.trophy_buff_summary()
         if buffs.get("champion", 0.0) > 0.0:
-            self._aura_txt.text = tr("label.tracker_champion")
-            self._aura_txt.color = BORDER_GOLD
+            _set_text_if_changed(self._aura_txt, tr("label.tracker_champion"))
+            _set_color_if_changed(self._aura_txt, BORDER_GOLD)
         else:
-            self._aura_txt.text = tr(
-                "label.tracker_aura",
-                hp=int(buffs.get("max_hp_bonus", 0.0)),
-                df=int(buffs.get("defense_bonus", 0.0)),
-                atk=int(buffs.get("attack_bonus", 0.0)),
+            _set_text_if_changed(
+                self._aura_txt,
+                tr(
+                    "label.tracker_aura",
+                    hp=int(buffs.get("max_hp_bonus", 0.0)),
+                    df=int(buffs.get("defense_bonus", 0.0)),
+                    atk=int(buffs.get("attack_bonus", 0.0)),
+                ),
             )
-            self._aura_txt.color = ACCENT_INFO
+            _set_color_if_changed(self._aura_txt, ACCENT_INFO)
 
         # 분리된 공격 / 이속 버프 배지
         if has_atk_buff:
-            self._buff_atk_txt.enabled = True
+            _set_enabled_if_changed(self._buff_atk_txt, True)
             _set_bg_text(self._buff_atk_txt, tr("label.buff_atk_badge", sec=math.ceil(atk_timer), atk=atk_mult))
         else:
-            self._buff_atk_txt.enabled = False
+            _set_enabled_if_changed(self._buff_atk_txt, False)
             _set_bg_text(self._buff_atk_txt, "")
         if spd_timer > 0.0:
-            self._buff_spd_txt.enabled = True
+            _set_enabled_if_changed(self._buff_spd_txt, True)
             _set_bg_text(self._buff_spd_txt, tr("label.buff_spd_badge", sec=math.ceil(spd_timer), spd=spd_mult_valid))
         else:
-            self._buff_spd_txt.enabled = False
+            _set_enabled_if_changed(self._buff_spd_txt, False)
             _set_bg_text(self._buff_spd_txt, "")
 
         # 채굴 진행 게이지
         mining_needed = _safe_finite_float(_safe_getattr(p, "mining_needed", 0.0), 0.0)
         mining_progress = _safe_nonneg_finite(_safe_getattr(p, "mining_progress", 0.0), 0.0)
         if _safe_getattr(p, "mining_target", None) is not None and mining_needed > 0.0:
-            self._mine_root.enabled = True
-            self._mine_fill.scale_x = 0.24 * max(0.0, min(1.0, mining_progress / mining_needed))
+            _set_enabled_if_changed(self._mine_root, True)
+            _set_scale_x_if_changed(self._mine_fill, 0.24 * max(0.0, min(1.0, mining_progress / mining_needed)))
         else:
-            self._mine_root.enabled = False
+            _set_enabled_if_changed(self._mine_root, False)
 
         # 상단 중앙 보스 HP 바 (SimulationEngine 단일 쿼리 사용)
         boss_eid = _safe_getattr(active_boss, "enemy_id", None)
@@ -2031,12 +2084,12 @@ class HudController:
             boss_max_hp = raw_boss_max if raw_boss_max > 0.0 else 1.0
             raw_bphase = _safe_int_value(_safe_getattr(active_boss, "boss_phase", 1))
             boss_phase = max(1, min(99, raw_bphase)) if raw_bphase is not None else 1
-            self._boss_root.enabled = True
-            self._boss_name_txt.text = f"{tr(bdef.name_key)} [P{boss_phase}]  {int(boss_hp)}/{int(boss_max_hp)}"
-            self._boss_hp_fill.scale_x = 0.52 * max(0.0, min(1.0, boss_hp / max(1.0, boss_max_hp)))
-            self._boss_hp_fill.color = BOSS_BAR_P2 if boss_phase >= 2 else BOSS_BAR_P1
+            _set_enabled_if_changed(self._boss_root, True)
+            _set_text_if_changed(self._boss_name_txt, f"{tr(bdef.name_key)} [P{boss_phase}]  {int(boss_hp)}/{int(boss_max_hp)}")
+            _set_scale_x_if_changed(self._boss_hp_fill, 0.52 * max(0.0, min(1.0, boss_hp / max(1.0, boss_max_hp))))
+            _set_color_if_changed(self._boss_hp_fill, BOSS_BAR_P2 if boss_phase >= 2 else BOSS_BAR_P1)
         else:
-            self._boss_root.enabled = False
+            _set_enabled_if_changed(self._boss_root, False)
 
         # 화면 가장자리 방사형 비네트 갱신 (저체력·수중·보스·습격)
         self._update_vignette(sim, dt_f, active_boss)
@@ -2059,30 +2112,30 @@ class HudController:
                 remaining = 0
             raid_dmg = _safe_nonneg_finite(_safe_getattr(clock, "raid_damage_taken", 0.0), 0.0)
             state_txt = tr("label.raid_flawless") if raid_dmg == 0.0 else tr("label.raid_damaged")
-            self._raid_root.enabled = True
-            self._raid_txt.text = tr("label.raid_banner", count=remaining, state=state_txt)
+            _set_enabled_if_changed(self._raid_root, True)
+            _set_text_if_changed(self._raid_txt, tr("label.raid_banner", count=remaining, state=state_txt))
         else:
-            self._raid_root.enabled = False
+            _set_enabled_if_changed(self._raid_root, False)
 
         # 낚시 / 탈것 상태 배지
         fishing = _safe_getattr(sim, "fishing", None)
         vehicles = _safe_getattr(sim, "vehicles", None)
         riding_vid = _safe_getattr(p, "riding_vehicle_id", None)
         if _safe_bool(_safe_getattr(fishing, "active", False)):
-            self._status_badge.enabled = True
+            _set_enabled_if_changed(self._status_badge, True)
             if _safe_getattr(fishing, "phase", None) == "bite":
                 _set_bg_text(self._status_badge, tr("label.fishing_bite"))
-                self._status_badge.color = BORDER_GOLD
+                _set_color_if_changed(self._status_badge, BORDER_GOLD)
             else:
                 _set_bg_text(self._status_badge, tr("label.fishing_wait"))
-                self._status_badge.color = XP_BAR
+                _set_color_if_changed(self._status_badge, XP_BAR)
         elif isinstance(riding_vid, str) and isinstance(vehicles, dict) and riding_vid in vehicles:
             veh = vehicles[riding_vid]
-            self._status_badge.enabled = True
+            _set_enabled_if_changed(self._status_badge, True)
             _set_bg_text(self._status_badge, tr(f"label.riding_{veh.kind}"))
-            self._status_badge.color = STAMINA_BAR
+            _set_color_if_changed(self._status_badge, STAMINA_BAR)
         else:
-            self._status_badge.enabled = False
+            _set_enabled_if_changed(self._status_badge, False)
             _set_bg_text(self._status_badge, "")
 
         # 컨텍스트 [F] 상호작용 프롬프트
@@ -2095,47 +2148,47 @@ class HudController:
                 except Exception:  # noqa: BLE001
                     prompt = None
         if prompt is not None:
-            self._interact_txt.enabled = True
+            _set_enabled_if_changed(self._interact_txt, True)
             if getattr(prompt, "target_kind", None) == "vehicle":
                 prompt_text = tr("label.interact_prompt_vehicle", hotkey=prompt.action_key, label=prompt.label)
             else:
                 prompt_text = tr("label.interact_prompt", hotkey=prompt.action_key, label=prompt.label)
             _set_bg_text(self._interact_txt, prompt_text)
         else:
-            self._interact_txt.enabled = False
+            _set_enabled_if_changed(self._interact_txt, False)
             _set_bg_text(self._interact_txt, "")
 
         # 체력(증표 제단 가호 포함 effective_max_hp), 스태미나, 허기, 경험치
         max_hp = _safe_effective_max_hp(sim, p)
         raw_hp = _safe_finite_float(_safe_getattr(p, "hp", None), float("nan"))
         cur_hp = max(0.0, raw_hp) if math.isfinite(raw_hp) else max_hp
-        self._hp_fill.scale_x = 0.20 * max(0.0, min(1.0, cur_hp / max(1.0, max_hp)))
-        self._hp_txt.text = f"{tr('label.hp')} {int(cur_hp)}/{int(max_hp)}"
+        _set_scale_x_if_changed(self._hp_fill, 0.20 * max(0.0, min(1.0, cur_hp / max(1.0, max_hp))))
+        _set_text_if_changed(self._hp_txt, f"{tr('label.hp')} {int(cur_hp)}/{int(max_hp)}")
 
         raw_max_st = _safe_finite_float(_safe_getattr(p, "max_stamina", 100.0), 100.0)
         max_st = raw_max_st if raw_max_st > 0.0 else 100.0
         cur_st = _safe_nonneg_finite(_safe_getattr(p, "stamina", 0.0), 0.0)
-        self._st_fill.scale_x = 0.20 * max(0.0, min(1.0, cur_st / max(1.0, max_st)))
-        self._st_txt.text = f"{tr('label.stamina')} {int(cur_st)}"
+        _set_scale_x_if_changed(self._st_fill, 0.20 * max(0.0, min(1.0, cur_st / max(1.0, max_st))))
+        _set_text_if_changed(self._st_txt, f"{tr('label.stamina')} {int(cur_st)}")
 
         raw_max_hg = _safe_finite_float(_safe_getattr(p, "max_hunger", 100.0), 100.0)
         max_hg = raw_max_hg if raw_max_hg > 0.0 else 100.0
         cur_hg = _safe_nonneg_finite(_safe_getattr(p, "hunger", 0.0), 0.0)
-        self._hg_fill.scale_x = 0.20 * max(0.0, min(1.0, cur_hg / max(1.0, max_hg)))
-        self._hg_txt.text = f"{tr('label.hunger')} {int(cur_hg)}"
+        _set_scale_x_if_changed(self._hg_fill, 0.20 * max(0.0, min(1.0, cur_hg / max(1.0, max_hg))))
+        _set_text_if_changed(self._hg_txt, f"{tr('label.hunger')} {int(cur_hg)}")
 
         req_xp = max(1, xp_to_next_level(safe_lv))
         raw_xp = _safe_int_value(_safe_getattr(p, "xp", 0))
         cur_xp = max(0, raw_xp) if raw_xp is not None else 0
-        self._xp_fill.scale_x = 0.20 * max(0.0, min(1.0, cur_xp / max(1, req_xp)))
-        self._xp_txt.text = f"XP {cur_xp}/{req_xp}"
+        _set_scale_x_if_changed(self._xp_fill, 0.20 * max(0.0, min(1.0, cur_xp / max(1, req_xp))))
+        _set_text_if_changed(self._xp_txt, f"XP {cur_xp}/{req_xp}")
 
         raw_phase = _safe_getattr(_safe_getattr(clock, "phase", None), "value", "day")
         phase_val = raw_phase if raw_phase in ("day", "dusk", "night", "dawn") else "day"
         phase_str = tr(f"phase.{phase_val}")
         raw_day = _safe_int_value(_safe_getattr(clock, "day_number", 1))
         day_num = raw_day if raw_day is not None and raw_day >= 1 else 1
-        self._day_txt.text = tr("label.day_phase", day=day_num, phase=phase_str)
+        _set_text_if_changed(self._day_txt, tr("label.day_phase", day=day_num, phase=phase_str))
         px_i, py_i, pz_i = (int(player_pos[0]), int(player_pos[1]), int(player_pos[2])) if player_pos is not None else (0, 0, 0)
         world = _safe_getattr(sim, "world", None)
         get_biome = _safe_getattr(world, "get_biome", None)
@@ -2148,12 +2201,12 @@ class HudController:
             biome = BiomeId.MEADOW_RIVER
         if biome not in BIOMES:
             biome = BiomeId.MEADOW_RIVER
-        self._biome_txt.text = tr(BIOMES[biome].name_key)
-        self._coord_txt.text = f"X {px_i}  Y {py_i}  Z {pz_i}"
+        _set_text_if_changed(self._biome_txt, tr(BIOMES[biome].name_key))
+        _set_text_if_changed(self._coord_txt, f"X {px_i}  Y {py_i}  Z {pz_i}")
 
         build_mode = _safe_bool(_safe_getattr(p, "build_mode", False))
-        self._build_badge.text = tr("label.build_on") if build_mode else tr("label.build_off")
-        self._build_badge.color = BORDER_GOLD if build_mode else TEXT_MUTED
+        _set_text_if_changed(self._build_badge, tr("label.build_on") if build_mode else tr("label.build_off"))
+        _set_color_if_changed(self._build_badge, BORDER_GOLD if build_mode else TEXT_MUTED)
 
         # 스킬 쿨타임 및 스태미나 소모 상태 표시
         skill_cds = _safe_getattr(p, "skill_cooldowns", None)
@@ -2162,37 +2215,43 @@ class HudController:
             cd = _safe_nonneg_finite(skill_cds.get(sid, 0.0), 0.0) if isinstance(skill_cds, dict) else 0.0
             low_stamina = cur_st < sdef.stamina_cost
             ready = cd <= 0.0 and not low_stamina
-            btn.color = SKILL_READY_BG if ready else SKILL_CD_BG
-            btn.text_color = TEXT_PRIMARY if ready else TEXT_DISABLED
+            _set_color_if_changed(btn, SKILL_READY_BG if ready else SKILL_CD_BG)
+            _set_text_color_if_changed(btn, TEXT_PRIMARY if ready else TEXT_DISABLED)
             if cd > 0.0:
-                btn.text = f"[{key_lbl}] {cd:.1f}s"
+                _set_text_if_changed(btn, f"[{key_lbl}] {cd:.1f}s")
             else:
                 cost_str = tr("label.skill_cost", cost=int(sdef.stamina_cost))
-                btn.text = f"[{key_lbl}] {_short_name(tr(sdef.name_key), 5)} · {cost_str}"
+                _set_text_if_changed(btn, f"[{key_lbl}] {_short_name(tr(sdef.name_key), 5)} · {cost_str}")
 
         # 핫바 갱신 및 활성 슬롯 전체 이름 표시
         for i in range(HOTBAR_SIZE):
-            self._hotbar_bgs[i].color = BORDER_GOLD if i == p.active_hotbar else BORDER_PANEL
+            _set_color_if_changed(self._hotbar_bgs[i], BORDER_GOLD if i == p.active_hotbar else BORDER_PANEL)
             st = sim.inventory.hotbar[i]
             if st and st.item_id in ITEMS:
                 idef = ITEMS[st.item_id]
-                self._hotbar_swatches[i].color = color.hex(idef.color_hex)
-                self._hotbar_texts[i].text = f"{_short_name(tr(idef.name_key), 4)} {st.quantity}"
+                _set_color_if_changed(self._hotbar_swatches[i], color.hex(idef.color_hex))
+                _set_text_if_changed(self._hotbar_texts[i], f"{_short_name(tr(idef.name_key), 4)} {st.quantity}")
             else:
-                self._hotbar_swatches[i].color = color.clear
-                self._hotbar_texts[i].text = str(i + 1)
+                _set_color_if_changed(self._hotbar_swatches[i], color.clear)
+                _set_text_if_changed(self._hotbar_texts[i], str(i + 1))
 
         active_st = sim.active_item_stack()
         if active_st is not None and active_st.item_id in ITEMS:
-            self._active_item_txt.enabled = True
+            _set_enabled_if_changed(self._active_item_txt, True)
             _set_bg_text(self._active_item_txt, tr(ITEMS[active_st.item_id].name_key))
         else:
-            self._active_item_txt.enabled = False
+            _set_enabled_if_changed(self._active_item_txt, False)
             _set_bg_text(self._active_item_txt, "")
 
-        # 미니맵 (0.5초마다 갱신)
+        # 미니맵 (0.5초마다 또는 카메라 회전 >= 5° 시 즉시 갱신)
         self._minimap_timer -= dt_f
-        if self._minimap_timer <= 0.0:
+        cur_yaw = _safe_finite_float(_safe_getattr(self, "cam_yaw", 45.0), 45.0) % 360.0
+        last_yaw = _safe_getattr(self, "_minimap_last_yaw", None)
+        yaw_dirty = (
+            last_yaw is not None
+            and abs(((cur_yaw - float(last_yaw) + 180.0) % 360.0) - 180.0) >= 5.0
+        )
+        if self._minimap_timer <= 0.0 or yaw_dirty:
             self._minimap_timer = 0.5
             self._refresh_minimap(sim)
 
@@ -2204,11 +2263,14 @@ class HudController:
         if world is None or _safe_getattr(world, "generator", None) is None:
             return
         cx, cz = int(player_pos[0]), int(player_pos[2])
-        min_ccx, max_ccx = (cx - 50) // CHUNK_SIZE, (cx + 50) // CHUNK_SIZE
-        min_ccz, max_ccz = (cz - 50) // CHUNK_SIZE, (cz + 50) // CHUNK_SIZE
+        # 4블록 격자로 베이스 지형 중심을 양자화해 1블록 보행마다 1024컬럼 재빌드되는 스파이크를 차단
+        qcx = (cx // 4) * 4
+        qcz = (cz // 4) * 4
+        min_ccx, max_ccx = (qcx - 50) // CHUNK_SIZE, (qcx + 50) // CHUNK_SIZE
+        min_ccz, max_ccz = (qcz - 50) // CHUNK_SIZE, (qcz + 50) // CHUNK_SIZE
 
-        # 플레이어 주변 청크의 유효 지형 수정 델타만 추출해 캐시 키와 베이스 지형에 반영
-        delta_items: list[tuple[str, tuple[tuple[str, int], ...]]] = []
+        # 플레이어 주변 청크의 유효 지형 수정 델타만 단일 패스로 추출·검증해 캐시 키와 베이스 지형에 반영
+        valid_deltas: list[tuple[int, int, int, int]] = []
         raw_deltas = getattr(sim.world, "deltas", None)
         if isinstance(raw_deltas, dict):
             for ck, bucket in raw_deltas.items():
@@ -2219,28 +2281,44 @@ class HudController:
                     continue
                 kcx, kcz = parsed_ck
                 if min_ccx <= kcx <= max_ccx and min_ccz <= kcz <= max_ccz:
-                    cleaned_entries: list[tuple[str, int]] = []
                     for pk, bid in bucket.items():
-                        validated = _validate_minimap_delta_entry(kcx, kcz, pk, bid, cx, cz)
+                        validated = _validate_minimap_delta_entry(kcx, kcz, pk, bid, qcx, qcz)
                         if validated is None:
                             continue
-                        wx, wy, wz, valid_bid = validated
-                        cleaned_entries.append((f"{wx},{wy},{wz}", valid_bid))
-                    if cleaned_entries:
-                        delta_items.append((f"{kcx},{kcz}", tuple(sorted(cleaned_entries))))
-        delta_fp = tuple(sorted(delta_items))
+                        valid_deltas.append(validated)
+        delta_fp = tuple(sorted(valid_deltas))
 
-        cache_key = (cx, cz, int(sim.meta.seed), delta_fp)
+        seed_int = int(sim.meta.seed)
+        cache_key = (qcx, qcz, seed_int, delta_fp)
         if self._minimap_base_img is None or self._minimap_cache_key != cache_key:
             base = Image.new("RGBA", (32, 32), MINIMAP_BG_RGBA)
             bpx = base.load()
             biome_palette = {bid: _hex_to_rgba(bdef.ground_color) for bid, bdef in BIOMES.items()}
             heights: dict[tuple[int, int], int] = {}
+            get_cached_col = _safe_getattr(world, "get_cached_column", None)
+            has_cached_col = callable(get_cached_col)
+            col_cache = _safe_getattr(self, "_minimap_col_cache", None)
+            if not isinstance(col_cache, dict):
+                col_cache = {}
+                self._minimap_col_cache = col_cache
+            sample_col = world.generator.sample_column
             for my in range(32):
-                wz = cz + (16 - my) * 3
+                wz = qcz + (16 - my) * 3
                 for mx in range(32):
-                    wx = cx + (mx - 16) * 3
-                    b, h, _ = sim.world.generator.sample_column(wx, wz)
+                    wx = qcx + (mx - 16) * 3
+                    cached = get_cached_col(wx, wz) if has_cached_col else None
+                    if cached is not None:
+                        b, h = cached[0], cached[1]
+                    else:
+                        ck_col = (seed_int, wx, wz)
+                        cached2 = col_cache.get(ck_col)
+                        if cached2 is not None:
+                            b, h = cached2
+                        else:
+                            b, h, _ = sample_col(wx, wz)
+                            if len(col_cache) >= 4096:
+                                col_cache.clear()
+                            col_cache[ck_col] = (b, h)
                     heights[(mx, my)] = h
                     # generator.py 는 h < y <= SEA_LEVEL 에만 물을 생성하므로 h >= SEA_LEVEL 은 지면색으로 표기
                     if h < SEA_LEVEL:
@@ -2250,33 +2328,24 @@ class HudController:
 
             top_solid: dict[tuple[int, int], tuple[int, int]] = {}
             dug_pixels: set[tuple[int, int]] = set()
-            for ck_str, entries in delta_fp:
-                parsed_ck = _parse_canonical_chunk_key(ck_str)
-                if parsed_ck is None:
+            for wx, wy, wz, valid_bid in delta_fp:
+                try:
+                    block_id = BlockId(valid_bid)
+                except (ValueError, TypeError):
                     continue
-                kcx, kcz = parsed_ck
-                for pos_str, bid_int in entries:
-                    validated = _validate_minimap_delta_entry(kcx, kcz, pos_str, bid_int, cx, cz)
-                    if validated is None:
-                        continue
-                    wx, wy, wz, valid_bid = validated
-                    try:
-                        block_id = BlockId(valid_bid)
-                    except (ValueError, TypeError):
-                        continue
-                    mx = int(round((wx - cx) / 3.0)) + 16
-                    my = 16 - int(round((wz - cz) / 3.0))
-                    if not (0 <= mx < 32 and 0 <= my < 32):
-                        continue
-                    h = heights.get((mx, my), SEA_LEVEL)
-                    surf_y = max(h, SEA_LEVEL)
-                    if block_id == BlockId.AIR:
-                        if h >= SEA_LEVEL and wy == h:
-                            dug_pixels.add((mx, my))
-                    elif block_id in BLOCKS and wy >= surf_y:
-                        prev = top_solid.get((mx, my))
-                        if prev is None or wy >= prev[0]:
-                            top_solid[(mx, my)] = (wy, int(block_id))
+                mx = int(round((wx - qcx) / 3.0)) + 16
+                my = 16 - int(round((wz - qcz) / 3.0))
+                if not (0 <= mx < 32 and 0 <= my < 32):
+                    continue
+                h = heights.get((mx, my), SEA_LEVEL)
+                surf_y = max(h, SEA_LEVEL)
+                if block_id == BlockId.AIR:
+                    if h >= SEA_LEVEL and wy == h:
+                        dug_pixels.add((mx, my))
+                elif block_id in BLOCKS and wy >= surf_y:
+                    prev = top_solid.get((mx, my))
+                    if prev is None or wy >= prev[0]:
+                        top_solid[(mx, my)] = (wy, int(block_id))
 
             for (mx, my), (_, bid_int) in top_solid.items():
                 bdef = BLOCKS.get(BlockId(bid_int))
@@ -2304,7 +2373,7 @@ class HudController:
                 return
             if not (math.isfinite(fx) and math.isfinite(fz)):
                 return
-            dx_w, dz_w = fx - cx, fz - cz
+            dx_w, dz_w = fx - qcx, fz - qcz
             if not (math.isfinite(dx_w) and math.isfinite(dz_w)) or abs(dx_w) > 60.0 or abs(dz_w) > 60.0:
                 return
             mx = int(round(dx_w / 3.0)) + 16
@@ -2367,10 +2436,33 @@ class HudController:
                 else:
                     _plot(mpos.x, mpos.z, MINIMAP_ENEMY_RGBA, 1)
 
-        # 중앙 플레이어 마커
+        # 플레이어 마커 + 현재 카메라 정면(cam_yaw) 시야 화살표 (IMP-F016)
+        pmx = max(2, min(29, int(round((cx - qcx) / 3.0)) + 16))
+        pmy = max(2, min(29, 16 - int(round((cz - qcz) / 3.0))))
         for dy in (-1, 0, 1):
             for dx in (-1, 0, 1):
-                px[16 + dx, 16 + dy] = MINIMAP_PLAYER_RGBA
+                px[pmx + dx, pmy + dy] = MINIMAP_PLAYER_RGBA
+        cur_yaw = _safe_finite_float(_safe_getattr(self, "cam_yaw", 45.0), 45.0) % 360.0
+        self._minimap_last_yaw = cur_yaw
+        yaw_rad = math.radians(cur_yaw)
+        fx_dir = math.sin(yaw_rad)
+        fz_dir = math.cos(yaw_rad)
+        # 북쪽(+Z)은 미니맵 -Y, 동쪽(+X)은 미니맵 +X (3x3 플레이어 마커 내부 3픽셀 화살촉으로 주변 지형 델타 보존)
+        adx = int(round(fx_dir))
+        ady = -int(round(fz_dir))
+        arrow_pts: list[tuple[int, int]] = [(pmx + adx, pmy + ady)]
+        if adx != 0 and ady != 0:
+            arrow_pts.append((pmx + adx, pmy))
+            arrow_pts.append((pmx, pmy + ady))
+        elif adx != 0:
+            arrow_pts.append((pmx, pmy - 1))
+            arrow_pts.append((pmx, pmy + 1))
+        elif ady != 0:
+            arrow_pts.append((pmx - 1, pmy))
+            arrow_pts.append((pmx + 1, pmy))
+        for ax, ay in arrow_pts:
+            if (ax, ay) != (pmx, pmy) and 0 <= ax < 32 and 0 <= ay < 32:
+                px[ax, ay] = MINIMAP_ARROW_RGBA
 
         if getattr(self, "_minimap_tex", None) is not None:
             self._minimap_tex._cached_image = img
@@ -2380,8 +2472,8 @@ class HudController:
         crystal_dir = sim.nearest_biome_direction(BiomeId.ANCIENT_CRYSTAL)
         if crystal_dir is not None and crystal_dir[2] > 0.0:
             dir_lbl = _cardinal_dir(crystal_dir[0], crystal_dir[1])
-            self._minimap_biome_hint_txt.enabled = True
+            _set_enabled_if_changed(self._minimap_biome_hint_txt, True)
             _set_bg_text(self._minimap_biome_hint_txt, tr("label.compass_crystal_hint", dir=dir_lbl, dist=int(round(crystal_dir[2]))))
         else:
-            self._minimap_biome_hint_txt.enabled = False
+            _set_enabled_if_changed(self._minimap_biome_hint_txt, False)
             _set_bg_text(self._minimap_biome_hint_txt, "")

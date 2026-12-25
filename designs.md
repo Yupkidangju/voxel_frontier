@@ -107,6 +107,7 @@ flowchart TD
 | `HOTBAR_HOVER_RGBA` | `color.rgba32(255, 255, 255, 25)` | 핫바 슬롯 호버 하이라이트 |
 | `MINIMAP_CHEST_RGBA` | `(226, 174, 108, 255)` | 미니맵 보관함 마커 |
 | `MINIMAP_RUIN_LOOT_RGBA` | `(251, 191, 36, 255)` | 미니맵 유적 전리품 상자 마커 |
+| `MINIMAP_ARROW_RGBA` | `(255, 255, 255, 255)` | 미니맵 플레이어 `cam_yaw` 정면 시야 화살표 |
 | 환경 하늘/안개 (`day_night.py`, `world_renderer.py`) | 낮 `(0.49, 0.78, 0.95)` (`#7DC7F2`) / 노을 `(0.90, 0.56, 0.37)` (`#E68F5E`) / 밤 `(0.08, 0.11, 0.21)` (`#141C36`), 초기 안개 `rgb32(126, 200, 242)` (`#7EC8F2`), 선형 안개 범위 `(56.0, 118.0)` | 낮/노을/밤 앰비언트·안개 (`ui_theme.py` 외부 정의) |
 
 ### 3.2 HUD Z-레이어 규칙 (`render/hud.py`, 작은 Z 값이 앞쪽에 렌더링됨)
@@ -117,10 +118,10 @@ flowchart TD
 | `_Z_PLAY` | `0.0` | 인게임 상시 HUD 루트 (`play_min_z = -0.015`, 패널 테두리 `+0.012`) |
 | `_Z_MODAL` | `-0.10` | 인벤토리/보관함/웨이포인트/일시정지/마일스톤/승리 모달 |
 | `_Z_TOAST` | `-0.20` | 상단 중앙 FIFO 토스트 큐 (모달 앞쪽 표시) |
-| `_Z_HURT_FLASH` | `-0.25` | 최상단 피격 붉은 플래시 오버레이 |
+| `_Z_HURT_FLASH` | `-0.25` | 최상단 피격 붉은 플래시 오버레이 (유휴 시 `enabled=False`) |
 
 - **타이포그래피**: `NotoSansCJK-Regular.ttc` (Linux opentype → truetype) → `NanumGothic.ttf` (Linux) → `NotoSerifCJK-Bold.ttc` (Linux) → `C:/Windows/Fonts/malgun.ttf` (Windows) → `C:/Windows/Fonts/NanumGothic.ttf` (Windows) → `AppleSDGothicNeo.ttc` (macOS) 순 자동 탐색. 모두 실패 시 기본 폰트 폴백 + 경고 로그.
-- **최소 텍스트 가독성**: `scale >= 0.42` (소형 메타·슬롯 배지), `scale >= 0.58` (일반 보조 라벨), 기본 HUD `scale >= 0.70`, 한국어 `n=3,4,5` 공백 제거 기준 약어 충돌 `0`건.
+- **최소 텍스트 가독성**: `scale >= 0.42` (소형 메타·슬롯 배지), `scale >= 0.58` (일반 보조 라벨), 기본 HUD `scale >= 0.70`, 한국어 `n=3,4,5` 공백 제거 기준 약어 충돌 `0`건. 모든 상시 HUD 위젯은 변경 시에만 `.text`/`.color`/`.scale_x`를 기록(dirty-check)해 매 프레임 `TextNode` 재빌드를 방지한다.
 
 ## 4. 화면별 레이아웃 및 버튼 정책 (CTAs)
 
@@ -133,7 +134,7 @@ flowchart TD
 
 ### 4.3 인게임 HUD (`PLAYING`, 1280×720 기준)
 - **좌상단**: `label.{hp,stamina,hunger}` 게이지, `Lv / XP`, 현재 공격력(버프 반영 수치 포함) 및 분리형 버프 배지(`공격`, `이속`), 개척 진행 요약 트래커(`보스 X/3  목표 Y/8  [J]`) 및 제단 가호 요약.
-- **우상단**: 일차/시간 배지, 바이옴 이름, 좌표 `(x, y, z)`, 미니맵(`M` 확장 토글 — `Texture.apply()` 캐시, `BIOMES.ground_color`/`SEA_LEVEL` 기반, 델타 검증 `_CANON_INT_RE`, 유적/보관함/시설/탈것/부활지/`N` 방위/수정 바이옴 거리 힌트 표시).
+- **우상단**: 일차/시간 배지, 바이옴 이름, 좌표 `(x, y, z)`, 미니맵(`M` 확장 토글 — 4블록 격자 양자화 + `Chunk` 컬럼 캐시 + `Texture.apply()` 캐시, `BIOMES.ground_color`/`SEA_LEVEL` 기반, 단일 패스 델타 검증 `_CANON_INT_RE`, 유적/보관함/시설/탈것/부활지/`N` 방위/`cam_yaw` 정면 시야 화살표/수정 바이옴 청크 캐시 거리 힌트 표시).
 - **상단 중앙**:
   - 생존 중인 보스(`active_boss(60.0)`) HP 바 (`P1`/`P2` 색상 전환).
   - 야간 습격 배너 (남은 적 수 + `무피격`/`피격됨` 상태).

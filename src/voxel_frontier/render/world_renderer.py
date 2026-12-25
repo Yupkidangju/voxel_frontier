@@ -236,6 +236,7 @@ class VoxelWorldRenderer:
         self._last_tod: float = 0.25
         self._last_sky: tuple[float, float, float] = (0.494, 0.784, 0.949)
         self._last_light_structs: list[StructureInstance] = []
+        self.cam_yaw: float = 45.0
 
         # 조명: 태양광 + 환경광 + 2차 감쇠 점광원 풀
         self.sun = DirectionalLight(shadows=False)
@@ -530,7 +531,7 @@ class VoxelWorldRenderer:
             model=solid_mesh,
             texture=self.atlas,
             position=(cx * CHUNK_SIZE, 0, cz * CHUNK_SIZE),
-            double_sided=True,  # 카메라 회전/반사 환경에서도 면 누락 방지
+            double_sided=False,
         )
         terrain_shader = getattr(self, "_terrain_shader", None)
         if terrain_shader is not None:
@@ -547,7 +548,7 @@ class VoxelWorldRenderer:
                 model=water_mesh,
                 texture=self.atlas,
                 position=(cx * CHUNK_SIZE, 0, cz * CHUNK_SIZE),
-                double_sided=True,
+                double_sided=False,
                 color=color.rgba32(255, 255, 255, 195),
             )
             _safe_set_transparency(water_ent, True)
@@ -561,8 +562,10 @@ class VoxelWorldRenderer:
 
         self.chunk_nodes[coord] = (solid_ent, water_ent)
 
-    def sync(self, sim: SimulationEngine, initial_burst: bool = False) -> None:
+    def sync(self, sim: SimulationEngine, initial_burst: bool = False, cam_yaw: float | None = None) -> None:
         """청크 메시, 구조물, 작물, 묘비, 대기 조명, 프레임 애니메이션을 동기화한다."""
+        if cam_yaw is not None:
+            self.cam_yaw = _safe_finite(cam_yaw, getattr(self, "cam_yaw", 45.0))
         if sim is None:
             return
         world = getattr(sim, "world", None)
@@ -635,8 +638,12 @@ class VoxelWorldRenderer:
             (0.66, "#84CC16"),
             (0.86, "#FACC15"),
         )
+        from voxel_frontier.game.lifestyle import is_crop_hydrated as _orig_is_crop_hydrated
+
+        use_hyd_cache = is_crop_hydrated is _orig_is_crop_hydrated
         world = getattr(sim, "world", None) if sim is not None else None
         loaded_chunks = getattr(world, "chunks", None) if world is not None else None
+        world_edit_ver = int(getattr(world, "edit_version", 0)) if world is not None else 0
         for key, crop in crops.items():
             existing = self.crop_nodes.get(key)
             if sim is None:
@@ -645,11 +652,25 @@ class VoxelWorldRenderer:
                 crop_cx = floor_div_mod(int(crop.x), CHUNK_SIZE)[0]
                 crop_cz = floor_div_mod(int(crop.z), CHUNK_SIZE)[0]
                 if (crop_cx, crop_cz) in loaded_chunks:
-                    hydrated = is_crop_hydrated(sim, crop.x, crop.y, crop.z)
+                    if use_hyd_cache and getattr(crop, "hydration_world_ver", -1) == world_edit_ver:
+                        hydrated = bool(getattr(crop, "hydrated", False))
+                    else:
+                        hydrated = is_crop_hydrated(sim, crop.x, crop.y, crop.z)
+                        if use_hyd_cache and hasattr(crop, "hydrated"):
+                            crop.hydrated = hydrated
+                            crop.hydration_world_ver = world_edit_ver
+                            crop.hydration_timer = 1.5
                 else:
-                    hydrated = existing[2] if existing is not None else False
+                    hydrated = existing[2] if existing is not None else bool(getattr(crop, "hydrated", False))
             else:
-                hydrated = is_crop_hydrated(sim, crop.x, crop.y, crop.z)
+                if use_hyd_cache and getattr(crop, "hydration_world_ver", -1) == world_edit_ver:
+                    hydrated = bool(getattr(crop, "hydrated", False))
+                else:
+                    hydrated = is_crop_hydrated(sim, crop.x, crop.y, crop.z)
+                    if use_hyd_cache and hasattr(crop, "hydrated"):
+                        crop.hydrated = hydrated
+                        crop.hydration_world_ver = world_edit_ver
+                        crop.hydration_timer = 1.5
             if existing is not None and existing[1] == crop.stage and existing[2] == hydrated:
                 continue
             if existing is not None:
@@ -933,6 +954,28 @@ class VoxelWorldRenderer:
             sdef = STRUCTURES.get(t)
             fallback_hex = sdef.color_hex if sdef is not None else "#A88255"
             Entity(parent=root, model="cube", color=color.hex(fallback_hex), scale=(0.8, 0.8, 0.8), position=(0.0, 0.4, 0.0))
+
+        # 비애니메이션 정적 구조물 하위 트리는 Panda3D 실엔진에서 flatten_strong 으로 드로우콜 병합
+        if t in (
+            "workbench",
+            "alchemy_bench",
+            "farmland_plot",
+            "spike_trap",
+            "slow_trap",
+            "rail_track",
+            "chest",
+            "wood_wall",
+            "stone_wall",
+            "wood_stairs",
+        ):
+            clear_mn = getattr(root, "clear_model_nodes", None)
+            flatten_fn = getattr(root, "flatten_strong", None)
+            if callable(clear_mn) and callable(flatten_fn):
+                try:
+                    clear_mn()
+                    flatten_fn()
+                except Exception:  # noqa: BLE001
+                    pass
         return root
 
     def _sync_gravestones(self, gravestones: list[GravestoneEntity]) -> None:
@@ -1457,14 +1500,28 @@ class VoxelWorldRenderer:
 
             ent.position = (px + rx, py + ry, pz + rz)
 
-    def _animate_clouds_and_sky(self, anim_t: float, px: float, py: float, pz: float) -> None:
+    def _animate_clouds_and_sky(
+        self,
+        anim_t: float,
+        px: float,
+        py: float,
+        pz: float,
+        cam_yaw: float | None = None,
+    ) -> None:
         is_high = getattr(self, "_quality", "high") == "high"
         cloud_cap = NUM_CLOUD_CLUSTERS_HIGH if is_high else NUM_CLOUD_CLUSTERS_MEDIUM
         sky = getattr(self, "_last_sky", (0.494, 0.784, 0.949))
         intensity = _safe_finite(getattr(self, "_last_intensity", 1.0), 1.0)
         tod = _safe_finite(getattr(self, "_last_tod", 0.25), 0.25)
 
-        # 원거리 상단 하늘 띠(z_rel = +28..+66)에 떠다니는 반투명 복셀 구름 (카메라-플레이어 시선 간섭 없음)
+        yaw_deg = _safe_finite(cam_yaw if cam_yaw is not None else getattr(self, "cam_yaw", 45.0), 45.0)
+        yaw_rad = math.radians(yaw_deg)
+        fwd_x = math.sin(yaw_rad)
+        fwd_z = math.cos(yaw_rad)
+        rgt_x = math.cos(yaw_rad)
+        rgt_z = -math.sin(yaw_rad)
+
+        # 카메라 전방(+fwd) 원거리 하늘 띠(+28..+66)에 배치해 어떤 Q/E 각도에서도 카메라-플레이어 시야를 가리지 않음
         cloud_tint = _blend_rgb((0.96, 0.98, 1.0), sky, 0.38 if intensity >= 0.5 else 0.68)
         cr = _clamp_byte(cloud_tint[0] * 255.0)
         cg = _clamp_byte(cloud_tint[1] * 255.0)
@@ -1477,18 +1534,29 @@ class VoxelWorldRenderer:
                 ent.enabled = False
                 continue
             ent.enabled = True
-            drift_x = ((float(item["ox"]) + anim_t * float(item["speed"]) + 46.0) % 92.0) - 46.0
-            ent.position = (px + drift_x, py + float(item["oy"]), pz + float(item["oz"]))
+            drift_r = ((float(item["ox"]) + anim_t * float(item["speed"]) + 46.0) % 92.0) - 46.0
+            fwd_off = float(item["oz"])
+            ent.position = (
+                px + rgt_x * drift_r + fwd_x * fwd_off,
+                py + float(item["oy"]),
+                pz + rgt_z * drift_r + fwd_z * fwd_off,
+            )
+            ent.rotation_y = yaw_deg
             ent.color = color.rgba32(cr, cg, cb, ca)
 
-        # 태양·달 시각적 천체 표식 (원거리 하늘 호)
+        # 태양·달 시각적 천체 표식 (카메라 전방 원거리 하늘 호)
         sun_angle = tod * math.tau
         sky_sun = getattr(self, "_sky_sun", None)
         if sky_sun is not None:
             sun_elev = math.sin(sun_angle)
             if sun_elev > -0.05:
                 sky_sun.enabled = True
-                sky_sun.position = (px + math.cos(sun_angle) * 44.0, py + 24.0 + max(0.0, sun_elev) * 14.0, pz + 68.0)
+                sun_r = math.cos(sun_angle) * 44.0
+                sky_sun.position = (
+                    px + rgt_x * sun_r + fwd_x * 68.0,
+                    py + 24.0 + max(0.0, sun_elev) * 14.0,
+                    pz + rgt_z * sun_r + fwd_z * 68.0,
+                )
             else:
                 sky_sun.enabled = False
 
@@ -1497,11 +1565,16 @@ class VoxelWorldRenderer:
             moon_elev = -math.sin(sun_angle)
             if moon_elev > -0.05:
                 sky_moon.enabled = True
-                sky_moon.position = (px - math.cos(sun_angle) * 44.0, py + 24.0 + max(0.0, moon_elev) * 14.0, pz + 68.0)
+                moon_r = -math.cos(sun_angle) * 44.0
+                sky_moon.position = (
+                    px + rgt_x * moon_r + fwd_x * 68.0,
+                    py + 24.0 + max(0.0, moon_elev) * 14.0,
+                    pz + rgt_z * moon_r + fwd_z * 68.0,
+                )
             else:
                 sky_moon.enabled = False
 
-        # 황혼/야간 별빛 반짝임
+        # 황혼/야간 별빛 반짝임 (카메라 전방 원거리 반구)
         star_vis = max(0.0, min(1.0, (0.72 - intensity) / 0.42))
         for idx, (star, sx_off, sy_off, sz_off) in enumerate(getattr(self, "_sky_stars", ())):
             if star_vis <= 0.02:
@@ -1511,5 +1584,9 @@ class VoxelWorldRenderer:
                 twinkle = 0.55 + 0.45 * math.sin(anim_t * (2.4 + (idx % 4) * 0.6) + idx * 1.9)
                 sz = 0.22 + 0.14 * twinkle
                 star.scale = (sz, sz, sz)
-                star.position = (px + sx_off, py + sy_off, pz + sz_off)
+                star.position = (
+                    px + rgt_x * sx_off + fwd_x * sz_off,
+                    py + sy_off,
+                    pz + rgt_z * sx_off + fwd_z * sz_off,
+                )
                 star.color = color.rgba32(236, 246, 255, _clamp_byte(225.0 * star_vis * twinkle))

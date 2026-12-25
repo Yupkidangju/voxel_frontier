@@ -411,7 +411,10 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
         )
         return center * SKY_CENTER_WEIGHT + nb_avg * SKY_BLEED_WEIGHT
 
-    # 지연 평가(lazy) 16x16 바이옴 캐시 (목 월드 폴백 안전)
+    # 청크 캐시 바이옴 우선 참조 (미존재 목 월드만 폴백)
+    chunk_biomes = getattr(chunk, "biomes", None)
+    if not (isinstance(chunk_biomes, list) and len(chunk_biomes) == CHUNK_SIZE * CHUNK_SIZE):
+        chunk_biomes = None
     biome_fn = getattr(world, "get_biome", None)
     if not callable(biome_fn):
         gen = getattr(world, "generator", None)
@@ -420,6 +423,8 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
 
     def get_col_biome(lx_b: int, lz_b: int) -> BiomeId:
         c_idx = lz_b * CHUNK_SIZE + lx_b
+        if chunk_biomes is not None:
+            return chunk_biomes[c_idx]
         cached = biome_cache[c_idx]
         if cached is not None:
             return cached
@@ -437,13 +442,29 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
     w_shallow_r, w_shallow_g, w_shallow_b = _WATER_SHALLOW_RGB
     w_deep_r, w_deep_g, w_deep_b = _WATER_DEEP_RGB
 
+    s_verts = solid.vertices
+    s_norms = solid.normals
+    s_cols = solid.colors
+    s_uvs = solid.uvs
+    s_tris = solid.triangles
+    w_verts = water.vertices
+    w_norms = water.normals
+    w_cols = water.colors
+    w_uvs = water.uvs
+    w_tris = water.triangles
+    chunk_max = CHUNK_SIZE - 1
+    y_max = WORLD_HEIGHT - 1
+
     for y in range(WORLD_HEIGHT):
         y_off = y * layer_stride
+        interior_y = 0 < y < y_max
         for lz in range(CHUNK_SIZE):
             wz = base_z + lz
             row_off = y_off + lz * CHUNK_SIZE
+            interior_yz = interior_y and (0 < lz < chunk_max)
             for lx in range(CHUNK_SIZE):
-                bid = raw_blocks[row_off + lx] if raw_blocks is not None else int(chunk.get(lx, y, lz))
+                cell_idx = row_off + lx
+                bid = raw_blocks[cell_idx] if raw_blocks is not None else int(chunk.get(lx, y, lz))
                 if bid == _AIR_ID:
                     continue
                 wx = base_x + lx
@@ -462,21 +483,21 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
                     wg = w_shallow_g + (w_deep_g - w_shallow_g) * depth_t
                     wb = w_shallow_b + (w_deep_b - w_shallow_b) * depth_t
 
-                    # 위가 공기일 때 반투명 수면 생성 + 해안선 고체 인접 알파 인코딩
+                    # 위가 공기일 때 반투명 수면 생성 + 해안선 고체 인접 알파 인코딩 (Panda3D y-up-left 정면 와인딩)
                     if get_block_id(wx, y + 1, wz) == _AIR_ID:
                         w_sky = 0.78 + 0.22 * _sample_sky_light(lx, lz, y + 1)
                         tr = _clamp01(wr * w_sky)
                         tg = _clamp01(wg * w_sky)
                         tb = _clamp01(wb * w_sky)
-                        idx = len(water.vertices)
-                        water.vertices.extend((
+                        idx = len(w_verts)
+                        w_verts.extend((
                             (lx, top_y, lz + 1),
                             (lx + 1, top_y, lz + 1),
                             (lx + 1, top_y, lz),
                             (lx, top_y, lz),
                         ))
-                        water.normals.extend(((0.0, 1.0, 0.0),) * 4)
-                        water.uvs.extend(_WATER_UVS)
+                        w_norms.extend(((0.0, 1.0, 0.0),) * 4)
+                        w_uvs.extend(_WATER_UVS)
                         for cdx, cdz in _WATER_CORNERS:
                             if is_solid_world(wx + cdx, y, wz) or is_solid_world(wx, y, wz + cdz):
                                 wa = WATER_SHORE_EDGE_ALPHA
@@ -484,9 +505,9 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
                                 wa = WATER_SHORE_CORNER_ALPHA
                             else:
                                 wa = WATER_OPEN_ALPHA
-                            water.colors.append((tr, tg, tb, wa))
-                        water.triangles.append((idx, idx + 1, idx + 2))
-                        water.triangles.append((idx, idx + 2, idx + 3))
+                            w_cols.append((tr, tg, tb, wa))
+                        w_tris.append((idx, idx + 2, idx + 1))
+                        w_tris.append((idx, idx + 3, idx + 2))
 
                     # 인접 공기 방향 측면 생성 (정확한 법선 계약 유지)
                     side_col = (
@@ -503,13 +524,13 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
                     )
                     for (snx, sny, snz), verts in side_defs:
                         if get_block_id(wx + snx, y + sny, wz + snz) == _AIR_ID:
-                            idx = len(water.vertices)
-                            water.vertices.extend(verts)
-                            water.normals.extend(((float(snx), float(sny), float(snz)),) * 4)
-                            water.uvs.extend(_WATER_UVS)
-                            water.colors.extend((side_col,) * 4)
-                            water.triangles.append((idx, idx + 1, idx + 2))
-                            water.triangles.append((idx, idx + 2, idx + 3))
+                            idx = len(w_verts)
+                            w_verts.extend(verts)
+                            w_norms.extend(((float(snx), float(sny), float(snz)),) * 4)
+                            w_uvs.extend(_WATER_UVS)
+                            w_cols.extend((side_col,) * 4)
+                            w_tris.append((idx, idx + 2, idx + 1))
+                            w_tris.append((idx, idx + 3, idx + 2))
                     continue
 
                 if bid == _FLOWER_ID or bid == _BERRY_ID:
@@ -531,32 +552,52 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
                     )
                     continue
 
+                # 내부 6면이 모두 불투명 블록에 둘러싸인 매몰 블록은 해시/틴트 계산 전 즉시 건너뛴다
+                if raw_blocks is not None and interior_yz and (0 < lx < chunk_max):
+                    if (
+                        opaque_by_id[raw_blocks[cell_idx + layer_stride]]
+                        and opaque_by_id[raw_blocks[cell_idx - layer_stride]]
+                        and opaque_by_id[raw_blocks[cell_idx + 1]]
+                        and opaque_by_id[raw_blocks[cell_idx - 1]]
+                        and opaque_by_id[raw_blocks[cell_idx + CHUNK_SIZE]]
+                        and opaque_by_id[raw_blocks[cell_idx - CHUNK_SIZE]]
+                    ):
+                        continue
+
                 bdef = _BLOCK_DEFS_BY_ID[bid] if 0 <= bid < _BLOCK_LUT_SIZE else None
                 if bdef is None:
                     continue
                 br, bg, bb = _BASE_RGB_BY_ID[bid]
                 is_emissive = bdef.emissive
                 alpha = EMISSIVE_ALPHA if is_emissive else 1.0
-                micro_var = _block_micro_variation(wx, y, wz)
-
-                # 바이옴 잔디/나뭇잎 틴트 (GRASS bottom은 흙 타일이므로 제외)
+                micro_var: float | None = None
                 grass_tint: tuple[float, float, float] | None = None
                 leaves_tint: tuple[float, float, float] | None = None
-                if bid == _GRASS_ID:
-                    grass_tint = _BIOME_GRASS_TINT.get(get_col_biome(lx, lz), (1.0, 1.0, 1.0))
-                elif bid == _LEAVES_ID:
-                    leaves_tint = _BIOME_LEAVES_TINT.get(get_col_biome(lx, lz), (1.0, 1.0, 1.0))
+                tint_resolved = False
 
+                is_interior = raw_blocks is not None and interior_yz and (0 < lx < chunk_max)
                 for (nx, ny, nz), corners, face_kind, face_shade, axis_a, axis_b in _FACES:
-                    if is_opaque_world(wx + nx, y + ny, wz + nz):
+                    if is_interior:
+                        if opaque_by_id[raw_blocks[cell_idx + ny * layer_stride + nz * CHUNK_SIZE + nx]]:
+                            continue
+                    elif is_opaque_world(wx + nx, y + ny, wz + nz):
                         continue
+
+                    if micro_var is None:
+                        micro_var = _block_micro_variation(wx, y, wz)
+                    if not tint_resolved:
+                        tint_resolved = True
+                        if bid == _GRASS_ID:
+                            grass_tint = _BIOME_GRASS_TINT.get(get_col_biome(lx, lz), (1.0, 1.0, 1.0))
+                        elif bid == _LEAVES_ID:
+                            leaves_tint = _BIOME_LEAVES_TINT.get(get_col_biome(lx, lz), (1.0, 1.0, 1.0))
 
                     tile_idx = (
                         bdef.atlas_top if face_kind == "top"
                         else (bdef.atlas_bottom if face_kind == "bottom" else bdef.atlas_side)
                     )
                     uvs = _TILE_UVS[tile_idx]
-                    base_idx = len(solid.vertices)
+                    base_idx = len(s_verts)
 
                     if grass_tint is not None and face_kind != "bottom":
                         fr, fg, fb = br * grass_tint[0], bg * grass_tint[1], bb * grass_tint[2]
@@ -573,12 +614,12 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
                         em_col = (r_val, g_val, b_val, alpha)
                         norm = (float(nx), float(ny), float(nz))
                         for vx, vy, vz in corners:
-                            solid.vertices.append((lx + vx, y + vy, lz + vz))
-                        solid.normals.extend((norm,) * 4)
-                        solid.colors.extend((em_col,) * 4)
-                        solid.uvs.extend(uvs)
-                        solid.triangles.append((base_idx, base_idx + 1, base_idx + 2))
-                        solid.triangles.append((base_idx, base_idx + 2, base_idx + 3))
+                            s_verts.append((lx + vx, y + vy, lz + vz))
+                        s_norms.extend((norm,) * 4)
+                        s_cols.extend((em_col,) * 4)
+                        s_uvs.extend(uvs)
+                        s_tris.append((base_idx, base_idx + 2, base_idx + 1))
+                        s_tris.append((base_idx, base_idx + 3, base_idx + 2))
                         continue
 
                     sky = _sample_sky_light(lx + nx, lz + nz, y + ny)
@@ -591,8 +632,8 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
                     f_wx, f_wy, f_wz = wx + nx, y + ny, wz + nz
 
                     for vx, vy, vz in corners:
-                        solid.vertices.append((lx + vx, y + vy, lz + vz))
-                        solid.normals.append(norm)
+                        s_verts.append((lx + vx, y + vy, lz + vz))
+                        s_norms.append(norm)
 
                         # 각 코너에 접한 이웃 오클루더 3개 검사
                         sa = 1 if (vx * ax0 + vy * ax1 + vz * ax2) > 0 else -1
@@ -607,21 +648,21 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
                         ao = _vertex_ao(s1, s2, cn)
                         ao_vals.append(ao)
                         shade = face_mult * ao
-                        solid.colors.append((
+                        s_cols.append((
                             _clamp01(fr * shade),
                             _clamp01(fg * shade),
                             _clamp01(fb * shade),
                             alpha,
                         ))
 
-                    solid.uvs.extend(uvs)
-                    # AO 보간 아티팩트를 줄이기 위한 대각선 플립
+                    s_uvs.extend(uvs)
+                    # AO 보간 아티팩트를 줄이기 위한 대각선 플립 (Panda3D y-up-left 정면 와인딩)
                     if ao_vals[0] + ao_vals[2] > ao_vals[1] + ao_vals[3]:
-                        solid.triangles.append((base_idx, base_idx + 1, base_idx + 2))
-                        solid.triangles.append((base_idx, base_idx + 2, base_idx + 3))
+                        s_tris.append((base_idx, base_idx + 2, base_idx + 1))
+                        s_tris.append((base_idx, base_idx + 3, base_idx + 2))
                     else:
-                        solid.triangles.append((base_idx + 1, base_idx + 2, base_idx + 3))
-                        solid.triangles.append((base_idx + 1, base_idx + 3, base_idx))
+                        s_tris.append((base_idx + 1, base_idx + 3, base_idx + 2))
+                        s_tris.append((base_idx + 1, base_idx, base_idx + 3))
 
     chunk.dirty = False
     return ChunkRenderBuffers(solid=solid, water=water)
@@ -641,7 +682,7 @@ def _append_box(
     b: float,
     sky: float = 1.0,
 ) -> None:
-    """바닥면을 제외한 5면 CCW 복셀 박스를 메시에 추가한다(20 정점, 10 삼각형)."""
+    """바닥면을 제외한 5면 Panda3D 정면 와인딩 복셀 박스를 메시에 추가한다(20 정점, 10 삼각형)."""
     quads = (
         ((x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (x0, y1, z0), (0.0, 1.0, 0.0), 1.00),
         ((x1, y0, z1), (x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (1.0, 0.0, 0.0), 0.86),
@@ -649,16 +690,65 @@ def _append_box(
         ((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1), (0.0, 0.0, 1.0), 0.90),
         ((x1, y0, z0), (x0, y0, z0), (x0, y1, z0), (x1, y1, z0), (0.0, 0.0, -1.0), 0.78),
     )
+    verts = mesh.vertices
+    norms = mesh.normals
+    m_uvs = mesh.uvs
+    cols = mesh.colors
+    tris = mesh.triangles
     for v0, v1, v2, v3, norm, face_shade in quads:
-        idx = len(mesh.vertices)
-        mesh.vertices.extend((v0, v1, v2, v3))
-        mesh.normals.extend((norm,) * 4)
-        mesh.uvs.extend(uvs)
+        idx = len(verts)
+        verts.extend((v0, v1, v2, v3))
+        norms.extend((norm,) * 4)
+        m_uvs.extend(uvs)
         s = face_shade * sky
         col = (_clamp01(r * s), _clamp01(g * s), _clamp01(b * s), 1.0)
-        mesh.colors.extend((col,) * 4)
-        mesh.triangles.append((idx, idx + 1, idx + 2))
-        mesh.triangles.append((idx, idx + 2, idx + 3))
+        cols.extend((col,) * 4)
+        tris.append((idx, idx + 2, idx + 1))
+        tris.append((idx, idx + 3, idx + 2))
+
+
+def _append_pyramid(
+    mesh: ChunkMeshData,
+    cx: float,
+    y0: float,
+    cz: float,
+    half: float,
+    height: float,
+    uvs: tuple[tuple[float, float], ...],
+    r: float,
+    g: float,
+    b: float,
+    sky: float = 1.0,
+) -> None:
+    """4면 정면 와인딩 미니 피라미드를 메시에 추가한다(12 정점, 4 삼각형)."""
+    y1 = y0 + height
+    apex = (cx, y1, cz)
+    p0 = (cx - half, y0, cz + half)
+    p1 = (cx + half, y0, cz + half)
+    p2 = (cx + half, y0, cz - half)
+    p3 = (cx - half, y0, cz - half)
+    u0, u1, u2, _u3 = uvs
+    # Panda3D y-up-left 정면 와인딩(외측 법선 기준)
+    faces = (
+        (p0, apex, p1, (0.0, 0.45, 0.89), 0.94),
+        (p1, apex, p2, (0.89, 0.45, 0.0), 0.88),
+        (p2, apex, p3, (0.0, 0.45, -0.89), 0.82),
+        (p3, apex, p0, (-0.89, 0.45, 0.0), 0.78),
+    )
+    verts = mesh.vertices
+    norms = mesh.normals
+    m_uvs = mesh.uvs
+    cols = mesh.colors
+    tris = mesh.triangles
+    for a, b_pt, c, norm, shade in faces:
+        idx = len(verts)
+        verts.extend((a, b_pt, c))
+        norms.extend((norm, norm, norm))
+        m_uvs.extend((u0, u2, u1))
+        s = shade * sky
+        col = (_clamp01(r * s), _clamp01(g * s), _clamp01(b * s), 1.0)
+        cols.extend((col, col, col))
+        tris.append((idx, idx + 1, idx + 2))
 
 
 def _append_decor_cross(
@@ -674,7 +764,7 @@ def _append_decor_cross(
     leaf_tint: tuple[float, float, float] = (1.0, 1.0, 1.0),
     micro_var: float = 1.0,
 ) -> None:
-    """꽃 군락(다줄기·다꽃잎)과 산딸기 덤불(계층형 수관·입체 열매)을 복셀 메시로 추가한다."""
+    """경량화된 꽃 군락(44정점·18삼각형, -86%)과 산딸기 덤불(36정점·18삼각형, -82%)을 복셀 메시로 추가한다."""
     hx = lx if wx is None else wx
     hz = lz if wz is None else wz
     h = _block_hash_u32(hx, y, hz)
@@ -686,79 +776,76 @@ def _append_decor_cross(
 
     if bid == BlockId.BERRY_BUSH:
         rot = h & 3
-        wood_uvs = _TILE_UVS[TILE_WOOD_SIDE]
-        # 목질 줄기 기반
+        # 1) 풍성한 덤불 본체 (20정점, 10삼각형)
         _append_box(
-            mesh, cx - 0.11, yf, cz - 0.11, cx + 0.11, yf + 0.18, cz + 0.11,
-            wood_uvs, 0.42 * micro_var, 0.28 * micro_var, 0.16 * micro_var, sky,
+            mesh, cx - 0.38, yf + 0.04, cz - 0.38, cx + 0.38, yf + 0.72, cz + 0.38,
+            leaves_uvs, 0.22 * lt_r * micro_var, 0.54 * lt_g * micro_var, 0.24 * lt_b * micro_var, sky,
         )
-        # 3단 계층형 덤불 수관
-        _append_box(
-            mesh, cx - 0.40, yf + 0.12, cz - 0.40, cx + 0.40, yf + 0.52, cz + 0.40,
-            leaves_uvs, 0.20 * lt_r * micro_var, 0.49 * lt_g * micro_var, 0.22 * lt_b * micro_var, sky,
+        # 2) 4면 입체 산딸기 열매 클러스터 쿼드 (16정점, 8삼각형 — 총 36정점 18삼각형, 모든 Q/E 각도에서 선명)
+        verts = mesh.vertices
+        norms = mesh.normals
+        m_uvs = mesh.uvs
+        cols = mesh.colors
+        tris = mesh.triangles
+        br_c, bg_c, bb_c = 0.96 * micro_var, 0.20 * micro_var, 0.32 * micro_var
+        berry_quads = (
+            # +X 면 열매
+            ((cx + 0.395, yf + 0.26, cz + 0.16), (cx + 0.395, yf + 0.26, cz - 0.04),
+             (cx + 0.395, yf + 0.46, cz - 0.04), (cx + 0.395, yf + 0.46, cz + 0.16), (1.0, 0.0, 0.0), 0.92),
+            # -X 면 열매
+            ((cx - 0.395, yf + 0.32, cz - 0.16), (cx - 0.395, yf + 0.32, cz + 0.04),
+             (cx - 0.395, yf + 0.52, cz + 0.04), (cx - 0.395, yf + 0.52, cz - 0.16), (-1.0, 0.0, 0.0), 0.84),
+            # +Z 면 열매
+            ((cx - 0.12, yf + 0.30, cz + 0.395), (cx + 0.08, yf + 0.30, cz + 0.395),
+             (cx + 0.08, yf + 0.50, cz + 0.395), (cx - 0.12, yf + 0.50, cz + 0.395), (0.0, 0.0, 1.0), 0.94),
+            # -Z 면 열매
+            ((cx + 0.14, yf + 0.36, cz - 0.395), (cx - 0.06, yf + 0.36, cz - 0.395),
+             (cx - 0.06, yf + 0.56, cz - 0.395), (cx + 0.14, yf + 0.56, cz - 0.395), (0.0, 0.0, -1.0), 0.86),
         )
-        _append_box(
-            mesh, cx - 0.29, yf + 0.48, cz - 0.29, cx + 0.29, yf + 0.78, cz + 0.29,
-            leaves_uvs, 0.24 * lt_r * micro_var, 0.58 * lt_g * micro_var, 0.26 * lt_b * micro_var, sky,
-        )
-        _append_box(
-            mesh, cx - 0.15, yf + 0.74, cz - 0.15, cx + 0.15, yf + 0.86, cz + 0.15,
-            leaves_uvs, 0.26 * lt_r * micro_var, 0.62 * lt_g * micro_var, 0.28 * lt_b * micro_var, sky,
-        )
-        # 6개 입체 산딸기 열매 클러스터
-        for i, (ox, oy, oz) in enumerate(_BERRY_OFFSETS):
-            rx, rz = _rotate_quarter(ox, oz, rot)
-            bx = cx + rx
-            by = yf + oy
-            bz = cz + rz
-            if (i & 1) == 0:
-                br_c, bg_c, bb_c = 0.92 * micro_var, 0.18 * micro_var, 0.30 * micro_var
-            else:
-                br_c, bg_c, bb_c = 0.98 * micro_var, 0.26 * micro_var, 0.36 * micro_var
-            _append_box(
-                mesh, bx - 0.06, by - 0.06, bz - 0.06, bx + 0.06, by + 0.06, bz + 0.06,
-                decor_uvs, br_c, bg_c, bb_c, sky,
-            )
+        for v0, v1, v2, v3, norm, shade in berry_quads:
+            idx = len(verts)
+            # rot에 따른 미세 높이 오프셋 변화
+            dy = 0.04 if ((rot + idx) & 1) else 0.0
+            verts.extend((
+                (v0[0], v0[1] + dy, v0[2]),
+                (v1[0], v1[1] + dy, v1[2]),
+                (v2[0], v2[1] + dy, v2[2]),
+                (v3[0], v3[1] + dy, v3[2]),
+            ))
+            norms.extend((norm,) * 4)
+            m_uvs.extend(decor_uvs)
+            s = shade * sky
+            col = (_clamp01(br_c * s), _clamp01(bg_c * s), _clamp01(bb_c * s), 1.0)
+            cols.extend((col,) * 4)
+            tris.append((idx, idx + 2, idx + 1))
+            tris.append((idx, idx + 3, idx + 2))
         return
 
-    # FLOWER_PATCH: 기저 잎 다발 + 3개 줄기(각 줄기·십자 꽃잎 2장·중앙 꽃술)
+    # FLOWER_PATCH: 기저 잎 다발(20정점·10삼각형) + 2개 선명한 입체 꽃봉오리 피라미드(24정점·8삼각형) = 총 44정점·18삼각형(-86.2%)
     primary_idx = h & 3
     accent_idx = ((h >> 2) + (1 if (h & 16) else 0)) & 3
     rot = (h >> 5) & 3
 
-    stem_r = 0.26 * lt_r * micro_var
-    stem_g = 0.56 * lt_g * micro_var
+    stem_r = 0.24 * lt_r * micro_var
+    stem_g = 0.58 * lt_g * micro_var
     stem_b = 0.24 * lt_b * micro_var
 
-    # 기저 잎 다발
+    # 1) 기저 잎·줄기 다발 (20정점, 10삼각형)
     _append_box(
-        mesh, cx - 0.28, yf, cz - 0.28, cx + 0.28, yf + 0.09, cz + 0.28,
+        mesh, cx - 0.26, yf, cz - 0.26, cx + 0.26, yf + 0.22, cz + 0.26,
         leaves_uvs, stem_r, stem_g, stem_b, sky,
     )
 
-    for idx_s, (ox, oz, sh) in enumerate(_FLOWER_STALKS):
-        rx, rz = _rotate_quarter(ox, oz, rot)
-        sx = cx + rx
-        sz = cz + rz
-        pal_idx = accent_idx if idx_s == 2 else primary_idx
-        (pr, pg, pb), (sr, sg, sb) = _FLOWER_PALETTES[pal_idx]
-
-        # 가느다란 줄기
-        _append_box(
-            mesh, sx - 0.032, yf, sz - 0.032, sx + 0.032, yf + sh, sz + 0.032,
-            leaves_uvs, stem_r, stem_g, stem_b, sky,
-        )
-        # 동서/남북 십자 꽃잎
-        _append_box(
-            mesh, sx - 0.13, yf + sh - 0.03, sz - 0.055, sx + 0.13, yf + sh + 0.04, sz + 0.055,
-            decor_uvs, pr * micro_var, pg * micro_var, pb * micro_var, sky,
-        )
-        _append_box(
-            mesh, sx - 0.055, yf + sh - 0.03, sz - 0.13, sx + 0.055, yf + sh + 0.04, sz + 0.13,
-            decor_uvs, pr * micro_var, pg * micro_var, pb * micro_var, sky,
-        )
-        # 중앙 꽃술 봉오리
-        _append_box(
-            mesh, sx - 0.048, yf + sh + 0.02, sz - 0.048, sx + 0.048, yf + sh + 0.07, sz + 0.048,
-            decor_uvs, sr * micro_var, sg * micro_var, sb * micro_var, sky,
-        )
+    # 2) 주 꽃송이 + 보조 꽃송이 피라미드 (각 12정점, 4삼각형)
+    (pr, pg, pb), _ = _FLOWER_PALETTES[primary_idx]
+    (ar, ag, ab), _ = _FLOWER_PALETTES[accent_idx]
+    rx0, rz0 = _rotate_quarter(-0.12, 0.10, rot)
+    rx1, rz1 = _rotate_quarter(0.14, -0.10, rot)
+    _append_pyramid(
+        mesh, cx + rx0, yf + 0.20, cz + rz0, 0.16, 0.28,
+        decor_uvs, pr * micro_var, pg * micro_var, pb * micro_var, sky,
+    )
+    _append_pyramid(
+        mesh, cx + rx1, yf + 0.18, cz + rz1, 0.13, 0.22,
+        decor_uvs, ar * micro_var, ag * micro_var, ab * micro_var, sky,
+    )

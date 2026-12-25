@@ -287,6 +287,9 @@ def cleanup_crop_on_support_break(
         sim.spawn_drop("wheat_seed", 1, dpos)
 
 
+_CROP_HYDRATION_REFRESH_SEC = 1.5
+
+
 def is_crop_hydrated(sim: SimulationEngine, x: int, y: int, z: int) -> bool:
     """작물 반경 4칸 이내 로드된 청크에 물 블록이 존재하는지 검사한다(미로드 청크 강제 생성 방지)."""
     get_loaded = sim.world.get_block_if_loaded
@@ -298,6 +301,19 @@ def is_crop_hydrated(sim: SimulationEngine, x: int, y: int, z: int) -> bool:
     return False
 
 
+def get_crop_hydrated(sim: SimulationEngine, crop: CropState, dt: float = 0.0) -> bool:
+    """작물 수분 상태를 주기(1.5초) 및 월드 편집 버전 기반으로 캐싱해 반환한다."""
+    world_ver = int(getattr(sim.world, "edit_version", 0))
+    timer = crop.hydration_timer - max(0.0, dt)
+    if crop.hydration_world_ver != world_ver or timer <= 0.0:
+        crop.hydrated = is_crop_hydrated(sim, crop.x, crop.y, crop.z)
+        crop.hydration_world_ver = world_ver
+        crop.hydration_timer = _CROP_HYDRATION_REFRESH_SEC
+    else:
+        crop.hydration_timer = timer
+    return crop.hydrated
+
+
 def update_crops(sim: SimulationEngine, dt: float) -> None:
     """작물 성장도 및 단계(성장 100.0에서 stage=3 보장)를 갱신한다."""
     safe_dt = _clamp_dt(dt)
@@ -305,12 +321,13 @@ def update_crops(sim: SimulationEngine, dt: float) -> None:
         return
     day_mult = 1.2 if sim.clock.phase == DayPhase.DAY else 1.0
     for crop in sim.crops.values():
+        hydrated = get_crop_hydrated(sim, crop, safe_dt)
         cur_growth = clamp(float(crop.growth), 0.0, 100.0) if _is_finite_real(crop.growth) else 0.0
         if cur_growth >= 100.0:
             crop.growth = 100.0
             crop.stage = 3
             continue
-        rate = 3.2 if is_crop_hydrated(sim, crop.x, crop.y, crop.z) else 1.4
+        rate = 3.2 if hydrated else 1.4
         crop.growth = min(100.0, cur_growth + rate * day_mult * safe_dt)
         crop.stage = 3 if crop.growth >= 100.0 else min(3, int(crop.growth // 33.4))
 
