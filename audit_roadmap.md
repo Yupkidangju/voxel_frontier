@@ -83,6 +83,17 @@
   2. `python3 -m compileall -q src tests packaging`, Ruby `YAML.safe_load_file` 2건, `git diff --check`, `--self-check`(빈 디렉터리 + 기존 `saves/` 디렉터리 각 `self-check OK: i18n=430 wavs=29 atlas=25110 bytes frozen=False`), `xvfb-run` 12프레임 스모크(`1,233,281` bytes, `1280×720` RGBA, `saves=False`, `stderr_bytes=0`). (PASS)
   3. GitHub Actions `51778087889` (`main`, 커밋 `2aa7d70`): `Headless Tests` `2m39s` / `Offscreen Smoke` `43s` / `Build Windows Desktop App` `1m13s` 전량 **`success`**, `VoxelFrontier.exe --self-check` 실측(`self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True`, `110` bytes 로그), `VoxelFrontier-v0.5.0-windows-x64.zip` (`71,636,147` bytes, 최상위 단일 폴더 `VoxelFrontier/`), Node.js 20 경고 `0`건. (PASS)
 
+### Turn 5 독립 감사 보완 (`docs/audit/audit_report_5.md`, `6afa1fa` — **`HOLD`** → 전량 수정 완료)
+- **이전 항목 재감사 결과 (`db86350`):** Turn 4 9건(`IMP-F011`~`F013`, `DBG-F011`~`F014`, `SEC-F006`, `XPF-F004`) 전량 **`Verified`**, Pass 3 보안 **0건(완전 통과)**.
+- [x] `DBG-F015` (`Major`, 게이트 차단): `WorldMap` 로드 전용 조회 헬퍼(`is_chunk_loaded_at`, `is_solid_if_loaded`, `is_water_if_loaded`, `get_water_surface_y_if_loaded`) 추가 및 `transport.py`, `bosses.py`, `entity_renderer.py`, `vfx.py` 언로드 청크 재생성 스래싱 차단.
+- [x] `DBG-F016` (`Major`, 게이트 차단): `bosses.py:_find_clear_boss_spawn()`으로 보스 실제 AABB(`half_w`, `height`) 기준 `collides_aabb()` 검증 및 충돌 자유 인근/수직 소환 위치 탐색 추가(기본 시드 `4242`·밀집 숲 3대 보스 비충돌·정상 이동 검증).
+- [x] `DBG-F017` (`Minor`): `entity_renderer.py`에서 `bob_offset`/`-bobber_dip`/`+hover_offset` 중복 가감 제거(시뮬레이션 위치 단일 기준 통일).
+- [x] `DBG-F018` (`Minor`): `entity_renderer.py:708`에서 `pl.get("knock_dir")` 우선 조회(레거시 `"knockback_dir"` 폴백)로 `EventKind.HIT` 방향성 피격 스파크 연결.
+- [x] `IMP-F014` (`Minor`) + Info 폴리시: `spec.md`/`designs.md`/`LESSONS_LEARNED.md`/`SECURITY.md` 잔여 수치·`nearest_reclaimable_vehicle` 시그니처 동기화, `shaders.py` `pow(max(..., 1e-5))` 방어, `.gitlab-ci.yml` 버전 정규식 점 이스케이프, `test_gfx_phys_tier1.py` Pillow 14 경고 16건 제거.
+- **Turn 5 수정 후 통과 게이트 (`[Unreleased]` 최종 실측)**:
+  1. `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider`: **`580 passed in 369.43s (0:06:09)`** (`0 failed, 0 skipped, 0 warnings`, `tests/test_turn5_audit_regressions.py` `8`건 포함). (PASS)
+  2. `python3 -m compileall -q src tests packaging`, Ruby `YAML.safe_load_file` 2건, `git diff --check`, `xvfb-run` 12프레임 스모크(`1,233,403` bytes, `1280×720` RGBA, `saves=False`, `stderr_bytes=0`). (PASS)
+
 ### Phase 5 후보 (추후 진행 예정)
 - [ ] 실기기 Windows에서 릴리스 ZIP(`VoxelFrontier.exe`) 실행·한글 폰트(`malgun.ttf`)·OpenAL 오디오·마우스 피킹 검증
 - [ ] `windows-latest` 러너의 GDI Generic OpenGL 1.1 제약 하에서 `.exe` 스모크 단계 실측 검증

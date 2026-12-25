@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from voxel_frontier.core.events import EventKind, GameEvent, make_event
 from voxel_frontier.core.math_utils import clamp, normalize_2d
-from voxel_frontier.core.types import BiomeId, BlockId, DayPhase, PhysicsCue, Vec3
+from voxel_frontier.core.types import BiomeId, BlockId, DayPhase, PhysicsCue, Vec3, WORLD_HEIGHT
 from voxel_frontier.data.catalog import (
     ENEMIES,
     EnemyDef,
@@ -344,6 +344,26 @@ def update_ambient_spawns(sim: SimulationEngine, dt: float) -> None:
     spawn_monster(sim, eid, wx, wz, is_raider=False)
 
 
+def _is_chunk_loaded(world: object, x: float, z: float) -> bool:
+    checker = getattr(world, "is_chunk_loaded_at", None)
+    if callable(checker):
+        return bool(checker(x, z))
+    return True
+
+
+def _loaded_solid_query(world: Any, blocked: set[tuple[int, int, int]]):
+    is_solid_fn = getattr(world, "is_solid_if_loaded", None) or world.is_solid
+    if not blocked:
+        return is_solid_fn
+
+    def _query(x: int, y: int, z: int) -> bool:
+        if (x, y, z) in blocked:
+            return True
+        return bool(is_solid_fn(x, y, z))
+
+    return _query
+
+
 def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> None:
     """일반·습격·보스 몬스터 AI, 질량 기반 넉백 감쇠, 개체군 이동 특성 및 충돌을 갱신한다."""
     safe_dt = _clamp_dt(dt)
@@ -352,7 +372,9 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
     dt = safe_dt
     p = sim.player
     blocked = sim._blocked_structure_cells()
-    is_solid = default_solid_query(sim.world, blocked)
+    is_solid = _loaded_solid_query(sim.world, blocked)
+    is_water_loaded = getattr(sim.world, "is_water_if_loaded", None) or sim.world.is_water
+    get_water_loaded = getattr(sim.world, "get_water_surface_y_if_loaded", None) or sim.world.get_water_surface_y
 
     for mob in list(sim.monsters):
         edef = ENEMIES[mob.enemy_id]
@@ -371,6 +393,8 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
             dist_p = math.inf
         if not (dist_p <= 52.0) and not mob.is_raider and not edef.is_boss:
             sim.monsters.remove(mob)
+            continue
+        if not _is_chunk_loaded(sim.world, mob.pos.x, mob.pos.z):
             continue
         if not _is_finite_vec3(mob.vel):
             mob.vel = Vec3(0.0, 0.0, 0.0)
@@ -480,8 +504,8 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
                 if is_solid(bx, by, bz):
                     floor_y = float(by + 1)
                     break
-                if sim.world.is_water(bx, by, bz):
-                    wy = sim.world.get_water_surface_y(bx, by, bz)
+                if is_water_loaded(bx, by, bz):
+                    wy = get_water_loaded(bx, by, bz)
                     floor_y = wy if wy is not None else float(by) + WATER_SURFACE_OFFSET
                     break
             if floor_y is not None:
@@ -569,7 +593,7 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
             mob.kb_vel_z = 0.0
         if res.landed and res.land_speed > 5.0 and motion_style == "heavy" and dist_p <= 24.0:
             smat = get_surface_material(
-                sim.world.get_block(
+                sim.world.get_block_if_loaded(
                     math.floor(mob.pos.x),
                     math.floor(mob.pos.y - 0.1),
                     math.floor(mob.pos.z),
@@ -600,20 +624,75 @@ def use_summon_item(sim: SimulationEngine, boss_id: str, events: list[GameEvent]
     summon_boss(sim, boss_id, events)
 
 
+def _find_clear_boss_spawn(
+    sim: SimulationEngine,
+    target_x: int,
+    target_z: int,
+    edef: EnemyDef,
+) -> Vec3:
+    """보스 실제 AABB(half_w, height)가 나뭇잎·지형·구조물과 겹치지 않는 소환 좌표를 탐색한다."""
+    half_w = min(0.95, max(0.36, edef.size[0] * 0.36))
+    height = float(edef.size[1])
+    max_spawn_y = float(WORLD_HEIGHT) - height - 0.5
+    blocked = sim._blocked_structure_cells()
+    is_solid = default_solid_query(sim.world, blocked)
+    _, _, motion_style = get_mob_physics(edef.enemy_id)
+
+    offsets: list[tuple[int, int]] = []
+    for dz in range(-6, 7):
+        for dx in range(-6, 7):
+            if dx * dx + dz * dz <= 36:
+                offsets.append((dx, dz))
+    offsets.sort(key=lambda pair: (pair[0] * pair[0] + pair[1] * pair[1], abs(pair[0]), abs(pair[1])))
+
+    # 1차: 평지 육지(dy=0) → 1블록 단차 육지(dy=1) → 수면/연안(dy=0,1) 순으로 충돌 자유 위치 탐색
+    for allow_water, dys in ((False, (0,)), (False, (1,)), (True, (0, 1))):
+        for dx, dz in offsets:
+            cx = target_x + dx
+            cz = target_z + dz
+            sy = sim.world.get_terrain_surface_y(cx, cz)
+            if not allow_water and sim.world.is_water(cx, sy, cz):
+                continue
+            for dy in dys:
+                cand_y = float(sy + dy) + 0.1
+                if cand_y > max_spawn_y:
+                    continue
+                cand = Vec3(cx + 0.5, cand_y, cz + 0.5)
+                if not collides_aabb(cand, half_w, height, is_solid):
+                    return cand
+
+    # 2차: 밀집 숲 수관이나 협곡에서 수직 여유 확보(부유 보스 포함)
+    max_dy = 12 if motion_style == "hover" else 10
+    for dx, dz in offsets:
+        cx = target_x + dx
+        cz = target_z + dz
+        sy = sim.world.get_terrain_surface_y(cx, cz)
+        for dy in range(2, max_dy + 1):
+            cand_y = float(sy + dy) + 0.1
+            if cand_y > max_spawn_y:
+                break
+            cand = Vec3(cx + 0.5, cand_y, cz + 0.5)
+            if not collides_aabb(cand, half_w, height, is_solid):
+                return cand
+
+    sy0 = sim.world.get_terrain_surface_y(target_x, target_z)
+    return Vec3(target_x + 0.5, min(max_spawn_y, float(sy0) + 0.1), target_z + 0.5)
+
+
 def summon_boss(sim: SimulationEngine, boss_id: str, events: list[GameEvent]) -> MonsterEntity | None:
-    """보스를 실제 지형 높이에 소환하고 고유 바이옴 소환 시 공명 보너스를 부여한다."""
+    """보스를 실제 AABB 충돌 검증을 통과한 지형 위치에 소환하고 고유 바이옴 소환 시 공명 보너스를 부여한다."""
     edef = ENEMIES.get(boss_id)
     if edef is None or not edef.is_boss:
         return None
     p = sim.player
     bx = int(round(p.pos.x + p.facing_x * 12.0))
     bz = int(round(p.pos.z + p.facing_z * 12.0))
-    sy = sim.world.get_terrain_surface_y(bx, bz)
+    spawn_pos = _find_clear_boss_spawn(sim, bx, bz, edef)
     sim._mob_seq += 1
     boss = MonsterEntity(
         entity_id=f"boss_{sim._mob_seq}",
         enemy_id=boss_id,
-        pos=Vec3(bx + 0.5, float(sy) + 0.1, bz + 0.5),
+        pos=spawn_pos,
         hp=float(edef.max_hp),
         max_hp=float(edef.max_hp),
         boss_phase=1,
@@ -1335,7 +1414,7 @@ def update_drops(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> N
         return
     dt = safe_dt
     p = sim.player
-    is_solid = default_solid_query(sim.world, sim._blocked_structure_cells())
+    is_solid = _loaded_solid_query(sim.world, sim._blocked_structure_cells())
     for drop in list(sim.drops):
         if not _is_finite_real(drop.ttl) or not _is_finite_vec3(drop.pos):
             sim.drops.remove(drop)
@@ -1372,6 +1451,9 @@ def update_drops(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> N
             drop.pos.x += drop.vel.x * dt
             drop.pos.y += drop.vel.y * dt
             drop.pos.z += drop.vel.z * dt
+            continue
+
+        if not _is_chunk_loaded(sim.world, drop.pos.x, drop.pos.z):
             continue
 
         submersion, water_top = compute_submersion(drop.pos, DROP_HEIGHT, sim.world)
@@ -1415,7 +1497,7 @@ def update_drops(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> N
                 drop.vel.z = -pre_vz * 0.35
             if res.landed and res.land_speed >= DROP_MIN_BOUNCE_VY:
                 smat = get_surface_material(
-                    sim.world.get_block(
+                    sim.world.get_block_if_loaded(
                         math.floor(drop.pos.x),
                         math.floor(drop.pos.y - 0.05),
                         math.floor(drop.pos.z),
@@ -1444,7 +1526,7 @@ def update_drops(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> N
                 drop.on_ground = True
                 drop.vel.y = 0.0
                 smat = get_surface_material(
-                    sim.world.get_block(
+                    sim.world.get_block_if_loaded(
                         math.floor(drop.pos.x),
                         math.floor(drop.pos.y - 0.05),
                         math.floor(drop.pos.z),

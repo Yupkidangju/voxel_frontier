@@ -1,8 +1,8 @@
 # 복셀 프론티어 (Voxel Frontier) — 교훈 및 엔지니어링 회고 (`LESSONS_LEARNED.md`)
 
-> 문서 버전: `0.5.0` (`[Unreleased]` 그래픽·물리 업그레이드 및 Turn 4 감사 보완 반영) | 기준 문서: `spec.md`, `DESIGN_DECISIONS.md`, `CHANGELOG.md`
+> 문서 버전: `0.5.0` (`[Unreleased]` 그래픽·물리 업그레이드 및 Turn 4~5 감사 보완 반영) | 기준 문서: `spec.md`, `DESIGN_DECISIONS.md`, `CHANGELOG.md`
 
-본 문서는 Phase 1~4 개발, Turn 1~4 독립 감사(`docs/audit/audit_report_1.md`~`audit_report_4.md`), Windows PyInstaller 패키징(`c799600`), `v0.5.0` 유기적 연결성·완성도 업그레이드(M1~M5 + E2E + Final F22), 그리고 `[Unreleased]` 그래픽·물리 표현 업그레이드(G1~G5 + E2E `gfx-phys-v1` + Final `F18`) 및 Turn 4 감사 보완 과정에서 실제로 발견·해결한 핵심 엔지니어링 교훈을 정리합니다.
+본 문서는 Phase 1~4 개발, Turn 1~5 독립 감사(`docs/audit/audit_report_1.md`~`audit_report_5.md`), Windows PyInstaller 패키징(`c799600`), `v0.5.0` 유기적 연결성·완성도 업그레이드(M1~M5 + E2E + Final F22), 그리고 `[Unreleased]` 그래픽·물리 표현 업그레이드(G1~G5 + E2E `gfx-phys-v1` + Final `F18`) 및 Turn 4~5 감사 보완 과정에서 실제로 발견·해결한 핵심 엔지니어링 교훈을 정리합니다.
 
 ---
 
@@ -16,7 +16,7 @@
 ## 2. 대형 도메인 모듈 분해와 비순환 DAG
 - **문제**: `game/simulation.py`가 `1,761` LOC까지 비대해지며 농사·방어·탈것·보스·유적·직렬화가 한 파일에 강결합되어 변경 영향 범위 추적이 어려웠습니다.
 - **교훈**:
-  - 도메인 경계(`persistence.py`, `landmarks.py`, `lifestyle.py`, `defense.py`, `transport.py`, `bosses.py`, `milestones.py`)로 순수 함수/헬퍼를 분리하고, `if TYPE_CHECKING:` 타입 참조로 순환 import 없는 DAG를 유지했습니다(`v0.5.0` 기준 `simulation.py` `1,761 → 888` LOC, `-49.6%`; 이후 G2 운동학/`PhysicsCue` 및 F18 Tier 5 경계 강화 추가 후 `1,391` LOC로 여전히 비순환 DAG 유지).
+  - 도메인 경계(`persistence.py`, `landmarks.py`, `lifestyle.py`, `defense.py`, `transport.py`, `bosses.py`, `milestones.py`)로 순수 함수/헬퍼를 분리하고, `if TYPE_CHECKING:` 타입 참조로 순환 import 없는 DAG를 유지했습니다(`v0.5.0` 기준 `simulation.py` `1,761 → 888` LOC, `-49.6%`; 이후 G2 운동학/`PhysicsCue`, F18 Tier 5 강화 및 Turn 4 보완 후 `1,403` LOC로 여전히 비순환 DAG 유지).
   - UI/렌더러가 내부 상태를 직접 뒤지지 않도록 `UpgradeInfo`, `InteractPrompt`, `BossStatus`, `MilestoneStatus` 등 읽기 전용 프레젠테이션 쿼리 헬퍼를 계약화하면 헤드리스 테스트와 UI 연동이 모두 단순해집니다.
 
 ## 3. 경계 조건 · 부동소수점 · Python `bool` 함정

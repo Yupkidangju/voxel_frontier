@@ -610,7 +610,7 @@ def test_g4_detailed_vehicles_oriented_projectiles_and_dynamic_contact_shadows()
         assert len(list(er.vehicle_nodes["v_boat"].iter_descendants())) >= 8
         assert abs(er.vehicle_nodes["v_cart"].rotation_x) > 1.0
         assert abs(er.vehicle_nodes["v_cart"].rotation_z) > 1.0
-        assert er.vehicle_nodes["v_boat"].position.y == pytest.approx(float(sy) + 0.12)
+        assert er.vehicle_nodes["v_boat"].position.y == pytest.approx(boat.pos.y)
 
         assert abs(er.proj_nodes["p_arrow"].rotation_y) > 1.0
         assert abs(er.proj_nodes["p_arrow"].rotation_x) > 1.0

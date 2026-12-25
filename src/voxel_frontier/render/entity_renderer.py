@@ -219,7 +219,7 @@ def _item_label(item_id: Any) -> str:
 
 
 def _find_ground_y_below(world: Any, x: float, y: float, z: float, max_drop: int = 12) -> float:
-    """엔티티 하단의 가장 가까운 고체 지면(또는 수면) 높이를 안전하게 탐색한다."""
+    """엔티티 하단의 가장 가까운 고체 지면(또는 수면) 높이를 안전하게 탐색한다(언로드 청크 생성 없음)."""
     wx = _world_coord_opt(x)
     wy = _world_coord_opt(y)
     wz = _world_coord_opt(z)
@@ -228,7 +228,14 @@ def _find_ground_y_below(world: Any, x: float, y: float, z: float, max_drop: int
     md = _safe_int(max_drop, 12, 0, 128)
     if world is None:
         return wy
-    is_solid = getattr(world, "is_solid", None)
+    is_loaded = getattr(world, "is_chunk_loaded_at", None)
+    if callable(is_loaded):
+        try:
+            if not is_loaded(wx, wz):
+                return wy - float(max(md, 12))
+        except Exception:  # noqa: BLE001
+            return wy - float(max(md, 12))
+    is_solid = getattr(world, "is_solid_if_loaded", None) or getattr(world, "is_solid", None)
     if not callable(is_solid):
         return wy
     bx = math.floor(wx)
@@ -241,7 +248,7 @@ def _find_ground_y_below(world: Any, x: float, y: float, z: float, max_drop: int
                 return float(by + 1)
         except Exception:  # noqa: BLE001
             break
-    get_water = getattr(world, "get_water_surface_y", None)
+    get_water = getattr(world, "get_water_surface_y_if_loaded", None) or getattr(world, "get_water_surface_y", None)
     if callable(get_water):
         try:
             water_y = _world_coord_opt(get_water(bx, start_y, bz))
@@ -701,7 +708,7 @@ class EntityRenderer:
                 pos = _safe_pos(pl.get("pos"), hero_pos)
                 dmg = pl.get("damage", 0)
                 is_crit = bool(pl.get("is_crit", False))
-                kb_dir = pl.get("knockback_dir")
+                kb_dir = pl.get("knock_dir") if pl.get("knock_dir") is not None else pl.get("knockback_dir")
                 cnt = vfx.scale_count(8 if is_crit else 6, quality)
                 if isinstance(kb_dir, (list, tuple)) and len(kb_dir) >= 2:
                     kx = _safe_float(kb_dir[0], 0.0, -10.0, 10.0)
@@ -1549,11 +1556,10 @@ class EntityRenderer:
                 vx_p = float(veh.pos.x)
                 vy_p = float(veh.pos.y)
                 vz_p = float(veh.pos.z)
-                bob_off = _safe_float(getattr(veh, "bob_offset", 0.0), 0.0, -1.0, 1.0)
-                ent.position = (vx_p, vy_p + bob_off, vz_p)
+                ent.position = (vx_p, vy_p, vz_p)
                 v_gy = _find_ground_y_below(world, vx_p, vy_p, vz_p)
                 v_rad = 0.85 if vkind == "minecart" else 1.05
-                _update_world_shadow(vsh, vx_p, vy_p + bob_off, vz_p, v_gy, base_radius=v_rad, base_alpha=155)
+                _update_world_shadow(vsh, vx_p, vy_p, vz_p, v_gy, base_radius=v_rad, base_alpha=155)
             else:
                 ent.enabled = False
                 vsh.enabled = False
@@ -1587,13 +1593,7 @@ class EntityRenderer:
         if f_active and f_phase != "idle" and _is_finite_vec3(bp):
             bpx, bpy, bpz = float(bp.x), float(bp.y), float(bp.z)
             self.bobber.enabled = True
-            bob_dip = _safe_float(getattr(fishing, "bobber_dip", 0.0), 0.0, -1.0, 1.0)
-            bob = (
-                0.22 * math.sin(self._walk_phase * 2.5 + play_t * 12.0)
-                if f_phase == "bite"
-                else 0.04 * math.sin(play_t * 3.0)
-            )
-            by = bpy + bob - bob_dip
+            by = bpy
             self.bobber.position = (bpx, by, bpz)
             self.bobber.color = color.rgb32(250, 204, 21) if f_phase == "bite" else color.rgb32(239, 68, 68)
 
@@ -1705,17 +1705,16 @@ class EntityRenderer:
             mx = 0.0
             my = 0.0
             mz = 0.0
-            hover_off = _safe_float(getattr(mob, "hover_offset", 0.0), 0.0, -1.5, 2.5)
             pos_valid = _is_finite_vec3(getattr(mob, "pos", None))
             if pos_valid:
                 ent.enabled = True
                 mx, my, mz = float(mob.pos.x), float(mob.pos.y), float(mob.pos.z)
-                ent.position = (mx, my + hover_off, mz)
+                ent.position = (mx, my, mz)
                 mob_gy = _find_ground_y_below(world, mx, my, mz)
                 _update_world_shadow(
                     msh,
                     mx,
-                    my + hover_off,
+                    my,
                     mz,
                     mob_gy,
                     base_radius=mob_rad,

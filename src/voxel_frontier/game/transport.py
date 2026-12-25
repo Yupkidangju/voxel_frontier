@@ -113,11 +113,19 @@ def _find_rail_y(sim: SimulationEngine, bx: int, by: int, bz: int) -> int | None
     return None
 
 
+def _is_chunk_loaded(world: object, x: float, z: float) -> bool:
+    checker = getattr(world, "is_chunk_loaded_at", None)
+    if callable(checker):
+        return bool(checker(x, z))
+    return True
+
+
 def _find_water_y(sim: SimulationEngine, bx: int, cur_y: float, bz: int) -> int | None:
     wy = math.floor(cur_y - 0.1)
-    if sim.world.is_water(bx, wy, bz):
+    is_water_fn = getattr(sim.world, "is_water_if_loaded", None) or sim.world.is_water
+    if is_water_fn(bx, wy, bz):
         return wy
-    if sim.world.is_water(bx, wy - 1, bz):
+    if is_water_fn(bx, wy - 1, bz):
         return wy - 1
     return None
 
@@ -395,7 +403,8 @@ def _step_rowboat(
             vx = 0.0
             vz = 0.0
 
-    surf_y = sim.world.get_water_surface_y(math.floor(veh.pos.x), active_wy, math.floor(veh.pos.z))
+    get_water_surf = getattr(sim.world, "get_water_surface_y_if_loaded", None) or sim.world.get_water_surface_y
+    surf_y = get_water_surf(math.floor(veh.pos.x), active_wy, math.floor(veh.pos.z))
     if surf_y is None:
         surf_y = float(active_wy) + WATER_SURFACE_OFFSET
     play_t = _finite_or(getattr(sim, "play_seconds", 0.0), 0.0)
@@ -661,6 +670,8 @@ def update_vehicles(sim: SimulationEngine, dt: float) -> None:
     riding_id = sim.player.riding_vehicle_id
     for veh in list(sim.vehicles.values()):
         if veh.vehicle_id == riding_id:
+            continue
+        if _is_valid_vehicle_pos(veh.pos) and not _is_chunk_loaded(sim.world, veh.pos.x, veh.pos.z):
             continue
         if veh.kind == "minecart":
             _step_minecart(sim, veh, safe_dt, 0.0, 0.0, has_input=False)

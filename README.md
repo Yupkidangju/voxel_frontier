@@ -82,7 +82,7 @@ python3 -m pip wheel --no-deps -w dist .
 - [designs.md](designs.md) — UI/UX, 화면 흐름, 토큰, CTA, 34종 `EventKind` 매핑
 - [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) — 핵심 기술 의사결정 기록 (ADR-001~012)
 - [BUILD_GUIDE.md](BUILD_GUIDE.md) — 설치, 실행, `--no-save`, `--self-check`, 패키징, Windows/GitLab CI/CD 가이드
-- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, Turn 1~4 감사 보완, `v0.5.0` 배포 및 `[Unreleased]` 그래픽·물리 업그레이드
+- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, Turn 1~5 감사 보완, `v0.5.0` 배포 및 `[Unreleased]` 그래픽·물리 업그레이드
 - [CHANGELOG.md](CHANGELOG.md) — 상세 변경 이력 (`[Unreleased]` 및 `[0.5.0]`~`[0.1.0]`)
 - [IMPLEMENTATION_SUMMARY.md](IMPLEMENTATION_SUMMARY.md) — 구현 요약 및 검증 증거
 - [LESSONS_LEARNED.md](LESSONS_LEARNED.md) — 엔지니어링 회고 및 교훈
@@ -91,3 +91,4 @@ python3 -m pip wheel --no-deps -w dist .
 - [docs/audit/audit_report_2.md](docs/audit/audit_report_2.md) — Turn 2 재감사 리포트 (`PASS`)
 - [docs/audit/audit_report_3.md](docs/audit/audit_report_3.md) — Turn 3 독립 감사 리포트 (`HOLD` — Windows 릴리스 파이프라인 보완)
 - [docs/audit/audit_report_4.md](docs/audit/audit_report_4.md) — Turn 4 독립 감사 리포트 (`HOLD` — M1~M5/Turn 4 보완 완료)
+- [docs/audit/audit_report_5.md](docs/audit/audit_report_5.md) — Turn 5 독립 감사 리포트 (`HOLD` — 그래픽·물리 Turn 5 보완 완료)

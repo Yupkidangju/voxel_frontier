@@ -5,6 +5,7 @@ Spec: spec.md §10, §12
 
 from __future__ import annotations
 
+import math
 import re
 
 from voxel_frontier.core.math_utils import floor_div_mod
@@ -240,30 +241,39 @@ class WorldMap:
         elif lz == CHUNK_SIZE - 1 and (cx, cz + 1) in self.chunks:
             self.chunks[(cx, cz + 1)].dirty = True
 
+    def is_chunk_loaded_at(self, x: int | float, z: int | float) -> bool:
+        """좌표 (x, z)가 속한 청크가 현재 메모리에 로드되어 있는지 반환한다(청크 생성 없음)."""
+        if isinstance(x, bool) or isinstance(z, bool):
+            return False
+        if not isinstance(x, (int, float)) or not isinstance(z, (int, float)):
+            return False
+        try:
+            fx = float(x)
+            fz = float(z)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if not (math.isfinite(fx) and math.isfinite(fz)):
+            return False
+        if abs(fx) > _MAX_WORLD_COORD or abs(fz) > _MAX_WORLD_COORD:
+            return False
+        cx, _ = floor_div_mod(math.floor(fx), CHUNK_SIZE)
+        cz, _ = floor_div_mod(math.floor(fz), CHUNK_SIZE)
+        return (cx, cz) in self.chunks
+
     def is_solid(self, x: int, y: int, z: int) -> bool:
         return BLOCKS[self.get_block(x, y, z)].solid
+
+    def is_solid_if_loaded(self, x: int, y: int, z: int) -> bool:
+        return BLOCKS[self.get_block_if_loaded(x, y, z)].solid
 
     def is_water(self, x: int, y: int, z: int) -> bool:
         return self.get_block(x, y, z) == BlockId.WATER
 
-    def get_water_surface_y(self, wx: int, wy: int, wz: int) -> float | None:
-        """주어진 복셀 좌표 (wx, wy, wz)의 수면 높이(y + 0.84)를 반환한다.
+    def is_water_if_loaded(self, x: int, y: int, z: int) -> bool:
+        return self.get_block_if_loaded(x, y, z) == BlockId.WATER
 
-        - wy가 월드 범위 [0, WORLD_HEIGHT) 밖이면 None 반환.
-        - (wx, wy, wz)가 WATER이면 연속된 WATER 기둥 최상단까지 위로 스캔해 top_y + 0.84 반환.
-        - (wx, wy, wz)가 AIR이면 연속된 AIR를 따라 아래로 스캔하여 첫 비공기 블록이 WATER이면
-          y + 0.84, 그 외(고체/장식 등)이면 None 반환.
-        - 그 외(고체/비물 블록 내부)이면 None 반환.
-        """
-        if any(isinstance(v, bool) or not isinstance(v, int) for v in (wx, wy, wz)):
-            return None
-        if wy < 0 or wy >= WORLD_HEIGHT or abs(wx) > _MAX_WORLD_COORD or abs(wz) > _MAX_WORLD_COORD:
-            return None
-        cx, lx = floor_div_mod(wx, CHUNK_SIZE)
-        cz, lz = floor_div_mod(wz, CHUNK_SIZE)
-        chunk = self.ensure_chunk(cx, cz)
+    def _water_surface_y_in_chunk(self, chunk: Chunk, lx: int, wy: int, lz: int) -> float | None:
         start_bid = chunk.get(lx, wy, lz)
-
         if start_bid == BlockId.WATER:
             top_y = wy
             while top_y + 1 < WORLD_HEIGHT and chunk.get(lx, top_y + 1, lz) == BlockId.WATER:
@@ -282,6 +292,37 @@ class WorldMap:
             return None
 
         return None
+
+    def get_water_surface_y(self, wx: int, wy: int, wz: int) -> float | None:
+        """주어진 복셀 좌표 (wx, wy, wz)의 수면 높이(y + 0.84)를 반환한다.
+
+        - wy가 월드 범위 [0, WORLD_HEIGHT) 밖이면 None 반환.
+        - (wx, wy, wz)가 WATER이면 연속된 WATER 기둥 최상단까지 위로 스캔해 top_y + 0.84 반환.
+        - (wx, wy, wz)가 AIR이면 연속된 AIR를 따라 아래로 스캔하여 첫 비공기 블록이 WATER이면
+          y + 0.84, 그 외(고체/장식 등)이면 None 반환.
+        - 그 외(고체/비물 블록 내부)이면 None 반환.
+        """
+        if any(isinstance(v, bool) or not isinstance(v, int) for v in (wx, wy, wz)):
+            return None
+        if wy < 0 or wy >= WORLD_HEIGHT or abs(wx) > _MAX_WORLD_COORD or abs(wz) > _MAX_WORLD_COORD:
+            return None
+        cx, lx = floor_div_mod(wx, CHUNK_SIZE)
+        cz, lz = floor_div_mod(wz, CHUNK_SIZE)
+        chunk = self.ensure_chunk(cx, cz)
+        return self._water_surface_y_in_chunk(chunk, lx, wy, lz)
+
+    def get_water_surface_y_if_loaded(self, wx: int, wy: int, wz: int) -> float | None:
+        """로드된 청크에 한해 주어진 복셀 좌표 (wx, wy, wz)의 수면 높이(y + 0.84)를 반환한다."""
+        if any(isinstance(v, bool) or not isinstance(v, int) for v in (wx, wy, wz)):
+            return None
+        if wy < 0 or wy >= WORLD_HEIGHT or abs(wx) > _MAX_WORLD_COORD or abs(wz) > _MAX_WORLD_COORD:
+            return None
+        cx, lx = floor_div_mod(wx, CHUNK_SIZE)
+        cz, lz = floor_div_mod(wz, CHUNK_SIZE)
+        chunk = self.chunks.get((cx, cz))
+        if chunk is None:
+            return None
+        return self._water_surface_y_in_chunk(chunk, lx, wy, lz)
 
     def get_biome(self, x: int, z: int) -> BiomeId:
         return self.generator.sample_biome(x, z)

@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 구현 요약 (`IMPLEMENTATION_SUMMARY.md`)
 
-> 문서 버전: `0.5.0` (`[Unreleased]` 그래픽·물리 업그레이드 및 Turn 4 감사 보완 반영) | 최신 동기화: `2026-12-25` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/audit/audit_report_1.md`~`audit_report_4.md`, `SECURITY.md`
+> 문서 버전: `0.5.0` (`[Unreleased]` 그래픽·물리 업그레이드 및 Turn 4~5 감사 보완 반영) | 최신 동기화: `2026-12-25` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/audit/audit_report_1.md`~`audit_report_5.md`, `SECURITY.md`
 
 ## 1. 전체 런타임 흐름
 1. `python3 -m voxel_frontier` (또는 설치형 `voxel-frontier`, Windows 번들 `VoxelFrontier/VoxelFrontier.exe` → `packaging/pyinstaller_entry.py`) → `voxel_frontier.app.main()` 실행
@@ -12,7 +12,7 @@
 7. 매 프레임 직교 마우스 레이캐스트(`compute_ortho_ray_origin`) → `F` 입력 시 `step()` 직전 예비 시설 탭(`pending_station_tab`) 확보(`X` 키 입력 시 `reclaim_nearest_vehicle()`로 반경 `6.0` 탈것 회수) 후 `SimulationEngine.step(dt, InputState)` 실행 → `consume_physics_cues()` 드레인(틱당 상한 `64`) → `entity_renderer.handle_events()` / `entity_renderer.handle_physics_cues(cues, world=sim.world)` & `app._dispatch_events()`(`34`종 `EventKind` 전수 처리, 거리 감쇠 오디오, 방향성 트라우마 쉐이크, 원거리 억제) & `app._handle_physics_cues()`(착지 딥·기존 `29` WAV 감쇠 재사용) → `step()` 이후 `_station_tab_from_events(events)` 우선 적용 → 동적 앰비언트 전환(`active_ambient_track()`) → `world_renderer.sync(sim)` / `entity_renderer.sync(sim, dt, tb, pb)` / `_update_camera(dt)` / `hud.update_hud(sim, dt)`(방사형 비네트 및 탈것 `[X] 회수` 힌트 포함) → `not no_save` 시 `60s` 자동 저장
 8. `return_to_title()` 시 저장 시도(실패 사유는 로그만 기록, 토스트는 원문 비노출 안내), `stop_ambient()`, 입력/카메라/FX/승리 플래그 초기화, `clear_transient_state()`(비네트 초기화 포함, 그래픽 품질 설정 유지) 선행 호출
 
-## 2. `src/voxel_frontier/` 아키텍처 및 실측 LOC (`42` `.py` 파일 / `ko.json` 포함 `43`, `22,403` LOC)
+## 2. `src/voxel_frontier/` 아키텍처 및 실측 LOC (`42` `.py` 파일 / `ko.json` 포함 `43`, `22,540` LOC)
 
 | 패키지 | 파일 수 | 패키지 LOC | 주요 모듈 및 책임 (`파일: LOC`) |
 |---|---:|---:|---|
@@ -20,10 +20,10 @@
 | `audio` | 2 | 565 | `__init__.py` (`1`), `synth.py` (`564`: `SYNTH_VERSION=2`, 6 앰비언트 + 23 SFX = `29` WAV, 심볼릭 링크 거부) |
 | `core` | 5 | 609 | `__init__.py` (`1`), `config.py` (`47`), `events.py` (`64`: `EventKind` 34종), `math_utils.py` (`169`: 정수 `divmod`·`normalize_2d` 유한 방어 포함), `types.py` (`328`: `CURRENT_SCHEMA_VERSION=3`, `MAX_DAY_NUMBER=1_000_000`, `PhysicsCue`, `SurfaceMaterial`) |
 | `data` | 2 | 735 | `__init__.py` (`1`), `catalog.py` (`734`: 21 블록/20 구조물/79 아이템/57 레시피/8 적/3 스킬/4 바이옴/8 마일스톤/`UPGRADE_COSTS`/`SURFACE_MATERIALS`/`MOB_PHYSICS`, `_LANG_RE` `\A...\Z`) + `i18n/ko.json` (`430`키) |
-| `game` | 15 | 6,919 | `__init__.py` (`1`), `bosses.py` (`1,464`), `combat.py` (`123`), `crafting.py` (`170`), `day_night.py` (`181`), `defense.py` (`298`), `entities.py` (`355`: 비직렬화 운동학 필드 포함), `inventory.py` (`307`), `landmarks.py` (`222`), `lifestyle.py` (`557`: `get_block_if_loaded` 수분 검사), `milestones.py` (`91`), `persistence.py` (`653`), `save_store.py` (`354`: `saves_root` 심볼릭 링크 거부 포함), `simulation.py` (`1,403`: `PhysicsCue` 큐·운동학 이동/부력·모달 전환 틱 사망 가드·부활 청크 선로드·헬퍼 14종), `transport.py` (`740`: `nearest_reclaimable_vehicle` 포함) |
-| `render` | 10 | 9,856 | `__init__.py` (`1`), `atlas.py` (`839`: `ATLAS_VERSION=3` `32×32×2` + 순수 PIL 그림자/비네트 + 심볼릭 링크 거부), `audio_player.py` (`217`), `entity_renderer.py` (`1,914`: 다관절 모델/그림자/품질/`handle_physics_cues`), `hud.py` (`2,387`: 방사형 비네트/`reset_screen_fx`/Pause 품질 토글/탈것 `[X] 회수` 프롬프트/적대적 입력 방어), `mesh_builders.py` (`841`, 신규: 절차적 다관절/링/슬래시/탈것/투사체 메시), `shaders.py` (`762`, 신규: 인라인 GLSL 130 지형·수면 셰이더 + 값 타입 허용 목록·폴백 헬퍼), `ui_theme.py` (`127`: 비네트 RGB 토큰·방어적 `rgba_with_alpha`), `vfx.py` (`1,253`, 신규: 바운스 3D 파편·슬래시·충격파·예고 링·현수선 낚싯줄·채굴 균열), `world_renderer.py` (`1,515`: 선형 안개·2차 감쇠 점광원·셰이더 동기화·살아있는 구조물·언로드 작물 수분 평가 차단·바이옴 입자·구름·품질 토글) |
-| `world` | 5 | 1,913 | `__init__.py` (`1`), `chunk.py` (`310`: `sanitize_world_deltas`·`get_water_surface_y` 좌표 상한 포함), `generator.py` (`219`), `mesher.py` (`764`: 하늘/수관 그림자·바이옴 틴트·수심/해안·자발광·식생·LUT 최적화), `physics.py` (`619`: `CollisionResult`·서브스테핑·계단 스텝업·`compute_submersion`·`sample_water_wave`·`OverflowError` 방어) |
-| **합계** | **42** | **22,403** | *(`v0.5.0` `76e338d`: `39` `.py`, `12,730` LOC / `v0.4.0` `c799600`: `32` `.py`, `7,062` LOC)* |
+| `game` | 15 | 7,012 | `__init__.py` (`1`), `bosses.py` (`1,546`: 보스 AABB 안전 소환·언로드 청크 휴면 포함), `combat.py` (`123`), `crafting.py` (`170`), `day_night.py` (`181`), `defense.py` (`298`), `entities.py` (`355`: 비직렬화 운동학 필드 포함), `inventory.py` (`307`), `landmarks.py` (`222`), `lifestyle.py` (`557`: `get_block_if_loaded` 수분 검사), `milestones.py` (`91`), `persistence.py` (`653`), `save_store.py` (`354`: `saves_root` 심볼릭 링크 거부 포함), `simulation.py` (`1,403`: `PhysicsCue` 큐·운동학 이동/부력·모달 전환 틱 사망 가드·부활 청크 선로드·헬퍼 14종), `transport.py` (`751`: `nearest_reclaimable_vehicle`·언로드 탈것 휴면 포함) |
+| `render` | 10 | 9,859 | `__init__.py` (`1`), `atlas.py` (`839`: `ATLAS_VERSION=3` `32×32×2` + 순수 PIL 그림자/비네트 + 심볼릭 링크 거부), `audio_player.py` (`217`), `entity_renderer.py` (`1,913`: 다관절 모델/언로드 안전 그림자/단일 수직 오프셋/`knock_dir` 방향성 스파크/품질/`handle_physics_cues`), `hud.py` (`2,387`: 방사형 비네트/`reset_screen_fx`/Pause 품질 토글/탈것 `[X] 회수` 프롬프트/적대적 입력 방어), `mesh_builders.py` (`841`, 신규: 절차적 다관절/링/슬래시/탈것/투사체 메시), `shaders.py` (`762`, 신규: 인라인 GLSL 130 지형·수면 셰이더 + `pow(..., 1e-5)`·값 타입 허용 목록·폴백 헬퍼), `ui_theme.py` (`127`: 비네트 RGB 토큰·방어적 `rgba_with_alpha`), `vfx.py` (`1,257`, 신규: 로드 전용 충돌 바운스 3D 파편·슬래시·충격파·예고 링·현수선 낚싯줄·채굴 균열), `world_renderer.py` (`1,515`: 선형 안개·2차 감쇠 점광원·셰이더 동기화·살아있는 구조물·언로드 작물 수분 평가 차단·바이옴 입자·구름·품질 토글) |
+| `world` | 5 | 1,954 | `__init__.py` (`1`), `chunk.py` (`351`: `sanitize_world_deltas`·`get_water_surface_y`·`is_chunk_loaded_at`/`is_solid_if_loaded`/`is_water_if_loaded`/`get_water_surface_y_if_loaded`), `generator.py` (`219`), `mesher.py` (`764`: 하늘/수관 그림자·바이옴 틴트·수심/해안·자발광·식생·LUT 최적화), `physics.py` (`619`: `CollisionResult`·서브스테핑·계단 스텝업·`compute_submersion`·`sample_water_wave`·`OverflowError` 방어) |
+| **합계** | **42** | **22,540** | *(`v0.5.0` `76e338d`: `39` `.py`, `12,730` LOC / `v0.4.0` `c799600`: `32` `.py`, `7,062` LOC)* |
 
 ## 3. 완료된 마일스톤 및 감사 이력
 
@@ -48,29 +48,23 @@
 | **G5** 카메라·비네트·품질 토글·D3D 문서 | `[Unreleased]` | 스프링 카메라/룩어헤드/부드러운 FOV/대시 킥/착지 딥/방향성 트라우마 쉐이크, `PhysicsCue` 브리지, HUD 방사형 비네트·Pause `그래픽 품질` 토글, 적대적 입력·빈 인스턴스 방어, D3D 10종 동기화 | `test_g5`: `20/20`, A7 `6/6` |
 | **E2E (`gfx-phys-v1`)** 그래픽·물리 티어 1~4 | `[Unreleased]` | `tests/e2e/test_gfx_phys_tier{1..4}.py` `94` 수집 항목(Tier 1 `46`, Tier 2 `32`, Tier 3 `10`, Tier 4 `6`) | **`94/94 PASS`** |
 | **Final (`F18`)** Phase 1~2 Tier 5 강화 | `[Unreleased]` | `physics.py` `10**400` `OverflowError`, `world_delta.json` 정제, 오염 탈것·이중 NaN·`NaN` HP/0 HP 재생·수영/대시 리셋·`app`/`hud`/`shaders`/`world_renderer` 경계 방어 + `test_gfx_phys_tier5_hardening.py`(`13`) | **`565/565 PASS`** |
-| **Turn 4 감사 보완** | `[Unreleased]` (`1374a58` 후속) | `audit_report_4.md`(`HOLD`): `IMP-F011`+`XPF-F004`(`X` 키 탈것 회수·HUD `[X] 회수`), `DBG-F011`(원거리 작물 청크 스래싱 차단), `DBG-F012`(상호작용 모달 동시 틱 사망 우회 차단), `DBG-F013`(부활 청크 선로드), `DBG-F014`(`--self-check` 기존 `saves/` 보존·`--smoke-frames=N`/`devnull`·`.gitlab-ci.yml` 패리티), `SEC-F006`(캐시/세이브 심링크 거부·`SECURITY.md`), `IMP-F013`(`ko.json` `430`키 전수 외부화), `IMP-F012`(문서 동기화) + `test_turn4_audit_regressions.py`(`7`) | **`572/572 PASS`** |
+| **Turn 4 감사 보완** | `2aa7d70` / `db86350` | `audit_report_4.md`(`HOLD`): 9/9 전량 수정 및 Turn 5 재감사 **`Verified`** (`IMP-F011`+`XPF-F004`, `DBG-F011`~`F014`, `SEC-F006`, `IMP-F012`~`F013`) + `test_turn4_audit_regressions.py`(`7`) | **`572/572 PASS`** |
+| **Turn 5 감사 보완** | `[Unreleased]` (`6afa1fa` 후속) | `audit_report_5.md`(`HOLD`): `DBG-F015`(원거리 탈것·드랍·보스·그림자·파티클 언로드 청크 스래싱 차단), `DBG-F016`(보스 AABB 비충돌 소환 탐색), `DBG-F017`(`bobber_dip`/`hover_offset`/`bob_offset` 단일 기준), `DBG-F018`(`knock_dir` 방향성 스파크 연결), `IMP-F014`(잔여 문서 수치·`nearest_reclaimable_vehicle`·`shaders.py` `pow(..., 1e-5)`·Pillow 14 경고 제거) + `test_turn5_audit_regressions.py`(`8`) | **`580/580 PASS`** |
 
 ## 4. 최신 검증 증거 (실측 명령 및 출력 요약)
 
-### 4.1 그래픽·물리 업그레이드 + Turn 4 감사 보완 (`[Unreleased]`) 최종 실측 검증
-1. **전체 테스트 스위트 (총 `572` 수집 항목, `36` 모듈: `v0.5.0` `331` + G1~G5 `127` + E2E `gfx-phys-v1` `94` + Final F18 Tier 5 `13` + Turn 4 감사 회귀 `7`)**
-   - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider`: **`572 passed in 359.03s (0:05:59)`** (`0 failed, 0 errors, 0 skipped, 0 xfailed`)
+### 4.1 그래픽·물리 업그레이드 + Turn 4~5 감사 보완 (`[Unreleased]`) 최종 실측 검증
+1. **전체 테스트 스위트 (총 `580` 수집 항목, `37` 모듈: `v0.5.0` `331` + G1~G5 `127` + E2E `gfx-phys-v1` `94` + Final F18 Tier 5 `13` + Turn 4 `7` + Turn 5 `8`)**
+   - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider`: **`580 passed in 369.43s (0:06:09)`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
 2. **바이트코드 컴파일 · YAML 파싱 · 저장소 전체 `git diff --check`**
    - `PYTHONDONTWRITEBYTECODE=1 python3 -m compileall -q src tests packaging`: 종료 코드 `0`
    - Ruby `YAML.safe_load_file` (`.github/workflows/windows-release.yml`, `.gitlab-ci.yml`): 2건 모두 `OK`
    - `git diff --check`: 종료 코드 `0` (트레일링 공백 및 EOF 빈 줄 `0`건)
-3. **로컬 격리 `--self-check` 실실행 (빈 디렉터리 & 기존 `saves/` 존재 디렉터리 모두 검증)**
-   - 빈 `VOXEL_FRONTIER_HOME`: 종료 코드 `0`, `self-check OK: i18n=430 wavs=29 atlas=25110 bytes frozen=False`, `saves/` 미생성
-   - 기존 `saves/` 존재 `VOXEL_FRONTIER_HOME`: 종료 코드 `0`, `self-check OK: i18n=430 wavs=29 atlas=25110 bytes frozen=False`, 기존 `saves/` 보존
-4. **오프스크린 Xvfb 스모크 (`--no-save`, GLSL 130 + `ATLAS_VERSION=3` + G5 + Turn 4 최종 실측)**
+3. **오프스크린 Xvfb 스모크 (`--no-save`, GLSL 130 `pow(..., 1e-5)` + `ATLAS_VERSION=3` + Turn 5 최종 실측)**
    - `xvfb-run -a -s "-screen 0 1280x720x24" env LIBGL_ALWAYS_SOFTWARE=1 VOXEL_FRONTIER_HOME="$TMP_SMK" PYTHONPATH=src python3 -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --no-save --screenshot "$TMP_SMK/smoke.png"`
-   - 출력: 종료 코드 `0`, `1280×720 RGBA PNG (1,233,281 bytes, saves=False, stderr_bytes=0)`
-5. **GitHub Actions CI 실측 (커밋 `2aa7d70`, 런 ID `51778087889`)**
-   - `Headless Tests (Linux)`: `success` (`2m39s`, `572 passed`)
-   - `Offscreen Smoke (Linux)`: `success` (`43s`, `ci-smoke-screenshot` 업로드)
-   - `Build Windows Desktop App (.exe zip)`: `success` (`1m13s`)
-     - `Self-check frozen Windows executable`: `self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True` (`110` bytes 로그, 종료 코드 `0`, 오류/트레이스백/`saves/` 부재)
-     - 아티팩트: `VoxelFrontier-v0.5.0-windows-x64.zip` (`71,636,147` bytes) + `.sha256`, 최상위 단일 폴더 `VoxelFrontier/`, Node.js 20 deprecated 경고 `0`건
+   - 출력: 종료 코드 `0`, `1280×720 RGBA PNG (1,233,403 bytes, saves=False, stderr_bytes=0)`
+4. **이전 Turn 4 GitHub Actions CI 실측 (커밋 `2aa7d70`, 런 ID `51778087889`)**
+   - `Headless Tests (Linux)` `2m39s` / `Offscreen Smoke (Linux)` `43s` / `Build Windows Desktop App` `1m13s` (`self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True`) 전량 `success`
 
 ### 4.2 `v0.5.0` GitHub Actions CI 실측 이력 (태그 `v0.5.0`, 커밋 `76e338d`, 런 ID `51718255962`)
 - `Headless Tests (Linux)`: `success` (`331 passed`)

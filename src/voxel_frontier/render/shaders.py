@@ -149,7 +149,7 @@ void main() {
     vec3 cam_pos = p3d_ViewMatrixInverse[3].xyz;
     vec3 to_cam = cam_pos - v_world_pos;
     vec3 view_dir = to_cam / max(length(to_cam), 0.0001);
-    float rim_pow = pow(max(1.0 - max(dot(n, view_dir), 0.0), 0.0), 3.0);
+    float rim_pow = pow(max(1.0 - max(dot(n, view_dir), 0.0), 1e-5), 3.0);
     vec3 rim_col = mix(u_sky_ambient, u_sun_color, clamp(dot(sun_d, -view_dir) * 0.5 + 0.5, 0.0, 1.0));
     vec3 rim = rim_col * (rim_pow * 0.14);
 
@@ -277,7 +277,7 @@ vec3 eval_water_pl(vec4 pl_pos, vec4 pl_col, vec3 wp, vec3 n, vec3 view_dir) {
     float edge = clamp(1.0 - dist / max_r, 0.0, 1.0);
     vec3 half_v = ldir + view_dir;
     half_v = half_v / max(length(half_v), 0.0001);
-    float spec = pow(max(dot(n, half_v), 0.0), 28.0);
+    float spec = pow(max(dot(n, half_v), 1e-5), 28.0);
     float diff_term = max(dot(n, ldir), 0.15) * 0.45 + spec * 0.85;
     return pl_col.rgb * (pl_col.w * atten * edge * edge * diff_term);
 }
@@ -304,14 +304,14 @@ void main() {
     vec3 base_lit = depth_albedo * (hemi * 0.58 + u_sun_color * (0.28 + 0.72 * ndl) * 0.78);
 
     // 프레넬 하늘 반사광
-    float fresnel = pow(max(1.0 - max(dot(n, view_dir), 0.0), 0.0), 3.0);
+    float fresnel = pow(max(1.0 - max(dot(n, view_dir), 0.0), 1e-5), 3.0);
     vec3 sky_refl = mix(u_sky_ambient, u_fog_color, 0.65);
     vec3 lit = mix(base_lit, sky_refl, fresnel * 0.36);
 
     // 태양 수면 반짝임 (넓은 광택 + 날카로운 파도 마루 스파클)
     vec3 half_sun = sun_d + view_dir;
     half_sun = half_sun / max(length(half_sun), 0.0001);
-    float ndh = max(dot(n, half_sun), 0.0);
+    float ndh = max(dot(n, half_sun), 1e-5);
     float spec_broad = pow(ndh, 36.0) * 0.42;
     float spec_sparkle = pow(ndh, 110.0) * 0.74;
     lit += u_sun_color * (spec_broad + spec_sparkle);

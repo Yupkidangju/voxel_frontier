@@ -14,10 +14,10 @@
 ## 2. 프로젝트 식별 정보
 - **프로젝트명 [Assumption]**: 복셀 프론티어 (`Voxel Frontier`)
 - **패키지 경로**: `src/voxel_frontier` (`42` `.py` 모듈)
-- **버전**: `0.5.0` (`v0.5.0` `76e338d` + `[Unreleased]` 그래픽 및 물리 표현 업그레이드 G1~G5 + Final F18)
+- **버전**: `0.5.0` (`v0.5.0` `76e338d` + `[Unreleased]` 그래픽·물리 업그레이드 G1~G5/Final F18 + Turn 4~5 감사 보완)
 - **런타임**: Python `3.11+` (검증 환경: `3.12.16`)
 - **플랫폼**: 데스크톱 (Windows / macOS / Linux; Windows 배포판 PyInstaller `--onedir` + 원격 Linux 검증은 `xvfb-run` 오프스크린 포함)
-- **기본 언어**: 한국어 (`ko`), 문자열 테이블 분리(`data/i18n/ko.json`, `404`키)로 다국어 확장 가능
+- **기본 언어**: 한국어 (`ko`), 문자열 테이블 분리(`data/i18n/ko.json`, `430`키)로 다국어 확장 가능
 
 ## 3. 목표 및 성공 기준
 
@@ -31,7 +31,7 @@ Ursina(Panda3D) 기반 2.5D 쿼터뷰 직교 카메라와 진짜 3D 복셀 청�
 4. **핵&슬래시 전투 · 운동학 물리 & 성장**: 검·도끼·활·지팡이·구리 티어 곡괭이/갑옷 + 3타 콤보, 무적 대시(`Shift`, 서브스테핑 벽 관통 방지), 클릭 가능한 액티브 스킬 3종(`R`/`V`/`C`), 표면 마찰 해제 감속·점프 버퍼·가변 점프·아르키메데스 수면 부력·`wood_stairs` 스텝업, 질량/강인도 넉백·보스 AoE 예고 링, 포물선 활/바위 탄도 + DDA 표면 법선, 바운스/부유 드랍, 관성 수레/나룻배, 포물선 낚시가 동작한다(`arrow_turret` 고정 피해 `18`, 첫 틱 속도 `6.0 ±5%` 및 `2.0x` 버프 비율 유지).
 5. **제작·생존·사망/부활**: `I` 또는 시설 `F` 연동 인벤토리/제작 패널(**8개 탭**: `전체`/`기초`/`시설`/`건축`/`제련`/`요리`/`연금`/`장비`, `보유/필요` 비율, 비활성 사유, 상세 툴팁, 장비 장착/해제·`+0~+5` 강화 비용 미리보기)과 `STORAGE` 패널(상자 `18`칸 + 백팩 `27`칸 + 핫바 `9`칸 + `백팩 모두 넣기`)을 제공하며, HP/스태미나/허기 및 소프트코어 묘비 드랍(보스 증표 면제)·모닥불 부활이 작동한다.
 6. **멀티 슬롯 델타 저장 (`v3`)**: 월드 생성(이름·결정론적 시드)·불러오기·페이지네이션(`>5`)·자동 저장(`60s`)·수동 저장(`F5`)이 2단계 3파일 원자적 교체(`.tmp` `fsync → os.replace`), 심볼릭 링크 차단, 손상/변조 데이터 상한 검증과 함께 동작한다(`--no-save` 시 `saves/` 미생성; 신규 운동학 필드는 비직렬화).
-7. **절차적 에셋 · 다관절 3D · 한국어 UI**: `SYNTH_VERSION=2` 순수 파이썬 합성 WAV **`29`종**(앰비언트 `6` + SFX `23`)과 `ATLAS_VERSION=3` 복셀 아틀라스(`32×32×2` = `256×256` RGBA + 순수 PIL 그림자/비네트), 다관절 영웅/몬스터/보스·물리 VFX, 한국어 UI(`404`키, 방사형 화면 비네트, FIFO 토스트 큐, 일시정지 `그래픽 품질` 토글)가 연동된다.
+7. **절차적 에셋 · 다관절 3D · 한국어 UI**: `SYNTH_VERSION=2` 순수 파이썬 합성 WAV **`29`종**(앰비언트 `6` + SFX `23`)과 `ATLAS_VERSION=3` 복셀 아틀라스(`32×32×2` = `256×256` RGBA + 순수 PIL 그림자/비네트), 다관절 영웅/몬스터/보스·물리 VFX, 한국어 UI(`430`키, 방사형 화면 비네트, FIFO 토스트 큐, 일시정지 `그래픽 품질` 토글)가 연동된다.
 8. **자동 검증**: 헤드리스 `pytest` 테스트(기존 + M1~M5 + G1~G5 단위/통합 + `tests/e2e/` 티어 1~4/무결성/AST 보안/렌더 스텁), `compileall`, `--self-check`, `xvfb-run --no-save` 오프스크린 스모크(`STDERR=0`, `test -s`), 휠 패키징 검증.
 
 ## 4. 비목표 (Non-Goals)
@@ -122,12 +122,13 @@ voxel_frontier/
 │   ├── audit_report_1.md         # Turn 1 감사 리포트 (HOLD)
 │   ├── audit_report_2.md         # Turn 2 재감사 리포트 (PASS)
 │   ├── audit_report_3.md         # Turn 3 감사 리포트 (HOLD — Windows 릴리스 파이프라인)
-│   └── audit_report_4.md         # Turn 4 감사 리포트 (HOLD — M1~M5/Turn 4 보완 완료)
+│   ├── audit_report_4.md         # Turn 4 감사 리포트 (HOLD — M1~M5/Turn 4 보완 완료)
+│   └── audit_report_5.md         # Turn 5 감사 리포트 (HOLD — 그래픽·물리 Turn 5 보완 완료)
 ├── saves/                        # 런타임 생성 월드 슬롯 (gitignore)
 ├── logs/                         # 런타임 회전 로그 (심볼릭 링크 거부, gitignore)
 ├── .cache/                       # 런타임 생성 오디오/아틀라스 캐시 (gitignore)
 ├── src/
-│   └── voxel_frontier/           # 42개 .py 모듈 (ko.json 포함 43, 22,403 LOC)
+│   └── voxel_frontier/           # 42개 .py 모듈 (ko.json 포함 43, 22,540 LOC)
 │       ├── __init__.py
 │       ├── __main__.py
 │       ├── app.py                # Ursina 엔트리포인트, 34 EventKind, 스프링 카메라·트라우마 쉐이크·PhysicsCue 브리지·품질 연동
@@ -163,7 +164,7 @@ voxel_frontier/
 │       │   ├── transport.py      # 관성 철로/수레(경사/코스팅/뱅킹)·관성 나룻배(항력/파동 부력), 탈것 회수, 웨이포인트
 │       │   ├── bosses.py         # EnemyDef.biome 스폰, 질량 넉백, 포물선 탄도/DDA 법선, 바운스 드랍, 보스 AoE 예고/제단 가호
 │       │   ├── milestones.py     # 개척 마일스톤 8종 평가 및 보상
-│       │   └── simulation.py     # 코디네이터 (1,391 LOC) + PhysicsCue 버스(64/tick) + 운동학 이동/부력 + 읽기 전용 헬퍼 13종
+│       │   └── simulation.py     # 코디네이터 (1,403 LOC) + PhysicsCue 버스(64/tick) + 운동학 이동/부력 + 읽기 전용/액션 헬퍼 14종
 │       ├── audio/
 │       │   ├── __init__.py
 │       │   └── synth.py          # SYNTH_VERSION=2 순수 Python WAV 29종 (앰비언트 6 + SFX 23)
@@ -178,7 +179,7 @@ voxel_frontier/
 │           ├── entity_renderer.py# 다관절 엔티티·동적 그림자·handle_physics_cues()·set_quality()·이벤트 FX
 │           ├── audio_player.py   # set_ambient/stop_ambient, SFX/BGM 볼륨 채널, Filename.fromOsSpecific
 │           └── hud.py            # 방사형 비네트, Pause 그래픽 품질 토글, FIFO 토스트, 8탭 제작, 페이지네이션, 마일스톤, 승리
-└── tests/                        # 36 테스트 모듈, 572 수집 항목
+└── tests/                        # 37 테스트 모듈, 580 수집 항목
     ├── test_world_generation.py
     ├── test_chunk_and_mesher.py
     ├── test_physics_and_raycast.py
@@ -204,6 +205,7 @@ voxel_frontier/
     ├── test_g5_camera_hud_smoke.py
     ├── test_gfx_phys_tier5_hardening.py
     ├── test_turn4_audit_regressions.py
+    ├── test_turn5_audit_regressions.py
     └── e2e/                      # Tier 1~4(기존 + gfx-phys-v1 94건), 콘텐츠 무결성, 계약/AST 보안, 렌더 스텁
 ```
 
@@ -327,13 +329,14 @@ class BlockId(IntEnum):
   - `trophy_buff_summary() -> dict[str, float]`
   - `effective_weapon_id() -> str | None`, `effective_tool() -> tuple[float, str]`, `effective_max_hp() -> float`
   - `deposit_all_to_chest(chest_id: str) -> ActionResult`
+  - `nearest_reclaimable_vehicle(max_dist: float = VEHICLE_RECLAIM_RANGE) -> str | None`
   - `reclaim_vehicle(vehicle_id: str) -> ActionResult`
   - `teleport_to_waypoint(struct_id: str) -> tuple[ActionResult, list[GameEvent]]`
   - `respawn_player() -> ActionResult`
   - `active_ambient_track() -> str`
 - `InventoryState.unequip(slot_key: str) -> bool`, `swap_or_equip(source_container, index, ...) -> bool` (핫바 직접 장착 지원)
 - `DayNightClock.to_dict() / from_dict(data)`
-- `WorldMap.get_terrain_surface_y(wx, wz) -> int`, `WorldMap.get_water_surface_y(wx, wy, wz) -> float | None`
+- `WorldMap.get_terrain_surface_y(wx, wz) -> int`, `WorldMap.get_water_surface_y(wx, wy, wz) -> float | None`, `WorldMap.is_chunk_loaded_at(x, z) -> bool`, `WorldMap.is_solid_if_loaded(x, y, z) -> bool`, `WorldMap.is_water_if_loaded(x, y, z) -> bool`, `WorldMap.get_water_surface_y_if_loaded(wx, wy, wz) -> float | None`
 - `move_and_collide_detailed(...) -> CollisionResult`, `compute_submersion(...) -> tuple[float, float | None]`, `sample_water_wave(wx, wz, t) -> tuple[float, float, float]`
 - `VoxelWorldRenderer.set_quality(level: str)`, `EntityRenderer.set_quality(level: str)`, `EntityRenderer.handle_physics_cues(cues, world=None)`, `HudController(..., on_graphics_quality=None)` / `set_graphics_quality_label(level: str)`
 - `SaveStore`: `list_slots()`, `create_world()`, `save_world()`, `load_world()`, `delete_world()`

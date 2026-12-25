@@ -2140,7 +2140,7 @@ def test_gp_t1_a5_atlas_v3_resolution_tile_craft_and_helper_images(tmp_path: Pat
         for gy in range(4):
             for gx in range(4):
                 crop = img.crop((gx * 64, gy * 64, (gx + 1) * 64, (gy + 1) * 64))
-                pixels = list(crop.getdata())
+                pixels = list(crop.get_flattened_data() if hasattr(crop, "get_flattened_data") else crop.getdata())
                 distinct_rgb = {p[:3] for p in pixels}
                 assert len(distinct_rgb) >= 6, f"타일 ({gx},{gy}) 디테일 부족: {len(distinct_rgb)}색"
                 tile_digests.add(crop.tobytes())

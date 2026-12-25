@@ -1118,7 +1118,11 @@ def update_particles(
     from ursina import color
 
     phys_dt = min(safe_dt, 0.25)
-    is_solid_fn = getattr(world, "is_solid", None) if world is not None else None
+    is_solid_fn = (
+        (getattr(world, "is_solid_if_loaded", None) or getattr(world, "is_solid", None))
+        if world is not None
+        else None
+    )
     has_solid = callable(is_solid_fn)
 
     for pt in list(particles):

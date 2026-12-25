@@ -43,7 +43,7 @@ flowchart TD
         AT["atlas.py (v3, 32×32×2 = 256×256 + PIL 마스크)"]
     end
     subgraph Core["헤드리스 코어 계층 (순수 Python)"]
-        SIM["simulation.py (코디네이터, 1,391 LOC, PhysicsCue 64/tick)"]
+        SIM["simulation.py (코디네이터, 1,403 LOC, PhysicsCue 64/tick)"]
         SUB["persistence / landmarks / lifestyle / defense / transport / bosses / milestones"]
         WORLD["generator / chunk / mesher / physics"]
         GAME["combat / inventory / crafting / day_night / save_store / entities"]
