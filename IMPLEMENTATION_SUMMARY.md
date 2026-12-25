@@ -56,7 +56,14 @@
    - `env VOXEL_FRONTIER_HOME="$TMPD" PYTHONPATH=src python3 -m voxel_frontier --self-check` → 종료 코드 `0`, `self-check OK: i18n=401 wavs=29 atlas=8276 bytes frozen=False`, `saves/` 미생성 (`NO_SAVES_OK`)
 4. **오프스크린 Xvfb 스모크 (`--no-save`, Final 편집 완료 후 실측 기준)**
    - 명령: `TMPD=$(mktemp -d) && xvfb-run -a env VOXEL_FRONTIER_HOME="$TMPD" PYTHONPATH=src python3 -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --no-save --screenshot /tmp/vf_worker_smoke.png`
-   - 출력: 종료 코드 `0`, `SCREENSHOT_BYTES: 996004`, `SCREENSHOT_SIZE: (1280, 720) MODE: RGBA`, `SAVES_EXISTS: False` (푸시 후 GitHub Actions `smoke` 및 `build-windows` 실측 결과는 본 섹션 하단·`audit_roadmap.md`에 별도 기록)
+   - 출력: 종료 코드 `0`, `SCREENSHOT_BYTES: 996004`, `SCREENSHOT_SIZE: (1280, 720) MODE: RGBA`, `SAVES_EXISTS: False`
+5. **GitHub Actions CI 검증 (커밋 `0bcc197`, 런 ID `51704816887`)**
+   - `Headless Tests (Linux)`: `success` (`1m16s`)
+   - `Offscreen Smoke (Linux)`: `success` (`51s`, `ci-smoke-screenshot` 업로드)
+   - `Build Windows Desktop App (.exe zip)`: `success` (`1m12s`)
+     - `Self-check frozen Windows executable`: `2026-12-25 01:53:54,087 [INFO] voxel_frontier: self-check OK: i18n=401 wavs=29 atlas=8221 bytes frozen=True` (`109` bytes 로그, 종료 코드 `0`, 오류/트레이스백/`saves/` 부재)
+     - 아티팩트: `VoxelFrontier-v0.4.0-windows-x64.zip` (`71,439,224` bytes, `sha256sum -c` **`OK`**), 최상위 단일 폴더 `VoxelFrontier/` 확인 (`VoxelFrontier/VoxelFrontier.exe`, `CHANGELOG.md`, `LICENSE`, `README.md`, `_internal/...`)
+     - Node.js 20 deprecated 경고: **`0`건** (전 액션 Node 24 40자리 SHA 핀닝 적용)
 
 ## 5. 미검증 항목 및 잔여 리스크 (정직한 공개)
 - **실기기 Windows GPU / OpenAL / `malgun.ttf`**: 원격 Linux VM에는 물리 GPU·오디오 장치·Windows 환경이 없어 소프트웨어 OpenGL(`llvmpipe`) + `NullAudioManager` + `NotoSansCJK-Regular.ttc`로만 검증됨.

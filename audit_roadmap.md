@@ -52,9 +52,10 @@
 - [x] `DBG-F010` (`Minor`): `Compress-Archive -Path "dist/VoxelFrontier"` 단일 루트 폴더 포함 + ZIP 엔트리 검증 + 태그 푸시 시 `REF_NAME == v<pyproject.toml version>` 강제.
 - [x] `SEC-F005` (`Minor`): `.github/workflows/windows-release.yml` Node 24 호환 40자리 커밋 SHA 핀닝 + `app.py:_configure_logging()` `logs/`·`voxel_frontier.log` 심볼릭 링크/경계 거부 및 `RotatingFileHandler(maxBytes=2_000_000, backupCount=3)`.
 - [x] `IMP-F010` (`Minor`): `CHANGELOG.md`, `spec.md`(§6/§7/§8/§15), `IMPLEMENTATION_SUMMARY.md`, `DESIGN_DECISIONS.md`(`ADR-010`), `audit_roadmap.md`, `BUILD_GUIDE.md`, `README.md` 동기화.
-- **Turn 3 수정 후 로컬 통과 게이트**:
+- **Turn 3 수정 후 통과 게이트 (`0bcc197`)**:
   1. `PYTHONPATH=src pytest -v`: **`331 passed in 175.25s (0:02:55)`** (`test_windows_packaging.py` `6`개 포함). (PASS)
   2. `python3 -m compileall -q src tests packaging`, Ruby `YAML.safe_load_file` 2건, `git diff --check`, `--self-check`(`self-check OK: i18n=401 wavs=29 atlas=8276 bytes frozen=False`, `saves/` 미생성). (PASS)
+  3. GitHub Actions `51704816887` (`main`): `Headless Tests` `1m16s` / `Offscreen Smoke` `51s` / `Build Windows Desktop App` `1m12s` 전량 **`success`**, `VoxelFrontier.exe --self-check` 실측(`self-check OK: i18n=401 wavs=29 atlas=8221 bytes frozen=True`, `109` bytes 로그), `VoxelFrontier-v0.4.0-windows-x64.zip` (`71,439,224` bytes, `sha256sum OK`, 최상위 `VoxelFrontier/` 단일 폴더), Node.js 20 경고 `0`건. (PASS)
 
 ### Phase 5 후보 (추후 진행 예정)
 - [ ] 실기기 Windows에서 릴리스 ZIP(`VoxelFrontier.exe`) 실행·한글 폰트(`malgun.ttf`)·OpenAL 오디오·마우스 피킹 검증
