@@ -105,6 +105,10 @@
 - [x] `IMP-F015` (`Major`): `audio/synth.py` `SYNTH_VERSION=3` 멀티바(12.8~16.0s) 화성·베이스·아르페지오·멜로디·보스 타악 루프 전면 개편 + 인메모리 WAV 캐시, `audio_player.py` `_last_ambient_applied_vol` 60Hz `setVolume()` 중복 차단.
 - [x] `DBG-F021` (`Critical`) / `IMP-F016` (`Minor`): `hud.py` 24~26개 위젯 dirty-check 및 유휴 `_hurt_flash` 비활성화, 미니맵 4블록 양자화 + `Chunk` 컬럼 캐시 + 단일 패스 델타 파싱 + `cam_yaw` 흰색 시야 화살표(`MINIMAP_ARROW_RGBA`), `simulation.nearest_biome_direction()` 청크 캐시, `CropState.hydrated` (`edit_version` + 1.5s) 캐시.
 - [x] `DBG-F022` (`Major`): `raycast_voxel()` `get_block_if_loaded()` 및 `extra_targets_2`, `generator.py` 공유 노이즈 + `Chunk` `biomes`/`surfaces` 캐시, `update_loaded_chunks(max_new_chunks=2)`, `mesher.py` Panda3D `y-up-left` 전면 와인딩 교정 및 청크 `double_sided=False`(스모크 스크린샷 육안 검증 완료)·`FLOWER_PATCH`/`BERRY_BUSH` `-84%` 경량화, `shaders.py` 벡터 클래스 캐시, `vfx.py`/플로팅 텍스트 엔티티 풀링, 정적 구조물 `flatten_strong()`, 정지 그림자·영웅 장비 dirty-check, `tests/test_turn7_audit_regressions.py`(`6`건) 추가.
+- **Turn 7 수정 후 통과 게이트 (`a63fcf1` / `84ed3c2` 실측)**:
+  1. `PYTHONPATH=src pytest -q`: **`586 passed in 262.81s (0:04:22)`** (`0 failed, 0 skipped, 0 warnings`, `tests/test_turn7_audit_regressions.py` `6`건 포함). (PASS)
+  2. `python3 -m compileall -q src tests packaging`, Ruby `YAML.safe_load_file` 2건, `git diff --check`, `--self-check`(`saves/` 미생성, 로그 정상), `xvfb-run` 12프레임 실엔진 스모크(`스모크 실제 Ursina 카메라 불변식 통과 (4방향 제로-롤, clip_near=-80.0, clip_far=220.0, WASD 일치)`, `1.2M` PNG 육안 검증). (PASS)
+  3. GitHub Actions `51815560108` (`main`, 커밋 `84ed3c2`): `Headless Tests` `1m51s`(`586 passed in 96.89s`, 경고 `0`건) / `Offscreen Smoke` `36s`(실엔진 카메라 불변식 통과 + `ci_smoke.png` 업로드) / `Build Windows Desktop App` `1m27s` 전량 **`success`**, `VoxelFrontier.exe --self-check` 실측(`self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True`, `110` bytes 로그), `VoxelFrontier-v0.6.0-windows-x64.zip` (`71,668,681` bytes, 최상위 단일 폴더 `VoxelFrontier/`), Node.js 20 경고 `0`건. (PASS)
 
 ### Phase 5 후보 (추후 진행 예정)
 - [ ] 실기기 Windows에서 릴리스 ZIP(`VoxelFrontier.exe`) 실행·한글 폰트(`malgun.ttf`)·OpenAL 오디오·마우스 피킹 검증

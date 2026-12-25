@@ -130,7 +130,7 @@ voxel_frontier/
 ├── logs/                         # 런타임 회전 로그 (심볼릭 링크 거부, gitignore)
 ├── .cache/                       # 런타임 생성 오디오/아틀라스 캐시 (gitignore)
 ├── src/
-│   └── voxel_frontier/           # 42개 .py 모듈 (ko.json 포함 43, 23,864 LOC)
+│   └── voxel_frontier/           # 42개 .py 모듈 (ko.json 포함 43, 23,871 LOC)
 │       ├── __init__.py
 │       ├── __main__.py
 │       ├── app.py                # Ursina 엔트리포인트, 34 EventKind, 제로-롤 2.5D 카메라·수평면 조준·실엔진 스모크 단언·품질 연동
