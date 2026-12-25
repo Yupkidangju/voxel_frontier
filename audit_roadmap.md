@@ -119,6 +119,10 @@
 - [x] `IMP-F018` / `IMP-F019` (`Minor`): 신규 배치 `campfire` 미활성(`activated=False`) 시작 및 최초 `F` `+20 HP` 회복 복원; 4개 문서 `SYNTH_VERSION=3`·`designs.md` 피치 `35.264°`·상단 배너 동기화.
 - [x] `DBG-F026` / `DBG-F027` / `DBG-F028` (`Minor`): 유적 횃불(`40/40`)·상자(`180/180`) HP 명시 및 텔레포트 청크·랜드마크 선로드, 나룻배(`water_y+1..+2`)·광산 수레(`rail_y..+1`) 고체 벽 충돌 차단, `execute_craft()` 원자적 슬롯 스냅샷 롤백, 3대 보스 AoE·2페이즈 충격파 수직 `abs(dy) <= 3.5` 제한.
 - [x] `SEC-F007` (`Minor`) & `XPF-F006` (`Major`): `CropState`/`VehicleEntity`/`GravestoneEntity` 역직렬화 경계 강화, `restore_snapshot()` 고아 `chests` 정리, `InventoryState` `bool`/비양수 거부, `chunk.py:update_loaded_chunks()` `math.floor()` 정렬, `tests/test_turn8_audit_regressions.py`(`9`건) 추가.
+- **Turn 8 수정 후 통과 게이트 (`15692f2` 실측)**:
+  1. `PYTHONPATH=src pytest -v` (CI 실측): **`595 passed in 117.98s (0:01:57)`** (`0 failed, 0 skipped, 0 warnings`, `tests/test_turn8_audit_regressions.py` `9`건 포함). (PASS)
+  2. `python3 -m compileall -q src tests packaging`, Ruby `YAML.safe_load_file` 2건, `git diff --check`, `--self-check`(`self-check OK: i18n=430 wavs=29 atlas=25110 bytes frozen=False`, `saves/` 미생성), `IMP-F019` 잔여 표기 `0`건. (PASS)
+  3. GitHub Actions `51833111394` (`main`, 커밋 `15692f2`): `Headless Tests` `2m13s`(`595 passed in 117.98s`, 경고 `0`건) / `Offscreen Smoke` `52s`(실엔진 카메라 불변식 통과 + `ci_smoke.png` 업로드) / `Build Windows Desktop App` `1m16s` 전량 **`success`**, `VoxelFrontier.exe --self-check` 실측(`self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True`, `110` bytes 로그), `VoxelFrontier-v0.6.0-windows-x64.zip` (`71,673,390` bytes, 최상위 단일 폴더 `VoxelFrontier/`), Node.js 20 경고 `0`건. (PASS)
 
 ### Phase 5 후보 (추후 진행 예정)
 - [ ] 실기기 Windows에서 릴리스 ZIP(`VoxelFrontier.exe`) 실행·한글 폰트(`malgun.ttf`)·OpenAL 오디오·마우스 피킹 검증

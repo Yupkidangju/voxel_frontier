@@ -52,11 +52,27 @@
 | **Turn 5 감사 보완** | `9a311c8` / `475f84e` | `audit_report_5.md`(`HOLD`): `DBG-F015`(원거리 탈것·드랍·보스·그림자·파티클 언로드 청크 스래싱 차단), `DBG-F016`(보스 AABB 비충돌 소환 탐색), `DBG-F017`(`bobber_dip`/`hover_offset`/`bob_offset` 단일 기준), `DBG-F018`(`knock_dir` 방향성 스파크 연결), `IMP-F014`(잔여 문서 수치·`nearest_reclaimable_vehicle`·`shaders.py` `pow(..., 1e-5)`·Pillow 14 경고 제거) + `test_turn5_audit_regressions.py`(`8`) | **`580/580 PASS`** |
 | **Turn 6 독립 재감사** | `a43ef8f` (`v0.6.0`) | `audit_report_6.md` **`PASS`** (Turn 5 5/5 + Info 4/4 전량 `Verified`, Pass 1~3 잔여 지적 `0`건, 릴리스 `85d30a3`) | **`580/580 PASS`** |
 | **Turn 7 Windows 10 집중 감사 보완** | `a63fcf1` / `84ed3c2` / `bc15b3e` | `audit_report_7.md`(`HOLD`, `7e4bfb2`): 7/7 전량 수정 및 Turn 8 재감사 **`Verified`** (`DBG-F019`/`XPF-F005`, `DBG-F020`, `IMP-F015`, `DBG-F021`/`IMP-F016`, `DBG-F022`) + `test_turn7_audit_regressions.py`(`6`) | **`586/586 PASS`** |
-| **Turn 8 전 기능 실실행 감사 보완** | `[Unreleased]` | `audit_report_8.md`(`HOLD`, `9423bee`): `IMP-F017`(도끼 근접 우선), `DBG-F023`(제단 철거 즉시 캐시 무효화), `DBG-F024`(낚시 실거리 통일), `DBG-F025`(야간 습격 지상 재시도·0마리 방지), `IMP-F018`(모닥불 미활성 배치), `DBG-F026`(유적 HP·텔레포트 선로드), `DBG-F027`(탈것 고체 여유), `DBG-F028`(제작 원자적 롤백·보스 AoE 수직 Y 제한), `SEC-F007`(역직렬화/고아 상자/`bool` 수량 차단), `IMP-F019`(문서 정합화) + `test_turn8_audit_regressions.py`(`9`) | **`595/595 PASS`** |
+| **Turn 8 전 기능 실실행 감사 보완** | `15692f2` (`[Unreleased]`) | `audit_report_8.md`(`HOLD`, `9423bee`): `IMP-F017`(도끼 근접 우선), `DBG-F023`(제단 철거 즉시 캐시 무효화), `DBG-F024`(낚시 실거리 통일), `DBG-F025`(야간 습격 지상 재시도·0마리 방지), `IMP-F018`(모닥불 미활성 배치), `DBG-F026`(유적 HP·텔레포트 선로드), `DBG-F027`(탈것 고체 여유), `DBG-F028`(제작 원자적 롤백·보스 AoE 수직 Y 제한), `SEC-F007`(역직렬화/고아 상자/`bool` 수량 차단), `IMP-F019`(문서 정합화) + `test_turn8_audit_regressions.py`(`9`) | **`595/595 PASS`** |
 
 ## 4. 최신 검증 증거 (실측 명령 및 출력 요약)
 
-### 4.1 `[Unreleased]` Turn 7 Windows 10 집중 감사 보완 실측 검증 (`a63fcf1` / `84ed3c2`)
+### 4.1 `[Unreleased]` Turn 8 전 기능 실실행 감사 보완 실측 검증 (`15692f2`)
+1. **전체 테스트 스위트 (총 `595` 수집 항목, `39` 모듈: `v0.6.0` `580` + Turn 7 `6` + Turn 8 `9`)**
+   - 로컬 `PYTHONPATH=src pytest -q` + 보정 2건 재실행: **`595/595 PASS`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
+2. **바이트코드 컴파일 · YAML 파싱 · `--self-check` · `IMP-F019` · 저장소 전체 `git diff --check`**
+   - `PYTHONDONTWRITEBYTECODE=1 python3 -m compileall -q src tests packaging`: 종료 코드 `0`
+   - Ruby `YAML.safe_load_file` (`.github/workflows/windows-release.yml`, `.gitlab-ci.yml`): 2건 모두 `OK`
+   - `VOXEL_FRONTIER_HOME=/tmp/vf_t8_sc PYTHONPATH=src python3 -m voxel_frontier --self-check`: `self-check OK: i18n=430 wavs=29 atlas=25110 bytes frozen=False` (`saves/` 미생성)
+   - `rg -n 'SYNTH_VERSION=2|피치 \`38' spec.md designs.md BUILD_GUIDE.md README.md SECURITY.md LESSONS_LEARNED.md`: `0`건 (현행 문서 전량 `SYNTH_VERSION=3`·`35.264°` 일치)
+   - `git diff --check`: 종료 코드 `0`
+3. **GitHub Actions CI 실측 (커밋 `15692f2`, 런 ID `51833111394`)**
+   - `Headless Tests (Linux)` (`160246295433`): `success` (`2m13s`, **`595 passed in 117.98s (0:01:57)`**, 경고 `0`건)
+   - `Offscreen Smoke (Linux)` (`160247238711`): `success` (`52s`, `스모크 실제 Ursina 카메라 불변식 통과 (4방향 제로-롤, clip_near=-80.0, clip_far=220.0, WASD 일치)`, `ci_smoke.png` 업로드)
+   - `Build Windows Desktop App (.exe zip)` (`160247238789`): `success` (`1m16s`)
+     - `Self-check frozen Windows executable`: `self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True` (`110` bytes 로그, 종료 코드 `0`, 오류/트레이스백/`saves/` 부재)
+     - 아티팩트: `VoxelFrontier-v0.6.0-windows-x64.zip` (`71,673,390` bytes) + `.sha256`, 최상위 단일 폴더 `VoxelFrontier/`, Node.js 20 deprecated 경고 `0`건
+
+### 4.2 `[Unreleased]` Turn 7 Windows 10 집중 감사 보완 실측 검증 (`a63fcf1` / `84ed3c2` — Turn 8 `7/7 Verified`)
 1. **전체 테스트 스위트 (총 `586` 수집 항목, `38` 모듈: `v0.6.0` `580` + Turn 7 `6`)**
    - 로컬 `PYTHONPATH=src pytest -q`: **`586 passed in 262.81s (0:04:22)`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
 2. **바이트코드 컴파일 · YAML 파싱 · `--self-check` · 저장소 전체 `git diff --check`**
@@ -74,7 +90,7 @@
      - `Self-check frozen Windows executable`: `self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True` (`110` bytes 로그, 종료 코드 `0`, 오류/트레이스백/`saves/` 부재)
      - 아티팩트: `VoxelFrontier-v0.6.0-windows-x64.zip` (`71,668,681` bytes) + `.sha256`, 최상위 단일 폴더 `VoxelFrontier/`, Node.js 20 deprecated 경고 `0`건
 
-### 4.2 `v0.6.0` (그래픽·물리 업그레이드 + Turn 4~6 감사 `PASS`) 실측 이력
+### 4.3 `v0.6.0` (그래픽·물리 업그레이드 + Turn 4~6 감사 `PASS`) 실측 이력
 1. **전체 테스트 스위트 (총 `580` 수집 항목, `37` 모듈)**
    - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider`: **`580 passed in 369.43s (0:06:09)`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
 2. **GitHub Actions CI 실측 (커밋 `9a311c8`, 런 ID `51787438900` / 릴리스 태그 `v0.6.0`, 커밋 `85d30a3`, 런 ID `51795618242`)**
@@ -82,7 +98,7 @@
    - `Offscreen Smoke (Linux)`: `success` (`ci-smoke-screenshot` 업로드)
    - `Build Windows Desktop App (.exe zip)`: `success` (`self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True`)
 
-### 4.3 `v0.5.0` GitHub Actions CI 실측 이력 (태그 `v0.5.0`, 커밋 `76e338d`, 런 ID `51718255962`)
+### 4.4 `v0.5.0` GitHub Actions CI 실측 이력 (태그 `v0.5.0`, 커밋 `76e338d`, 런 ID `51718255962`)
 - `Headless Tests (Linux)`: `success` (`331 passed`)
 - `Offscreen Smoke (Linux)`: `success` (`ci-smoke-screenshot` 업로드)
 - `Build Windows Desktop App (.exe zip)`: `success`
