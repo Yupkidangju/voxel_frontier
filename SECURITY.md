@@ -1,0 +1,89 @@
+# 복셀 프론티어 (Voxel Frontier) — 보안 정책 및 경계 명세 (`SECURITY.md`)
+
+> 문서 버전: `0.4.0` (`[Unreleased]` 유기적 연결성·완성도 업그레이드 반영) | 기준 문서: `spec.md` §17, `DESIGN_DECISIONS.md`
+
+---
+
+## 1. 보안 모델 및 범위
+- **애플리케이션 성격**: 복셀 프론티어는 **싱글플레이 전용 로컬 데스크톱 애플리케이션**입니다(`spec.md` §4 Non-Goals). 네트워크 통신, 원격 서버 연동, 멀티플레이, 외부 3D/오디오 에셋 다운로드 기능이 없습니다.
+- **보호 대상(위협 범위)**:
+  - 손상·변조된 세이브 JSON (`meta.json`, `player.json`, `world_delta.json`)
+  - 심볼릭 링크 공격 및 경로 트래버설 (`saves/`, `data/i18n/`, 런타임 캐시)
+  - 임의 코드 실행 및 위험한 직렬화 모듈 사용
+  - 비-ASCII / 한글 Windows 경로 처리 오류
+  - 손상된 캐시 에셋(`.cache/voxel_atlas.png`, `.cache/audio/*.wav`)
+  - 비정상 수치 입력(`NaN`, `Inf`, `bool` 혼입, 초대형 정수 `10**400`)
+  - UI 토스트/대화상자를 통한 내부 예외 원문·트레이스백 노출
+
+---
+
+## 2. 파일시스템 및 경로 경계
+
+### 2.1 세이브 저장소 (`src/voxel_frontier/game/save_store.py`)
+- **슬롯 ID 검증**: `SLOT_ID_RE = re.compile(r"\A[a-zA-Z0-9_-]{1,40}\Z")` (`fullmatch()` 사용으로 후행 개행 `\n` 차단). `sanitize_slot_id()`는 허용 문자 외 치환·트림 후 비어 있으면 `world_<1000..9999>`로 폴백하고 최대 `36`자로 자릅니다.
+- **디렉터리/파일 경계 및 심볼릭 링크 거부**:
+  - `SaveStore._slot_dir(slot_id)`: 문자열 타입 및 정규식 검증, `raw_target.is_symlink()` 거부, `target.parent == self.root` 및 `target.is_relative_to(self.root)` 검증.
+  - `SaveStore._safe_slot_file(slot_dir, filename)`: `raw_path.is_symlink()` 거부, `resolved.parent == slot_dir` 및 `resolved.is_relative_to(self.root)` 검증.
+  - `_stage_tmp_text(path, text)`: 대상 파일 및 `.tmp` 파일의 심볼릭 링크 여부를 사전 검사한 뒤 UTF-8로 기록·`flush()`·`os.fsync(fp.fileno())` 수행. 예외(`BaseException`) 시 `.tmp` 정리.
+  - `delete_world()`: `_slot_dir()` 통과 후 심볼릭 링크/비디렉터리를 재거부하고 `shutil.rmtree()` 실행.
+- **2단계 3파일 원자적 커밋 (`save_world`)**:
+  1. 3개 파일(`meta.json`, `player.json`, `world_delta.json`)과 각 `.tmp`에 대한 사전 심볼릭 링크 검사.
+  2. `json.dumps(..., allow_nan=False)` 사전 직렬화로 `NaN`/`Inf` 쓰기 원천 차단.
+  3. 3개 `.tmp` 스테이징 + `fsync` 완료 후 순차 `os.replace()` 커밋, 실패 시 미커밋 `.tmp` 정리.
+  4. 커밋 성공 후에만 메모리 `meta.updated_at` (`timespec="microseconds"`) 및 `meta.schema_version = CURRENT_SCHEMA_VERSION` 갱신.
+- **로드 방어 (`list_slots`, `load_world`)**: 심볼릭 링크·유효하지 않은 `slot_id` 건너뛰기, `meta.slot_id == 디렉터리명` 일치 검사, `(OSError, json.JSONDecodeError, ValueError, KeyError, TypeError, OverflowError)` 포착 후 경고 로그 및 안전 폴백(`None`).
+
+### 2.2 런타임 루트·로깅·오류 표시 (`core/config.py`, `app.py`)
+- `resolve_runtime_root(override=None)` 우선순위:
+  1. 명시적 `override.expanduser().resolve()`
+  2. `VOXEL_FRONTIER_HOME` 환경변수
+  3. 개발 체크아웃 루트 (`not getattr(sys, "frozen", False)` 이고 `spec.md` 존재 시)
+  4. OS 사용자 데이터 디렉터리 (`%LOCALAPPDATA%/voxel_frontier`, `~/Library/Application Support/voxel_frontier`, `$XDG_DATA_HOME/voxel_frontier` 또는 `~/.local/share/voxel_frontier`)
+- **오류 메시지 비노출**:
+  - `app.py`의 `manual_save()` 및 `return_to_title()` 실패 시 기술적 사유(`res.reason`)는 `logger.warning()`으로 `<runtime_root>/logs/voxel_frontier.log`에만 기록하고, HUD 토스트에는 안전한 한국어 안내(`"월드 저장에 실패했습니다. 로그 파일을 확인하세요."`)만 표시합니다.
+  - PyInstaller 창 모드(`sys.frozen`, `win32`, `smoke_frames <= 0`) 치명적 오류 대화상자(`ctypes.windll.user32.MessageBoxW`) 역시 상세 트레이스백 대신 예외 클래스명(`type(exc).__name__`)과 로그 경로만 표시합니다(`tkinter` 미사용).
+- **스모크 실행 격리**: `--no-save` 플래그(및 `main()`/`VoxelFrontierApp.__init__()` 공통 `smoke_frames > 0` 기본값) 시 `SaveStore` 자체를 초기화하지 않아 `saves/` 디렉터리를 생성하지 않습니다.
+
+### 2.3 다국어 리소스 로더 (`src/voxel_frontier/data/catalog.py`)
+- `_LANG_RE = re.compile(r"^[a-zA-Z0-9_-]{2,16}$")`로 `lang` 검증.
+- `load_i18n(lang)`에서 `i18n_root = (Path(__file__).parent / "i18n").resolve()` 기준으로 `raw_path.is_symlink()` 거부 및 `path.parent == i18n_root` / `path.is_relative_to(i18n_root)` 경계 검증 수행.
+
+---
+
+## 3. 역직렬화 · 입력 · 캐시 무결성
+- **코어 수치 정규화 (`core/types.py`)**:
+  - `_finite_float()`: `bool` 거부, `OverflowError` 포착, `math.isfinite()` 강제.
+  - `_safe_int()`: `bool`/`None`/비유한 `float` 거부, `OverflowError` 포착.
+  - `MAX_DAY_NUMBER = 1_000_000`.
+- **청크 델타 및 좌표 정수 검증 (`world/chunk.py:ensure_chunk`, `core/math_utils.py:floor_div_mod`)**: 비-`dict` 버킷 무시, `_CANON_INT_RE` 기반 정규 ASCII `pos_str` 검증(`_MAX_CANON_INT_LEN=300`, `f"{wx},{wy},{wz}" == pos_str`), `bool` 제외 엄격 정수 `BlockId`, `1 <= wy < WORLD_HEIGHT`, 청크 소유권(`key_cx == cx and key_cz == cz`) 검증, `int` 입력에 대한 정확한 `divmod` 분기(`10**400` `OverflowError` 및 IEEE-754 경계 오차 차단).
+- **스냅샷 상한 검증 (`game/persistence.py`)**: `_MAX_DROP_TTL=180.0`, `_MAX_BUFF_MULT=5.0`, `_MAX_BUFF_TIMER=3600.0`, `_MAX_SKILL_CD=600.0`, `_MAX_COORD_ABS=1_000_000_000`, `_MAX_STRUCT_HP=1_000_000`, `_MAX_LEVEL=1_000`, `_MAX_COUNTER=1_000_000_000`, `_MAX_BASE_STAT=100_000`, `_MAX_ID_LEN=64`, 중복 `struct_id` 및 공백 변형 `chests` 키 정리.
+- **미니맵 델타 검증 (`render/hud.py`)**: `_CANON_INT_RE = re.compile(r"\A-?(?:0|[1-9][0-9]*)\Z")` 기반 정규 키·소유권·높이·반경(`±51`)·유효 `BlockId` 검사.
+- **절차적 에셋 캐시 자가 검증**:
+  - `render/atlas.py`: `ATLAS_VERSION=2` 메타(`vf_atlas_version`), PNG `_IEND_TRAILER` CRC 확인, `PIL.Image.verify()`, 포맷/모드/`256×256` 크기 검증, `DecompressionBombError`/`IndexError` 방어.
+  - `audio/synth.py`: `SYNTH_VERSION=2` 및 `.synth_version` 마커, `_is_valid_wav()`(모노·16-bit·`22050 Hz`·`nframes >= 101`·정확한 PCM 길이) 손상 시 자동 재생성.
+- **한글/비-ASCII 경로 안전화**: `render/world_renderer.py`, `render/audio_player.py`, `app.py`(스크린샷 캡처) 모두 Panda3D `Filename.fromOsSpecific()` 사용.
+
+---
+
+## 4. 코드 실행 금지 및 정적 검증
+- `src/` 전체 금지 항목: `__import__`, `exec`, `eval`, `pickle`, `_pickle`, `cPickle`, `marshal`, `shelve`, `runpy`, 동적 `builtins`/`sys.modules`/`importlib` 우회.
+- 헤드리스 엔진 격리: `core/`, `data/`, `world/`, `game/`, `audio/` 내 `ursina`, `panda3d`, `direct` import `0`건.
+- 자동 검증 테스트:
+  - `tests/e2e/test_contracts_and_security.py` (AST 기반 보안·격리 스캔)
+  - `tests/e2e/test_content_integrity.py` (`EventKind` 커버리지, `tr()`/i18n 정합성, 레시피 보존)
+  - `tests/test_audit_regressions.py` (`SEC-F001~F004`, `IMP-F009`)
+  - `tests/test_m5_app_integration.py` (저장 실패 토스트 비노출, `--no-save`, `MessageBoxW` 예외 원문 비노출)
+
+---
+
+## 5. 알려진 한계 및 잔여 리스크
+1. **3파일 순차 `os.replace()` OS 창**: 개별 파일은 `fsync` + 원자적 교체되지만, 3개 파일(`meta.json`, `player.json`, `world_delta.json`)을 순차 교체하는 극단적 전원 차단 순간에는 파일 간 불일치가 발생할 수 있습니다(OS 디렉터리 트랜잭션 미사용).
+2. **`O_NOFOLLOW` / 하드링크 검사 미적용**: 심볼릭 링크는 `is_symlink()`로 사전 차단하지만, TOCTOU 경합을 더 줄이는 POSIX `O_NOFOLLOW`나 하드링크 수 검사는 아직 적용하지 않았습니다.
+3. **비보스 습격자 영속화 미포함**: `WorldSnapshot` v3는 `day_night_state`(습격 진행 플래그·피해 기록)와 소환 보스는 보존하지만, 비보스 일반 습격자 개체 목록은 저장하지 않습니다.
+4. **비정규 좌표 직접 호출 범위**: `world/chunk.py` `ensure_chunk`의 정규 ASCII `pos_str` 검증 및 `core/math_utils.py` `floor_div_mod`의 정확한 `divmod` 분기는 해소 완료되었으며, `world/generator.py`의 `math.hypot(wx, wz)`를 초대형 비정상 좌표로 직접 호출하는 경로는 세이브 상한(`_MAX_COORD_ABS`) 및 정상 게임플레이 외부 영역으로 남아 있습니다.
+5. **물리 Windows 환경 수동 검증 대기**: 본 검증은 Linux 환경에서 수행되었으며, 실제 Windows `.exe`의 `windows-latest` OpenGL 1.1 제약 및 실기기 GPU/OpenAL/`malgun.ttf` 실행은 사용자 환경/CI 실측 확인이 필요합니다.
+
+---
+
+## 6. 취약점 제보 안내
+공개 저장소(<https://github.com/Yupkidangju/voxel_frontier>)의 **GitHub Security Advisories** 또는 **Issues**를 통해 제보해 주세요. 보안상 민감한 문제는 공개 이슈 대신 비공개 Security Advisory 이용을 권장합니다. 재현 시 세이브/로그 파일에 포함된 개인 사용자 경로가 노출되지 않도록 마스킹해 주세요.

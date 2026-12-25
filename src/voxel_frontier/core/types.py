@@ -19,17 +19,33 @@ SEA_LEVEL = 14
 LOAD_RADIUS = 3
 UNLOAD_RADIUS = 4
 DAY_CYCLE_SECONDS = 360.0
+MAX_DAY_NUMBER = 1_000_000
 INVENTORY_SIZE = 27
 HOTBAR_SIZE = 9
 CHEST_SIZE = 18
+CURRENT_SCHEMA_VERSION = 3
 
 
 def _finite_float(val: Any, default: float) -> float:
+    if isinstance(val, bool):
+        return default
     try:
         out = float(val)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return out if math.isfinite(out) else default
+
+
+def _safe_int(val: Any, default: int | None = None) -> int | None:
+    """bool·비유한 float·OverflowError를 거부하며 정수로 안전 변환한다."""
+    if isinstance(val, bool) or val is None:
+        return default
+    if isinstance(val, float) and not math.isfinite(val):
+        return default
+    try:
+        return int(val)
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 class GameMode(str, Enum):
@@ -121,14 +137,13 @@ class ItemStack:
     def from_dict(data: dict[str, Any] | None) -> ItemStack | None:
         if not data or not isinstance(data, dict):
             return None
-        try:
-            item_id = str(data["item_id"])
-            qty = int(data["quantity"])
-        except (KeyError, TypeError, ValueError):
+        raw_id = data.get("item_id")
+        if not isinstance(raw_id, str) or not raw_id.strip():
             return None
-        if not item_id or qty <= 0:
+        qty = _safe_int(data.get("quantity"))
+        if qty is None or qty <= 0:
             return None
-        return ItemStack(item_id=item_id, quantity=qty)
+        return ItemStack(item_id=raw_id, quantity=qty)
 
 
 @dataclass(slots=True)
@@ -156,7 +171,7 @@ class StructureInstance:
             "is_open": self.is_open,
             "hp": self.hp,
             "max_hp": self.max_hp,
-            "cooldown": round(self.cooldown, 4),
+            "cooldown": round(max(0.0, _finite_float(self.cooldown, 0.0)), 4),
             "activated": self.activated,
         }
 
@@ -164,15 +179,27 @@ class StructureInstance:
     def from_dict(data: dict[str, Any]) -> StructureInstance:
         if not isinstance(data, dict):
             raise ValueError("StructureInstance 형식이 올바르지 않습니다.")
-        max_hp = max(1, int(data.get("max_hp", 100)))
-        hp = max(0, min(max_hp, int(data.get("hp", max_hp))))
+        raw_max_hp = _safe_int(data.get("max_hp", 100))
+        if raw_max_hp is None:
+            raise ValueError("StructureInstance max_hp 형식이 올바르지 않습니다.")
+        max_hp = max(1, raw_max_hp)
+        raw_hp = _safe_int(data["hp"]) if "hp" in data else max_hp
+        if raw_hp is None:
+            raise ValueError("StructureInstance hp 형식이 올바르지 않습니다.")
+        hp = max(0, min(max_hp, raw_hp))
+        sx = _safe_int(data["x"])
+        sy = _safe_int(data["y"])
+        sz = _safe_int(data["z"])
+        rot = _safe_int(data.get("rotation", 0))
+        if sx is None or sy is None or sz is None or rot is None:
+            raise ValueError("StructureInstance 좌표/회전 형식이 올바르지 않습니다.")
         return StructureInstance(
             struct_id=str(data["struct_id"]),
             structure_type=str(data["structure_type"]),
-            x=int(data["x"]),
-            y=int(data["y"]),
-            z=int(data["z"]),
-            rotation=int(data.get("rotation", 0)) % 4,
+            x=sx,
+            y=sy,
+            z=sz,
+            rotation=rot % 4,
             is_open=bool(data.get("is_open", False)),
             hp=hp,
             max_hp=max_hp,
@@ -226,6 +253,10 @@ class WorldMeta:
     play_seconds: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
+        tod = _finite_float(self.time_of_day, 0.0) % 1.0
+        if not math.isfinite(tod) or tod >= 1.0 or tod < 0.0:
+            tod = 0.0
+        play_s = max(0.0, _finite_float(self.play_seconds, 0.0))
         return {
             "schema_version": self.schema_version,
             "slot_id": self.slot_id,
@@ -234,24 +265,31 @@ class WorldMeta:
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "day_number": self.day_number,
-            "time_of_day": round(self.time_of_day, 5),
-            "play_seconds": round(self.play_seconds, 2),
+            "time_of_day": min(0.999999, round(tod, 6)),
+            "play_seconds": round(play_s, 2),
         }
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> WorldMeta:
         if not isinstance(data, dict):
             raise ValueError("WorldMeta 형식이 올바르지 않습니다.")
+        schema_version = _safe_int(data.get("schema_version", 1))
+        seed = _safe_int(data["seed"])
+        day_number = _safe_int(data.get("day_number", 1))
+        if schema_version is None or seed is None or day_number is None:
+            raise ValueError("WorldMeta 정수 필드가 올바르지 않습니다.")
         tod = _finite_float(data.get("time_of_day", 0.15), 0.15) % 1.0
+        if not math.isfinite(tod) or tod >= 1.0 or tod < 0.0:
+            tod = 0.0
         play_s = max(0.0, _finite_float(data.get("play_seconds", 0.0), 0.0))
         return WorldMeta(
-            schema_version=int(data.get("schema_version", 1)),
+            schema_version=schema_version,
             slot_id=str(data["slot_id"]),
             world_name=str(data["world_name"]),
-            seed=int(data["seed"]),
+            seed=seed,
             created_at=str(data["created_at"]),
             updated_at=str(data["updated_at"]),
-            day_number=max(1, int(data.get("day_number", 1))),
+            day_number=max(1, min(MAX_DAY_NUMBER, day_number)),
             time_of_day=tod,
             play_seconds=play_s,
         )

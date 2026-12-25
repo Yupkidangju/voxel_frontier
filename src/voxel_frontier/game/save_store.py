@@ -16,15 +16,22 @@ import re
 import shutil
 from typing import Any
 
-from voxel_frontier.core.types import ActionResult, ItemStack, StructureInstance, WorldMeta
+from voxel_frontier.core.types import (
+    CURRENT_SCHEMA_VERSION,
+    ActionResult,
+    ItemStack,
+    StructureInstance,
+    WorldMeta,
+)
+from voxel_frontier.data.catalog import tr
 
 
 logger = logging.getLogger(__name__)
-SLOT_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,40}$")
+SLOT_ID_RE = re.compile(r"\A[a-zA-Z0-9_-]{1,40}\Z")
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
 def sanitize_slot_id(raw_name: str) -> str:
@@ -44,21 +51,52 @@ class WorldSnapshot:
     crops: list[dict[str, Any]] = field(default_factory=list)
     vehicles: list[dict[str, Any]] = field(default_factory=list)
     claimed_landmarks: list[str] = field(default_factory=list)
+    day_night_state: dict[str, Any] | None = None
+    drops: list[dict[str, Any]] = field(default_factory=list)
+    active_boss: dict[str, Any] | None = None
+    riding_vehicle_id: str | None = None
 
 
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _stage_tmp_text(path: Path, text: str) -> Path:
+    """대상 및 임시 파일의 심볼릭 링크를 검증한 뒤 UTF-8 임시 파일을 기록·동기화한다."""
     if path.is_symlink():
         raise ValueError(f"심볼릭 링크 대상에 쓸 수 없습니다: {path.name!r}")
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_suffix(path.suffix + ".tmp")
     if tmp_path.is_symlink():
         raise ValueError(f"심볼릭 링크 임시 파일에 쓸 수 없습니다: {tmp_path.name!r}")
-    text = json.dumps(payload, ensure_ascii=False, indent=2)
-    with tmp_path.open("w", encoding="utf-8") as fp:
-        fp.write(text)
-        fp.flush()
-        os.fsync(fp.fileno())
-    os.replace(tmp_path, path)
+    opened = False
+    try:
+        with tmp_path.open("w", encoding="utf-8") as fp:
+            opened = True
+            fp.write(text)
+            fp.flush()
+            os.fsync(fp.fileno())
+    except BaseException:
+        if opened:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+    return tmp_path
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    tmp_path = _stage_tmp_text(path, text)
+    try:
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
+    _atomic_write_text(path, text)
 
 
 class SaveStore:
@@ -67,7 +105,7 @@ class SaveStore:
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _slot_dir(self, slot_id: str) -> Path:
-        if not isinstance(slot_id, str) or not SLOT_ID_RE.match(slot_id):
+        if not isinstance(slot_id, str) or not SLOT_ID_RE.fullmatch(slot_id):
             raise ValueError(f"유효하지 않은 slot_id: {slot_id!r}")
         raw_target = self.root / slot_id
         if raw_target.is_symlink():
@@ -91,7 +129,7 @@ class SaveStore:
         if not self.root.exists():
             return metas
         for child in self.root.iterdir():
-            if child.is_symlink() or not child.is_dir() or not SLOT_ID_RE.match(child.name):
+            if child.is_symlink() or not child.is_dir() or not SLOT_ID_RE.fullmatch(child.name):
                 continue
             try:
                 slot_dir = self._slot_dir(child.name)
@@ -99,15 +137,19 @@ class SaveStore:
                 if not meta_path.is_file():
                     continue
                 data = json.loads(meta_path.read_text(encoding="utf-8"))
-                metas.append(WorldMeta.from_dict(data))
-            except (OSError, json.JSONDecodeError, ValueError, KeyError, TypeError):
+                meta = WorldMeta.from_dict(data)
+                if meta.slot_id != child.name:
+                    logger.warning("슬롯 ID 불일치로 슬롯을 건너뜁니다: dir=%s meta=%s", child.name, meta.slot_id)
+                    continue
+                metas.append(meta)
+            except (OSError, json.JSONDecodeError, ValueError, KeyError, TypeError, OverflowError):
                 logger.warning("손상되었거나 허용되지 않은 슬롯을 건너뜁니다: %s", child.name)
                 continue
         metas.sort(key=lambda m: m.updated_at, reverse=True)
         return metas
 
     def create_world(self, world_name: str, seed: int | None = None) -> WorldMeta:
-        clean_name = world_name.strip() or "새 모험 월드"
+        clean_name = world_name.strip() or tr("world.default_name")
         base_id = sanitize_slot_id(clean_name)
         slot_id = base_id
         suffix = 1
@@ -118,7 +160,7 @@ class SaveStore:
             seed = random.randint(1, 999_999)
         now = _now_iso()
         meta = WorldMeta(
-            schema_version=3,
+            schema_version=CURRENT_SCHEMA_VERSION,
             slot_id=slot_id,
             world_name=clean_name,
             seed=int(seed),
@@ -138,12 +180,21 @@ class SaveStore:
             meta_path = self._safe_slot_file(slot_dir, "meta.json")
             player_path = self._safe_slot_file(slot_dir, "player.json")
             delta_path = self._safe_slot_file(slot_dir, "world_delta.json")
-            meta.updated_at = _now_iso()
-            meta.schema_version = 3
-            _atomic_write_json(meta_path, meta.to_dict())
-            _atomic_write_json(player_path, snapshot.player)
+            target_paths = (meta_path, player_path, delta_path)
+            tmp_paths = tuple(p.with_suffix(p.suffix + ".tmp") for p in target_paths)
+            # 어떤 임시 파일도 생성·기록하기 전에 세 대상 및 임시 파일의 심볼릭 링크 여부를 먼저 검증한다.
+            for target_path, tmp_path in zip(target_paths, tmp_paths):
+                if target_path.is_symlink():
+                    raise ValueError(f"심볼릭 링크 대상에 쓸 수 없습니다: {target_path.name!r}")
+                if tmp_path.is_symlink():
+                    raise ValueError(f"심볼릭 링크 임시 파일에 쓸 수 없습니다: {tmp_path.name!r}")
+            # 디스크 쓰기 및 원본 meta 변경 전에 세 파일 페이로드를 모두 직렬화·검증한다.
+            new_updated_at = _now_iso()
+            meta_payload = meta.to_dict()
+            meta_payload["updated_at"] = new_updated_at
+            meta_payload["schema_version"] = CURRENT_SCHEMA_VERSION
             delta_payload = {
-                "schema_version": 3,
+                "schema_version": CURRENT_SCHEMA_VERSION,
                 "deltas": snapshot.deltas,
                 "structures": [s.to_dict() for s in snapshot.structures],
                 "chests": {
@@ -154,9 +205,35 @@ class SaveStore:
                 "crops": snapshot.crops,
                 "vehicles": snapshot.vehicles,
                 "claimed_landmarks": snapshot.claimed_landmarks,
+                "day_night_state": snapshot.day_night_state,
+                "drops": snapshot.drops,
+                "active_boss": snapshot.active_boss,
+                "riding_vehicle_id": snapshot.riding_vehicle_id,
             }
-            _atomic_write_json(delta_path, delta_payload)
-        except (OSError, ValueError, TypeError) as exc:
+            meta_text = json.dumps(meta_payload, ensure_ascii=False, indent=2, allow_nan=False)
+            player_text = json.dumps(snapshot.player, ensure_ascii=False, indent=2, allow_nan=False)
+            delta_text = json.dumps(delta_payload, ensure_ascii=False, indent=2, allow_nan=False)
+            # 1단계: 세 임시 파일을 모두 기록·동기화하고 실패 시 생성된 임시 파일을 정리한다.
+            staged: list[tuple[Path, Path]] = []
+            committed_count = 0
+            try:
+                for target_path, text in zip(target_paths, (meta_text, player_text, delta_text)):
+                    staged_tmp = _stage_tmp_text(target_path, text)
+                    staged.append((staged_tmp, target_path))
+                # 2단계: 세 임시 파일이 모두 준비된 뒤에만 원본 파일을 원자적으로 교체한다.
+                for staged_tmp, target_path in staged:
+                    os.replace(staged_tmp, target_path)
+                    committed_count += 1
+            except BaseException:
+                for staged_tmp, _ in staged[committed_count:]:
+                    try:
+                        staged_tmp.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                raise
+            meta.updated_at = new_updated_at
+            meta.schema_version = CURRENT_SCHEMA_VERSION
+        except (OSError, ValueError, TypeError, OverflowError) as exc:
             return ActionResult(False, str(exc))
         return ActionResult(True, data={"slot_id": meta.slot_id})
 
@@ -174,6 +251,8 @@ class SaveStore:
         try:
             raw_meta = json.loads(meta_path.read_text(encoding="utf-8"))
             meta = WorldMeta.from_dict(raw_meta)
+            if meta.slot_id != slot_id:
+                raise ValueError(f"meta.json slot_id 불일치: expected={slot_id!r}, actual={meta.slot_id!r}")
             if not player_path.is_file():
                 return meta, None
             player_data = json.loads(player_path.read_text(encoding="utf-8"))
@@ -186,6 +265,10 @@ class SaveStore:
             crops: list[dict[str, Any]] = []
             vehicles: list[dict[str, Any]] = []
             claimed_landmarks: list[str] = []
+            day_night_state: dict[str, Any] | None = None
+            drops: list[dict[str, Any]] = []
+            active_boss: dict[str, Any] | None = None
+            riding_vehicle_id: str | None = None
             if delta_path.is_file():
                 raw_delta = json.loads(delta_path.read_text(encoding="utf-8"))
                 if not isinstance(raw_delta, dict):
@@ -198,13 +281,19 @@ class SaveStore:
                     for s in raw_structs:
                         try:
                             structures.append(StructureInstance.from_dict(s))
-                        except (KeyError, TypeError, ValueError):
+                        except (KeyError, TypeError, ValueError, OverflowError):
                             continue
                 raw_chests = raw_delta.get("chests", {})
                 if isinstance(raw_chests, dict):
                     for sid, slots in raw_chests.items():
                         if isinstance(slots, list):
-                            chests[str(sid)] = [ItemStack.from_dict(it) for it in slots]
+                            parsed_slots: list[ItemStack | None] = []
+                            for it in slots:
+                                try:
+                                    parsed_slots.append(ItemStack.from_dict(it))
+                                except (KeyError, TypeError, ValueError, OverflowError):
+                                    parsed_slots.append(None)
+                            chests[str(sid)] = parsed_slots
                 raw_graves = raw_delta.get("gravestones", [])
                 if isinstance(raw_graves, list):
                     gravestones = [g for g in raw_graves if isinstance(g, dict)]
@@ -217,7 +306,21 @@ class SaveStore:
                 raw_claims = raw_delta.get("claimed_landmarks", [])
                 if isinstance(raw_claims, list):
                     claimed_landmarks = [str(x) for x in raw_claims if isinstance(x, str)]
-        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+                # 신규 확장 필드는 구버전(v1/v2/v3) 세이브에서 누락되거나 변조되어도 안전하게 기본값 처리
+                raw_dn = raw_delta.get("day_night_state")
+                if isinstance(raw_dn, dict):
+                    day_night_state = raw_dn
+                raw_drops = raw_delta.get("drops", [])
+                if isinstance(raw_drops, list):
+                    drops = [d for d in raw_drops if isinstance(d, dict)]
+                raw_boss = raw_delta.get("active_boss")
+                if isinstance(raw_boss, dict):
+                    active_boss = raw_boss
+                raw_ride = raw_delta.get("riding_vehicle_id")
+                if isinstance(raw_ride, str):
+                    clean_ride = raw_ride.strip()
+                    riding_vehicle_id = clean_ride or None
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError, OverflowError) as exc:
             logger.warning("세이브 로드 실패(%s): %s", slot_id, exc)
             return None
         snapshot = WorldSnapshot(
@@ -229,6 +332,10 @@ class SaveStore:
             crops=crops,
             vehicles=vehicles,
             claimed_landmarks=claimed_landmarks,
+            day_night_state=day_night_state,
+            drops=drops,
+            active_boss=active_boss,
+            riding_vehicle_id=riding_vehicle_id,
         )
         return meta, snapshot
 

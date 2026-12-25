@@ -20,6 +20,7 @@ test_headless:
     - python -m pip install --upgrade pip
     - pip install -r requirements-dev.txt
   script:
+    - python -m compileall -q src tests
     - pytest -v --junitxml=report.xml
   artifacts:
     when: always
@@ -35,7 +36,9 @@ smoke_offscreen:
     - apt-get update && apt-get install -y --no-install-recommends xvfb libgl1 libglib2.0-0 libglu1-mesa fonts-noto-cjk && rm -rf /var/lib/apt/lists/*
     - pip install -r requirements.txt
   script:
-    - xvfb-run -a -s "-screen 0 1280x720x24" env LIBGL_ALWAYS_SOFTWARE=1 python -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --screenshot ci_smoke.png
+    - mkdir -p "$CI_PROJECT_DIR/.cache/vf-smoke"
+    - xvfb-run -a -s "-screen 0 1280x720x24" env LIBGL_ALWAYS_SOFTWARE=1 VOXEL_FRONTIER_HOME="$CI_PROJECT_DIR/.cache/vf-smoke" python -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --no-save --screenshot ci_smoke.png
+    - test -s ci_smoke.png
   artifacts:
     when: always
     expire_in: 14 days

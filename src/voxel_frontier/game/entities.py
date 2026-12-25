@@ -6,9 +6,10 @@ Spec: spec.md §10, §11, §14
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 from typing import Any
 
-from voxel_frontier.core.types import ItemStack, Vec3
+from voxel_frontier.core.types import ItemStack, Vec3, _finite_float, _safe_int
 
 
 def xp_to_next_level(level: int) -> int:
@@ -50,7 +51,8 @@ class PlayerState:
     out_of_combat_timer: float = 5.0
     buff_attack_mult: float = 1.0
     buff_speed_mult: float = 1.0
-    buff_timer: float = 0.0
+    buff_attack_timer: float = 0.0
+    buff_speed_timer: float = 0.0
     skill_cooldowns: dict[str, float] = field(
         default_factory=lambda: {"whirlwind": 0.0, "ground_slam": 0.0, "vital_surge": 0.0}
     )
@@ -71,9 +73,51 @@ class PlayerState:
     gear_upgrades: dict[str, int] = field(
         default_factory=lambda: {"weapon": 0, "tool": 0, "armor": 0}
     )
+    completed_milestones: list[str] = field(default_factory=list)
+    discovered_landmarks: list[str] = field(default_factory=list)
+    wood_gathered: int = 0
+    metal_smelted: int = 0
+    crops_harvested: int = 0
+    fish_caught: int = 0
+    raids_survived: int = 0
 
     # 부활 기준점
     respawn_anchor: Vec3 = field(default_factory=lambda: Vec3(0.5, 18.0, 0.5))
+
+    @property
+    def buff_timer(self) -> float:
+        """공격·이동 버프 타이머 중 더 긴 잔여 시간을 반환한다(기존 코드 호환)."""
+        return max(self.buff_attack_timer, self.buff_speed_timer)
+
+    @buff_timer.setter
+    def buff_timer(self, value: float) -> None:
+        """기존 통합 buff_timer 대입 호출을 분리 타이머에 안전하게 반영한다."""
+        if isinstance(value, bool):
+            raw = 0.0
+        else:
+            try:
+                raw = float(value)
+            except (TypeError, ValueError, OverflowError):
+                raw = 0.0
+        v = max(0.0, raw) if math.isfinite(raw) else 0.0
+        cur = max(self.buff_attack_timer, self.buff_speed_timer)
+        if v == 0.0:
+            self.buff_attack_timer = 0.0
+            self.buff_speed_timer = 0.0
+        elif v < cur:
+            delta = cur - v
+            self.buff_attack_timer = max(0.0, self.buff_attack_timer - delta)
+            self.buff_speed_timer = max(0.0, self.buff_speed_timer - delta)
+        else:
+            has_atk = self.buff_attack_mult > 1.0
+            has_spd = self.buff_speed_mult > 1.0
+            if has_atk:
+                self.buff_attack_timer = v
+            if has_spd:
+                self.buff_speed_timer = v
+            if not has_atk and not has_spd:
+                self.buff_attack_timer = v
+                self.buff_speed_timer = v
 
 
 @dataclass(slots=True)
@@ -118,15 +162,36 @@ class CropState:
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> CropState:
-        import math
-        raw_g = float(data.get("growth", 0.0))
+        if not isinstance(data, dict):
+            raise ValueError("CropState 형식이 올바르지 않습니다.")
+        cx = _safe_int(data.get("x"))
+        cy = _safe_int(data.get("y"))
+        cz = _safe_int(data.get("z"))
+        if cx is None or cy is None or cz is None or max(abs(cx), abs(cy), abs(cz)) > 1_000_000_000:
+            raise ValueError("CropState 좌표 형식이 올바르지 않습니다.")
+        raw_g_val = data.get("growth", 0.0)
+        if isinstance(raw_g_val, bool):
+            raw_g = 0.0
+        else:
+            try:
+                raw_g = float(raw_g_val)
+            except (TypeError, ValueError, OverflowError):
+                raw_g = 0.0
         g = max(0.0, min(100.0, raw_g if math.isfinite(raw_g) else 0.0))
-        raw_stage = int(data.get("stage", min(3, int(g // 33.4))))
+        default_stage = 3 if g >= 100.0 else min(3, int(g // 33.4))
+        raw_stage_val = data.get("stage", default_stage)
+        if isinstance(raw_stage_val, bool):
+            raw_stage = default_stage
+        else:
+            try:
+                raw_stage = int(raw_stage_val)
+            except (TypeError, ValueError, OverflowError):
+                raw_stage = default_stage
         return CropState(
             crop_id=str(data.get("crop_id", "wheat")),
-            x=int(data["x"]),
-            y=int(data["y"]),
-            z=int(data["z"]),
+            x=cx,
+            y=cy,
+            z=cz,
             growth=g,
             stage=max(0, min(3, raw_stage)),
         )
@@ -147,6 +212,7 @@ class VehicleEntity:
     kind: str                 # "minecart" | "rowboat"
     pos: Vec3
     yaw: float = 0.0
+    # 탈것 관성/가속 연출 확장을 위한 예약 속도 필드
     vel_x: float = 0.0
     vel_z: float = 0.0
 
@@ -154,17 +220,27 @@ class VehicleEntity:
         return {
             "vehicle_id": self.vehicle_id,
             "kind": self.kind,
-            "pos": self.pos.to_list(),
-            "yaw": round(self.yaw, 2),
+            "pos": [
+                round(_finite_float(self.pos.x, 0.0), 4),
+                round(_finite_float(self.pos.y, 0.0), 4),
+                round(_finite_float(self.pos.z, 0.0), 4),
+            ],
+            "yaw": round(_finite_float(self.yaw, 0.0), 2),
         }
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> VehicleEntity:
-        import math
         kind = str(data["kind"])
         if kind not in ("minecart", "rowboat"):
             raise ValueError(f"유효하지 않은 탈것 종류: {kind!r}")
-        raw_yaw = float(data.get("yaw", 0.0))
+        raw_yaw_val = data.get("yaw", 0.0)
+        if isinstance(raw_yaw_val, bool):
+            raw_yaw = 0.0
+        else:
+            try:
+                raw_yaw = float(raw_yaw_val)
+            except (TypeError, ValueError, OverflowError):
+                raw_yaw = 0.0
         return VehicleEntity(
             vehicle_id=str(data["vehicle_id"]),
             kind=kind,

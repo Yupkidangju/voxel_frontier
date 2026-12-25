@@ -6,7 +6,7 @@ Invariant: 모든 ID 는 이 파일에서 정의되며 다른 모듈에 중복 �
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 import re
@@ -36,7 +36,7 @@ class BlockDef:
 class ItemDef:
     item_id: str
     name_key: str
-    kind: str                    # resource | block | structure | weapon_sword | weapon_axe | weapon_bow | weapon_staff | tool_pickaxe | armor | food | reserved
+    kind: str                    # resource | block | structure | weapon_sword | weapon_axe | weapon_bow | weapon_staff | tool_pickaxe | tool_hoe | tool_fishing | armor | food | potion | seed | vehicle | summon | trophy
     max_stack: int = 99
     atk: int = 0
     defense: int = 0
@@ -55,6 +55,7 @@ class ItemDef:
     summon_boss: str | None = None
     place_vehicle: str | None = None
     color_hex: str = "#CBD5E1"
+    desc_key: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,16 +78,18 @@ class StructureDef:
     slow_duration: float = 0.0
     color_hex: str = "#A88255"
     phase: int = 1
+    is_station: bool = False
+    craft_category: str = ""
 
 
 @dataclass(frozen=True, slots=True)
 class RecipeDef:
     recipe_id: str
-    category: str                # basic | gear | build | station | smelt
+    category: str                # basic | gear | build | station | smelt | cook | alchemy
     output_item: str
     output_qty: int
     ingredients: tuple[tuple[str, int], ...]
-    station: str | None = None   # None | "workbench" | "furnace"
+    station: str | None = None   # None | "workbench" | "furnace" | "cooking_pot" | "alchemy_bench"
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +132,32 @@ class BiomeDef:
     biome_id: BiomeId
     name_key: str
     ground_color: str
+
+
+@dataclass(frozen=True, slots=True)
+class MilestoneDef:
+    """개척 마일스톤 순수 데이터 정의."""
+
+    milestone_id: str
+    title_key: str
+    hint_key: str
+    metric: str
+    target: int
+    xp_reward: int
+    bonus_item: str | None = None
+    bonus_qty: int = 0
+
+
+# 장비 강화 단계 상한 및 단계별 재료 비용 (단일 진실 원천)
+MAX_UPGRADE_LEVEL = 5
+
+UPGRADE_COSTS: dict[int, tuple[tuple[str, int], ...]] = {
+    0: (("copper_ingot", 2),),
+    1: (("iron_ingot", 2),),
+    2: (("iron_ingot", 3), ("coal", 2)),
+    3: (("crystal_shard", 3), ("iron_ingot", 2)),
+    4: (("crystal_shard", 5), ("iron_ingot", 4)),
+}
 
 
 # 아틀라스 타일 인덱스 (4×4 = 16 타일, 추가로 색 틴팅과 조합)
@@ -252,7 +281,7 @@ BLOCKS: dict[BlockId, BlockDef] = {
         base_color=(98, 62, 34),
     ),
     BlockId.BRIDGE_PLANK: BlockDef(
-        BlockId.BRIDGE_PLANK, "bridge_plank", True, True, 0.70, "axe", "planks", 1,
+        BlockId.BRIDGE_PLANK, "bridge_plank", True, True, 0.70, "axe", "bridge_plank", 1,
         atlas_top=TILE_PLANKS, atlas_side=TILE_PLANKS, atlas_bottom=TILE_PLANKS,
         base_color=(158, 114, 68),
     ),
@@ -267,10 +296,12 @@ STRUCTURES: dict[str, StructureDef] = {
     "workbench": StructureDef(
         "workbench", "struct.workbench", solid=True, max_hp=140,
         interactable=True, color_hex="#B47B44",
+        is_station=True, craft_category="gear",
     ),
     "furnace": StructureDef(
         "furnace", "struct.furnace", solid=True, max_hp=180,
         light_radius=6.0, light_color=(1.0, 0.50, 0.20), interactable=True, color_hex="#6B7280",
+        is_station=True, craft_category="smelt",
     ),
     "chest": StructureDef(
         "chest", "struct.chest", solid=True, max_hp=140,
@@ -301,6 +332,7 @@ STRUCTURES: dict[str, StructureDef] = {
     "alchemy_bench": StructureDef(
         "alchemy_bench", "struct.alchemy_bench", solid=True, max_hp=140,
         light_radius=5.0, light_color=(0.72, 0.45, 1.0), interactable=True, color_hex="#8B5CF6", phase=2,
+        is_station=True, craft_category="alchemy",
     ),
     "farmland_plot": StructureDef(
         "farmland_plot", "struct.farmland_plot", solid=False, max_hp=60,
@@ -309,6 +341,7 @@ STRUCTURES: dict[str, StructureDef] = {
     "cooking_pot": StructureDef(
         "cooking_pot", "struct.cooking_pot", solid=True, max_hp=120,
         light_radius=5.5, light_color=(1.0, 0.62, 0.25), interactable=True, color_hex="#374151", phase=2,
+        is_station=True, craft_category="cook",
     ),
     "spike_trap": StructureDef(
         "spike_trap", "struct.spike_trap", solid=False, max_hp=120,
@@ -326,6 +359,18 @@ STRUCTURES: dict[str, StructureDef] = {
     "waypoint_obelisk": StructureDef(
         "waypoint_obelisk", "struct.waypoint_obelisk", solid=True, max_hp=400,
         light_radius=8.5, light_color=(0.35, 0.85, 1.0), interactable=True, color_hex="#38BDF8", phase=3,
+    ),
+    "forest_pedestal": StructureDef(
+        "forest_pedestal", "struct.forest_pedestal", solid=True, max_hp=250,
+        light_radius=6.0, light_color=(0.20, 0.85, 0.45), color_hex="#16A34A", phase=3,
+    ),
+    "mountain_pedestal": StructureDef(
+        "mountain_pedestal", "struct.mountain_pedestal", solid=True, max_hp=280,
+        light_radius=6.0, light_color=(0.75, 0.82, 0.92), color_hex="#94A3B8", phase=3,
+    ),
+    "crystal_pedestal": StructureDef(
+        "crystal_pedestal", "struct.crystal_pedestal", solid=True, max_hp=280,
+        light_radius=7.0, light_color=(0.68, 0.42, 1.0), color_hex="#8B5CF6", phase=3,
     ),
 }
 
@@ -352,15 +397,15 @@ ITEMS: dict[str, ItemDef] = {
     # 음식 & 물약
     "berry": ItemDef("berry", "item.berry", "food", max_stack=40, hunger_restore=14, hp_restore=8, color_hex="#E11D48"),
     "raw_meat": ItemDef("raw_meat", "item.raw_meat", "food", max_stack=30, hunger_restore=18, hp_restore=6, color_hex="#F87171"),
-    "cooked_meat": ItemDef("cooked_meat", "item.cooked_meat", "food", max_stack=30, hunger_restore=38, hp_restore=24, buff_attack_mult=1.15, buff_duration=30.0, color_hex="#C2410C"),
-    "cooked_berry": ItemDef("cooked_berry", "item.cooked_berry", "food", max_stack=40, hunger_restore=26, hp_restore=18, color_hex="#FB7185"),
-    "ration": ItemDef("ration", "item.ration", "food", max_stack=20, hunger_restore=50, hp_restore=35, buff_attack_mult=1.20, buff_duration=45.0, color_hex="#FACC15"),
+    "cooked_meat": ItemDef("cooked_meat", "item.cooked_meat", "food", max_stack=30, hunger_restore=44, hp_restore=30, buff_attack_mult=1.18, buff_duration=35.0, color_hex="#C2410C"),
+    "cooked_berry": ItemDef("cooked_berry", "item.cooked_berry", "food", max_stack=40, hunger_restore=24, hp_restore=16, color_hex="#FB7185"),
+    "ration": ItemDef("ration", "item.ration", "food", max_stack=20, hunger_restore=40, hp_restore=24, buff_attack_mult=1.0, buff_duration=0.0, color_hex="#FACC15"),
     "wheat": ItemDef("wheat", "item.wheat", "resource", max_stack=99, color_hex="#FBBF24"),
-    "bread": ItemDef("bread", "item.bread", "food", max_stack=30, hunger_restore=34, hp_restore=16, color_hex="#D97706"),
-    "berry_jam": ItemDef("berry_jam", "item.berry_jam", "food", max_stack=20, hunger_restore=28, hp_restore=22, buff_speed_mult=1.18, buff_duration=25.0, color_hex="#BE123C"),
+    "bread": ItemDef("bread", "item.bread", "food", max_stack=30, hunger_restore=42, hp_restore=22, color_hex="#D97706"),
+    "berry_jam": ItemDef("berry_jam", "item.berry_jam", "food", max_stack=20, hunger_restore=32, hp_restore=26, buff_speed_mult=1.20, buff_duration=30.0, color_hex="#BE123C"),
     "raw_fish": ItemDef("raw_fish", "item.raw_fish", "food", max_stack=30, hunger_restore=16, hp_restore=6, color_hex="#38BDF8"),
-    "cooked_fish": ItemDef("cooked_fish", "item.cooked_fish", "food", max_stack=30, hunger_restore=36, hp_restore=24, buff_speed_mult=1.15, buff_duration=25.0, color_hex="#0284C7"),
-    "hearty_stew": ItemDef("hearty_stew", "item.hearty_stew", "food", max_stack=20, hunger_restore=65, hp_restore=48, buff_attack_mult=1.22, buff_speed_mult=1.12, buff_duration=60.0, color_hex="#EA580C"),
+    "cooked_fish": ItemDef("cooked_fish", "item.cooked_fish", "food", max_stack=30, hunger_restore=38, hp_restore=26, buff_speed_mult=1.15, buff_duration=30.0, color_hex="#0284C7"),
+    "hearty_stew": ItemDef("hearty_stew", "item.hearty_stew", "food", max_stack=20, hunger_restore=70, hp_restore=52, buff_attack_mult=1.25, buff_speed_mult=1.15, buff_duration=60.0, color_hex="#EA580C"),
     "hp_potion": ItemDef("hp_potion", "item.hp_potion", "potion", max_stack=20, hp_restore=55, color_hex="#F43F5E"),
     "stamina_potion": ItemDef("stamina_potion", "item.stamina_potion", "potion", max_stack=20, stamina_restore=100, buff_speed_mult=1.25, buff_duration=15.0, color_hex="#10B981"),
     "power_elixir": ItemDef("power_elixir", "item.power_elixir", "potion", max_stack=15, buff_attack_mult=1.35, buff_duration=35.0, color_hex="#A855F7"),
@@ -376,12 +421,14 @@ ITEMS: dict[str, ItemDef] = {
     "crystal_staff": ItemDef("crystal_staff", "item.crystal_staff", "weapon_staff", max_stack=1, atk=30, attack_speed=0.62, attack_range=12.0, stamina_cost=14.0, color_hex="#A78BFA"),
     "wood_pickaxe": ItemDef("wood_pickaxe", "item.wood_pickaxe", "tool_pickaxe", max_stack=1, atk=5, tool_power=1.6, attack_range=6.0, color_hex="#B48352"),
     "stone_pickaxe": ItemDef("stone_pickaxe", "item.stone_pickaxe", "tool_pickaxe", max_stack=1, atk=7, tool_power=2.3, attack_range=6.0, color_hex="#94A3B8"),
+    "copper_pickaxe": ItemDef("copper_pickaxe", "item.copper_pickaxe", "tool_pickaxe", max_stack=1, atk=8, tool_power=2.75, attack_range=6.0, color_hex="#D97742"),
     "iron_pickaxe": ItemDef("iron_pickaxe", "item.iron_pickaxe", "tool_pickaxe", max_stack=1, atk=9, tool_power=3.2, attack_range=6.0, color_hex="#CBD5E1"),
     "hoe": ItemDef("hoe", "item.hoe", "tool_hoe", max_stack=1, atk=4, tool_power=1.2, attack_range=6.0, color_hex="#9A6B42"),
     "fishing_rod": ItemDef("fishing_rod", "item.fishing_rod", "tool_fishing", max_stack=1, atk=2, attack_range=6.5, color_hex="#0EA5E9"),
     "wheat_seed": ItemDef("wheat_seed", "item.wheat_seed", "seed", max_stack=60, color_hex="#A3E635"),
     # 방어구
     "leather_armor": ItemDef("leather_armor", "item.leather_armor", "armor", max_stack=1, defense=10, color_hex="#92400E"),
+    "copper_armor": ItemDef("copper_armor", "item.copper_armor", "armor", max_stack=1, defense=17, color_hex="#C86D3B"),
     "iron_armor": ItemDef("iron_armor", "item.iron_armor", "armor", max_stack=1, defense=24, color_hex="#9CA3AF"),
     "crystal_armor": ItemDef("crystal_armor", "item.crystal_armor", "armor", max_stack=1, defense=38, color_hex="#60A5FA"),
     # 배치 가능 구조물
@@ -409,9 +456,19 @@ ITEMS: dict[str, ItemDef] = {
     "forest_totem": ItemDef("forest_totem", "item.forest_totem", "summon", max_stack=3, summon_boss="forest_guardian", color_hex="#15803D"),
     "mountain_core": ItemDef("mountain_core", "item.mountain_core", "summon", max_stack=3, summon_boss="mountain_golem_boss", color_hex="#64748B"),
     "crystal_sigil": ItemDef("crystal_sigil", "item.crystal_sigil", "summon", max_stack=3, summon_boss="crystal_lord", color_hex="#7C3AED"),
-    "forest_trophy": ItemDef("forest_trophy", "item.forest_trophy", "resource", max_stack=5, color_hex="#22C55E"),
-    "mountain_trophy": ItemDef("mountain_trophy", "item.mountain_trophy", "resource", max_stack=5, color_hex="#94A3B8"),
-    "crystal_trophy": ItemDef("crystal_trophy", "item.crystal_trophy", "resource", max_stack=5, color_hex="#A78BFA"),
+    "forest_trophy": ItemDef("forest_trophy", "item.forest_trophy", "trophy", max_stack=5, color_hex="#22C55E"),
+    "mountain_trophy": ItemDef("mountain_trophy", "item.mountain_trophy", "trophy", max_stack=5, color_hex="#94A3B8"),
+    "crystal_trophy": ItemDef("crystal_trophy", "item.crystal_trophy", "trophy", max_stack=5, color_hex="#A78BFA"),
+    # 보스 증표 제단
+    "forest_pedestal": ItemDef("forest_pedestal", "item.forest_pedestal", "structure", max_stack=1, place_structure="forest_pedestal", color_hex="#16A34A"),
+    "mountain_pedestal": ItemDef("mountain_pedestal", "item.mountain_pedestal", "structure", max_stack=1, place_structure="mountain_pedestal", color_hex="#94A3B8"),
+    "crystal_pedestal": ItemDef("crystal_pedestal", "item.crystal_pedestal", "structure", max_stack=1, place_structure="crystal_pedestal", color_hex="#8B5CF6"),
+}
+
+# 모든 아이템에 기본 설명 키(desc.<item_id>)를 일관되게 연결한다.
+ITEMS = {
+    item_id: replace(idef, desc_key=idef.desc_key or f"desc.{item_id}")
+    for item_id, idef in ITEMS.items()
 }
 
 
@@ -444,24 +501,29 @@ RECIPES: list[RecipeDef] = [
     RecipeDef("craft_minecart", "build", "minecart", 1, (("iron_ingot", 5), ("planks", 4)), station="workbench"),
     RecipeDef("craft_rowboat", "build", "rowboat", 1, (("planks", 6), ("wood_stick", 2))),
     RecipeDef("craft_waypoint", "station", "waypoint_obelisk", 1, (("cobblestone", 10), ("crystal_shard", 4), ("iron_ingot", 2)), station="workbench"),
+    RecipeDef("craft_forest_pedestal", "build", "forest_pedestal", 1, (("forest_trophy", 1), ("cobblestone", 4), ("wood_log", 4)), station="workbench"),
+    RecipeDef("craft_mountain_pedestal", "build", "mountain_pedestal", 1, (("mountain_trophy", 1), ("cobblestone", 6), ("iron_ingot", 2)), station="workbench"),
+    RecipeDef("craft_crystal_pedestal", "build", "crystal_pedestal", 1, (("crystal_trophy", 1), ("crystal_shard", 4), ("iron_ingot", 2)), station="workbench"),
     # 제련 / 요리 / 연금
     RecipeDef("smelt_copper", "smelt", "copper_ingot", 1, (("copper_ore", 1), ("coal", 1)), station="furnace"),
     RecipeDef("smelt_iron", "smelt", "iron_ingot", 1, (("iron_ore", 1), ("coal", 1)), station="furnace"),
-    RecipeDef("cook_meat", "smelt", "cooked_meat", 1, (("raw_meat", 1),), station="furnace"),
+    RecipeDef("cook_meat", "cook", "cooked_meat", 1, (("raw_meat", 1),), station="cooking_pot"),
     RecipeDef("cook_berry", "basic", "cooked_berry", 1, (("berry", 2),)),
-    RecipeDef("craft_ration", "basic", "ration", 1, (("cooked_berry", 2), ("slime_gel", 1))),
-    RecipeDef("cook_fish", "smelt", "cooked_fish", 1, (("raw_fish", 1),), station="cooking_pot"),
-    RecipeDef("cook_bread", "smelt", "bread", 1, (("wheat", 3),), station="cooking_pot"),
-    RecipeDef("cook_berry_jam", "smelt", "berry_jam", 1, (("berry", 3), ("wheat", 1)), station="cooking_pot"),
-    RecipeDef("cook_hearty_stew", "smelt", "hearty_stew", 1, (("raw_meat", 1), ("raw_fish", 1), ("wheat", 2)), station="cooking_pot"),
-    RecipeDef("brew_hp_potion", "smelt", "hp_potion", 1, (("slime_gel", 2), ("berry", 2)), station="alchemy_bench"),
-    RecipeDef("brew_stamina_potion", "smelt", "stamina_potion", 1, (("fiber", 3), ("crystal_shard", 1)), station="alchemy_bench"),
-    RecipeDef("brew_power_elixir", "smelt", "power_elixir", 1, (("slime_gel", 2), ("crystal_shard", 2), ("raw_meat", 1)), station="alchemy_bench"),
+    RecipeDef("craft_ration", "basic", "ration", 1, (("cooked_berry", 1), ("slime_gel", 1))),
+    RecipeDef("cook_fish", "cook", "cooked_fish", 1, (("raw_fish", 1),), station="cooking_pot"),
+    RecipeDef("cook_bread", "cook", "bread", 1, (("wheat", 3),), station="cooking_pot"),
+    RecipeDef("cook_berry_jam", "cook", "berry_jam", 1, (("berry", 3), ("wheat", 1)), station="cooking_pot"),
+    RecipeDef("cook_hearty_stew", "cook", "hearty_stew", 1, (("raw_meat", 1), ("raw_fish", 1), ("wheat", 2)), station="cooking_pot"),
+    RecipeDef("brew_hp_potion", "alchemy", "hp_potion", 1, (("slime_gel", 2), ("berry", 2)), station="alchemy_bench"),
+    RecipeDef("brew_stamina_potion", "alchemy", "stamina_potion", 1, (("fiber", 3), ("crystal_shard", 1)), station="alchemy_bench"),
+    RecipeDef("brew_power_elixir", "alchemy", "power_elixir", 1, (("slime_gel", 2), ("crystal_shard", 2), ("raw_meat", 1)), station="alchemy_bench"),
     # 장비 & 보스 토템
     RecipeDef("craft_stone_sword", "gear", "stone_sword", 1, (("cobblestone", 3), ("wood_stick", 2)), station="workbench"),
     RecipeDef("craft_stone_pickaxe", "gear", "stone_pickaxe", 1, (("cobblestone", 3), ("wood_stick", 2)), station="workbench"),
     RecipeDef("craft_wood_bow", "gear", "wood_bow", 1, (("wood_stick", 4), ("fiber", 3)), station="workbench"),
     RecipeDef("craft_copper_sword", "gear", "copper_sword", 1, (("copper_ingot", 3), ("wood_stick", 2)), station="workbench"),
+    RecipeDef("craft_copper_pickaxe", "gear", "copper_pickaxe", 1, (("copper_ingot", 3), ("wood_stick", 2)), station="workbench"),
+    RecipeDef("craft_copper_armor", "gear", "copper_armor", 1, (("copper_ingot", 5), ("fiber", 2)), station="workbench"),
     RecipeDef("craft_iron_sword", "gear", "iron_sword", 1, (("iron_ingot", 3), ("wood_stick", 2)), station="workbench"),
     RecipeDef("craft_iron_axe", "gear", "iron_axe", 1, (("iron_ingot", 3), ("wood_stick", 2)), station="workbench"),
     RecipeDef("craft_iron_pickaxe", "gear", "iron_pickaxe", 1, (("iron_ingot", 3), ("wood_stick", 2)), station="workbench"),
@@ -549,6 +611,20 @@ BIOMES: dict[BiomeId, BiomeDef] = {
     BiomeId.ROCK_SNOW_MOUNTAIN: BiomeDef(BiomeId.ROCK_SNOW_MOUNTAIN, "biome.rock_snow_mountain", "#94A3B8"),
     BiomeId.ANCIENT_CRYSTAL: BiomeDef(BiomeId.ANCIENT_CRYSTAL, "biome.ancient_crystal", "#6D5CE7"),
 }
+
+
+MILESTONES: tuple[MilestoneDef, ...] = (
+    MilestoneDef("first_timber", "milestone.first_timber.title", "milestone.first_timber.hint", "wood_gathered", 5, 40, "torch", 4),
+    MilestoneDef("base_camp", "milestone.base_camp.title", "milestone.base_camp.hint", "base_stations_placed", 1, 60, "berry", 6),
+    MilestoneDef("metal_age", "milestone.metal_age.title", "milestone.metal_age.hint", "metal_smelted", 3, 90, "coal", 6),
+    MilestoneDef("homestead", "milestone.homestead.title", "milestone.homestead.hint", "lifestyle_actions", 2, 100, "wheat_seed", 4),
+    MilestoneDef("night_watch", "milestone.night_watch.title", "milestone.night_watch.hint", "raids_survived", 1, 120, "hp_potion", 2),
+    MilestoneDef("ruin_seeker", "milestone.ruin_seeker.title", "milestone.ruin_seeker.hint", "landmarks_discovered", 1, 140, "ration", 2),
+    MilestoneDef("wayfarer", "milestone.wayfarer.title", "milestone.wayfarer.hint", "waypoints_placed", 2, 160, "power_elixir", 1),
+    MilestoneDef("frontier_champion", "milestone.frontier_champion.title", "milestone.frontier_champion.hint", "bosses_defeated", 3, 350, "crystal_shard", 10),
+)
+
+MILESTONE_MAP: dict[str, MilestoneDef] = {m.milestone_id: m for m in MILESTONES}
 
 
 STARTER_HOTBAR: list[tuple[str, int]] = [

@@ -1,73 +1,64 @@
 # 복셀 프론티어 (Voxel Frontier) — 구현 요약 (`IMPLEMENTATION_SUMMARY.md`)
 
-> 문서 버전: `0.4.0` (Turn 1 감사 보완 반영) | 작성일: `2026-12-21` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/audit/audit_report_1.md`
+> 문서 버전: `0.4.0` (`c799600` + `[Unreleased]` 유기적 연결성·완성도 업그레이드 + Turn 3 감사 보완) | 최신 동기화: `2026-12-25` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/audit/audit_report_1.md`, `docs/audit/audit_report_2.md`, `docs/audit/audit_report_3.md`, `SECURITY.md`
 
 ## 1. 전체 런타임 흐름
-1. `python3 -m voxel_frontier` (또는 설치형 `voxel-frontier`) → `voxel_frontier.app.main()` 실행
-2. `core/config.py:resolve_runtime_root()`로 런타임 경로 결정(`VOXEL_FRONTIER_HOME` → 개발 루트(`spec.md` 존재 시) → OS 사용자 데이터 경로)
-3. `.cache/voxel_atlas.png` (Pillow 4×4 절차적 복셀 타일 아틀라스) 및 `.cache/audio/*.wav` (순수 Python 효과음/앰비언트 루프 13종) 자동 생성
-4. Ursina 8.3.0 / Panda3D 1.10.16 창(`1280×720`) 초기화, 직교 카메라(`fov=22`, 피치 `38°`, 요 `45°` 시작) 설정, 시스템 한글 폰트(`NotoSansCJK-Regular.ttc`) 적용
-5. 타이틀(`TITLE`) → 월드 선택/생성(`WORLD_SELECT`, 결정론적 시드 `blake2b`) → 플레이(`PLAYING`) 진입
-6. 매 프레임 직교 마우스 레이캐스트(`compute_ortho_ray_origin`, 구조물/작물/조건부 수면 피킹) → `SimulationEngine.step(dt, InputState)` 실행 → `GameEvent` 리스트 반환 → 오디오(`door_toggle` 포함, 음소거 토글 지원)/파티클/데미지 팝업/히트 스톱/카메라 쉐이크/HUD(`Texture.apply()` 미니맵·보스 HP 바·채굴 진행도·제작 필터·장비 장착/해제·강화·보관함 백팩 포함) 반영 → `60s`마다 자동 저장
+1. `python3 -m voxel_frontier` (또는 설치형 `voxel-frontier`, Windows 번들 `VoxelFrontier/VoxelFrontier.exe` → `packaging/pyinstaller_entry.py`) → `voxel_frontier.app.main()` 실행
+2. Windows 번들은 `voxel_frontier.app`/`ursina`/`panda3d` import **이전**에 `sys.frozen` stdio 보정(`os.devnull`)과 심볼릭 링크 거부 회전 로그(`RotatingFileHandler`, `2 MB × 3`, `<runtime_root>/logs/voxel_frontier.log`)를 구성하며, `app.main()`도 `core/config.py:resolve_runtime_root()` 해석 후 동일한 로깅 경계를 적용한다.
+3. `--self-check` 플래그 시 창 생성 없이 번들 import·`load_i18n("ko")`·아틀라스/오디오 생성·`SimulationEngine` 1틱·`saves/` 미생성을 검증해 `self-check OK` 로그를 남기고 종료 코드 `0` 반환(실패 시 대화상자 없이 `1`). `--no-save` 플래그(또는 `main()`/`VoxelFrontierApp.__init__()` 공통 `smoke_frames > 0` 기본값) 시 `SaveStore` 미초기화(`saves/` 미생성)
+4. `.cache/voxel_atlas.png`(`ATLAS_VERSION=2`, `256×256` RGBA PNG, 메타·CRC 검증) 및 `.cache/audio/*.wav`(`SYNTH_VERSION=2`, `29` WAV: 앰비언트 `6` + SFX `23`) 자동 생성/복구
+5. Ursina 8.3.0 / Panda3D 1.10.16 창(`1280×720`, `window.fps_counter.enabled = False`) 초기화, 직교 카메라(`fov=22`, 피치 `38°`, 요 `45°`) 설정, 한글 폰트(`NotoSansCJK-Regular.ttc` 등) 적용, `HudController` 확장 콜백 `6`종 연결
+6. `TITLE` ↔ `WORLD_SELECT`(페이지네이션 `>5`, `Esc`/`Enter`) → `PLAYING` 진입(`_victory_shown` 보스 클리어 초기화, `initial_burst=True`, 카메라 스냅, 동적 앰비언트 시작)
+7. 매 프레임 직교 마우스 레이캐스트(`compute_ortho_ray_origin`) → `F` 입력 시 `step()` 직전 예비 시설 탭(`pending_station_tab`) 확보 후 `SimulationEngine.step(dt, InputState)` 실행 → `step()` 이후 `_station_tab_from_events(events)` 결과를 우선 적용(미일치 시 `pending_station_tab` 폴백) → `entity_renderer.handle_events()` & `app._dispatch_events()`(`34`종 `EventKind` 전수 처리, 거리 감쇠 오디오, 원거리 흔들림 억제) → 동적 앰비언트 전환(`active_ambient_track()`) → `not no_save` 시 `60s` 자동 저장
+8. `return_to_title()` 시 저장 시도(실패 사유는 로그만 기록, 토스트는 원문 비노출 안내), `stop_ambient()`, 입력/연출/승리 플래그 초기화, `clear_transient_state()` 선행 호출
 
-## 2. 시스템 분해 및 파일 책임
+## 2. `src/voxel_frontier/` 아키텍처 및 실측 LOC (`39` `.py` 파일 / `ko.json` 포함 `40`, `12,730` LOC)
 
-| 계층 | 주요 파일 | 책임 |
-|---|---|---|
-| 코어 계약 | `core/config.py`, `core/types.py`, `core/events.py`, `core/math_utils.py` | 런타임 경로 해석, Enum/Dataclass 계약(`WAYPOINT` 포함) 및 유한/범위 역직렬화 검증, `make_event(kind, /, **payload)`, 결정론적 2D 노이즈/`deterministic_seed`/`compute_ortho_ray_origin`, 카메라 방향 변환 |
-| 데이터/i18n | `data/catalog.py`, `data/i18n/ko.json` | Phase 1~4 블록·아이템·구조물·레시피·바이옴·몬스터/보스·스킬 단일 카탈로그, 언어 코드/경계 검증 `load_i18n`, 한국어 문자열 테이블(`item.alchemy_bench` 등 전 키 완비) |
-| 월드/물리 | `world/generator.py`, `world/chunk.py`, `world/mesher.py`, `world/physics.py` | 무한 바이옴/강/산/수정/나무/광석 생성, `16×16×48` 청크 스트리밍·델타 검증·인접 `dirty` 전파, 노출면 컬링+코너 AO+물 측면 메시, AABB 충돌/물 부력/DDA 레이캐스트(`extra_targets`, `include_water`) |
-| 게임 로직 | `game/entities.py`, `game/inventory.py`, `game/crafting.py`, `game/combat.py`, `game/day_night.py`, `game/save_store.py`, `game/simulation.py` | 인벤토리/핫바/장비(`unequip`·`effective_tool`)·보관함, 4스테이션 제작 검증, 3타 콤보·대시·스킬(`vital_surge` 이속/공격)·원거리 방어력 경감·포탑 고정 피해, 모닥불 최초 1회 회복, 보관함 철거 드랍, 초기 랜드마크 생성(`claimed_landmarks`), 장비 강화(`+0~+5`), 스키마 `v3` 원자적 저장(심볼릭 링크·손상 JSON 방어) |
-| 오디오 합성 | `audio/synth.py` | 순수 Python(`wave`/`struct`/`math`) 16-bit 22050Hz SFX 12종 + 앰비언트 BGM 1종 생성 |
-| 렌더링/UI | `render/atlas.py`, `render/ui_theme.py`, `render/world_renderer.py`, `render/entity_renderer.py`, `render/audio_player.py`, `render/hud.py` | 복셀 아틀라스, 한글 폰트·토큰, 청크/구조물/작물 4단계/태양 회전·불빛 플리커, 캐릭터/몬스터 미니 HP 바/보스 왕관/탈것/낚시 찌/파티클/고스트 프리뷰, Panda3D `loadSfx` + 음소거 토글, 제작 카테고리 필터/장비 해제·강화 UI/보관함 백팩 27칸/스킬 5자 표기/채굴 게이지/`Texture.apply()` 캐시 미니맵 |
-| 진입점·CI | `app.py`, `__main__.py`, `.gitlab-ci.yml`, `pyproject.toml`, `requirements.txt`, `requirements-dev.txt` | Ursina 루프·입력·직교 레이·`door_toggle` SFX·`toast.load_failed` 조율, 미사용 `numpy` 제거 및 런타임/개발 의존성 분리, GitLab CI/CD 4단계 파이프라인 |
+| 패키지 | 파일 수 | 패키지 LOC | 주요 모듈 및 책임 (`파일: LOC`) |
+|---|---:|---:|---|
+| `(root)` | 3 | 1,207 | `__init__.py` (`3`), `__main__.py` (`6`), `app.py` (`1,198`: Ursina 루프, 34 `EventKind`, 동시 사망 우선, 공간 감쇠, `--no-save`, `--self-check`, 회전·심링크 차단 로깅, 입력/모달/시드/히트스톱 방어, Win32 `MessageBoxW` 폴백) |
+| `audio` | 2 | 536 | `__init__.py` (`1`), `synth.py` (`535`: `SYNTH_VERSION=2`, 6 앰비언트 + 23 SFX = `29` WAV) |
+| `core` | 5 | 570 | `__init__.py` (`1`), `config.py` (`47`), `events.py` (`64`: `EventKind` 34종), `math_utils.py` (`155`: 정수 `divmod` 분기 포함), `types.py` (`303`: `CURRENT_SCHEMA_VERSION=3`, `MAX_DAY_NUMBER=1_000_000`) |
+| `data` | 2 | 668 | `__init__.py` (`1`), `catalog.py` (`667`: 21 블록/20 구조물/79 아이템/57 레시피/8 적/3 스킬/4 바이옴/8 마일스톤/`UPGRADE_COSTS`) + `i18n/ko.json` (`401`키) |
+| `game` | 15 | 4,826 | `__init__.py` (`1`), `bosses.py` (`763`), `combat.py` (`67`), `crafting.py` (`170`), `day_night.py` (`181`), `defense.py` (`265`), `entities.py` (`295`), `inventory.py` (`307`), `landmarks.py` (`222`), `lifestyle.py` (`361`), `milestones.py` (`91`), `persistence.py` (`630`), `save_store.py` (`350`), `simulation.py` (`888`, 기존 `1,761`에서 `-49.6%`), `transport.py` (`235`) |
+| `render` | 7 | 4,050 | `__init__.py` (`1`), `atlas.py` (`227`), `audio_player.py` (`217`), `entity_renderer.py` (`978`), `hud.py` (`1,982`), `ui_theme.py` (`114`), `world_renderer.py` (`531`) |
+| `world` | 5 | 873 | `__init__.py` (`1`), `chunk.py` (`209`: 정규 ASCII `pos_str` 검증 포함), `generator.py` (`219`), `mesher.py` (`247`), `physics.py` (`197`) |
+| **합계** | **39** | **12,730** | *(베이스라인 `c799600`: `32` `.py` 파일(`ko.json` 포함 `33`), `7,062` LOC)* |
 
-## 3. Turn 1 독립 감사 보완 결과 (`docs/audit/audit_report_1.md`)
+## 3. 완료된 마일스톤 및 감사 이력
 
-| Finding ID | 심각도 | 조치 요약 | 회귀 검증 |
+| 단계 | 커밋 / 범위 | 핵심 결과 | 테스트 기준 |
 |---|---|---|---|
-| `DBG-F001` | Critical | `compute_ortho_ray_origin()` 순수 함수 분리 및 `window.aspect_ratio` 이중 곱셈 제거 (`app.py`, `core/math_utils.py`) | `test_dbg_f001_ortho_ray_origin_no_double_aspect` |
-| `DBG-F002` | Major | `raycast_voxel`에 `extra_targets`(구조물/작물) 및 `include_water`(`rowboat`/`fishing_rod`) 추가 (`world/physics.py`, `app.py`) | `test_dbg_f002_raycast_hits_structures_crops_and_water_surface` |
-| `IMP-F001` | Major | `effective_tool()` 채굴 폴백 연동, `InventoryState.unequip()` 및 장비 슬롯 3칸 클릭 해제 버튼 추가 | `test_imp_f001_equipped_tool_used_for_mining_and_unequip` |
-| `IMP-F002` | Major | `hud.py:show_storage`에 백팩 27칸(9×3) + 핫바 9칸(9×1) 렌더링 및 콜백 연결 | `test_imp_f002_storage_ui_renders_backpack_and_domain_transfer` |
-| `IMP-F003` | Major | `vital_surge` `buff_speed_mult=1.20` 추가, 플레이어 원거리 투사체 적 `defense` 적용(`raw_damage`/`apply_defense`), 포탑 고정 피해 `18` 명문화 | `test_imp_f003_vital_surge_speed_buff_and_ranged_defense_and_turret_fixed` |
-| `IMP-F004` | Major | `SimulationEngine.__init__`에서 `init_added` 보존 후 스냅샷 복원 뒤 `init_added + added` 랜드마크 생성 | `test_imp_f004_initial_spawn_landmarks_created_without_manual_call` |
-| `IMP-F005` | Major | 보관함 철거 시 내부 아이템 전량 드랍 및 `chests`/`active_chest_id` 정리, 모닥불 철거 시 `respawn_anchor` 복구 | `test_imp_f005_breaking_chest_drops_items_and_clears_orphan_and_campfire_anchor` |
-| `DBG-F003` | Major | `core/math_utils.py:deterministic_seed()` (`blake2b`) 적용 (`hud.py`) | `test_dbg_f003_deterministic_seed_across_hashseeds` |
-| `DBG-F004` | Major | `_refresh_minimap` 지형 베이스 캐시(`_minimap_cache_key`) + `self._minimap_tex.apply()` 인플레이스 갱신 | `test_dbg_f004_minimap_uses_texture_apply_and_cache` |
-| `DBG-F005` | Major | 미사용 `numpy` 제거, `requirements.txt`/`requirements-dev.txt` 분리, `.gitlab-ci.yml` 갱신, `core/config.py:resolve_runtime_root()` 도입 | `test_dbg_f005_config_path_and_dependency_parity` |
-| `SEC-F001` | Major | `SaveStore` 디렉터리/파일/`.tmp` 심볼릭 링크 거부 및 `_safe_slot_file()` 경계 검증 | `test_sec_f001_save_store_rejects_dir_and_file_symlinks` |
-| `SEC-F002` | Major | `SaveStore.load_world()` 손상 JSON 안전 복구(`None` + 토스트) 및 스냅샷/델타 ID·수량·범위·유한 좌표(`NaN`/`Inf`) 정규화 | `test_sec_f002_corrupt_json_and_tampered_snapshot_sanitized` |
-| `IMP-F006` | Minor | `item.alchemy_bench` 및 하드코딩 UI/토스트 키 `ko.json` 외부화, 스킬 5자 표기(`회오리베기`) | `test_imp_f006_i18n_covers_all_catalog_keys` |
-| `IMP-F007` | Minor | `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`(ADR-009), `BUILD_GUIDE.md`, `audit_roadmap.md` `v0.4.0` 동기화, `door_toggle` SFX 연결 | 문서 대조 확인 |
-| `IMP-F008` | Minor | 모닥불 `F` 즉시 `+20 HP` 회복 최초 활성화 1회 한정 및 사망 드랍 대상 `kind` 집합 `spec.md` §10 명문화 | `test_imp_f008_campfire_instant_heal_first_activation_only` |
-| `DBG-F006` | Minor | `tests/test_audit_regressions.py` 16개 회귀 테스트 추가 | 전체 `51 passed` |
-| `DBG-F007` | Minor | 청크 로드 시 인접 4청크 `dirty`, 물 측면 메시 생성, 채굴 해제 시 `mining_needed=0.0` | `test_dbg_f007_chunk_neighbor_dirty_water_sides_and_mining_needed_reset` |
-| `SEC-F003` | Minor | `catalog.load_i18n(lang)` 정규식·심볼릭 링크·디렉터리 경계 검증 | `test_sec_f003_load_i18n_rejects_traversal` |
-| `XPF-F001`/`F002` | Conflict | `DBG-F001/F002`, `IMP-F001/F002`, `SEC-F001/F002` 수정 및 회귀 테스트 통과로 원인 해소(재감사 `audit_report_2.md` 대기) | 전체 게이트 재실행 PASS |
+| Phase 1~4 + Turn 1 수정 | `887a4bf` | `audit_report_1.md`(`HOLD`) Critical 1 / Major 11 / Minor 6 / Conflict 2 전량 수정 | `51 passed in 90.67s` |
+| Turn 2 독립 재감사 | `a153a8b` | `audit_report_2.md` **`PASS`** (Turn 1 전량 `Verified`) | `51 passed in 76.10s` |
+| Minor 폴리시 | `b473db1` | `IMP-F009`(빈 슬롯 해제 무반응), `SEC-F004`(`active_hotbar`/`deltas`/`import re`) | `53 passed in 91.32s` |
+| Windows 패키징 & GH Actions | `c799600` (`v0.4.0`) | `voxel_frontier.spec`, `windows-release.yml`, `sys.frozen`, 파일 로깅 | `56 passed` |
+| **M1** 데이터·계약·핵심 수정 | `[Unreleased]` | `EventKind` 34종, SSoT, 구리 티어, 제단 3종, 마일스톤 8종, `bridge_plank`/`trophy` 보호, `CraftAvailability`, `get_terrain_surface_y` | `87 passed` |
+| **M2** 헤드리스 모듈화·루프 | `[Unreleased]` | `simulation.py` 7개 서브모듈 분해(M2 시점 `880` LOC), 헬퍼 13종, `crop.stage`/유적 BFS/포탑 LOS/벽 HP/탈것 회수 | `107` non-E2E |
+| **M3** 동적 오디오·3D FX | `[Unreleased]` | `SYNTH_VERSION=2`(`29` WAV), `ATLAS_VERSION=2`, `AudioPlayer` 채널 분리, 대기 틴트/실루엣/범위 링/FX | `13/13` 스텁 |
+| **M4** 한국어 HUD/UX | `[Unreleased]` | `ko.json` `401`키, FIFO 토스트 큐, 8 제작 탭, 비율/툴팁/강화 미리보기, 페이지네이션, `백팩 모두 넣기`, 설정 | `0` 약어 충돌 |
+| **M5** 앱 통합·CI·문서 | `[Unreleased]` | `app.py` 34 `EventKind`/공간 감쇠/`--no-save`/오류 비노출/`MessageBoxW`/2차 경계 방어, `pyproject.toml`, CI 스모크, 문서 10종 정합화 | `test_m5`: `24/24` |
+| **E2E** 무결성·보안·스텁·티어 1~4 | `[Unreleased]` | `tests/e2e/` `11` `.py` 파일(테스트 `7`모듈 + 지원 `4`모듈, `144`개: 무결성 `8` + 계약/AST 보안 `14` + 스텁 `13` + 티어 1~4 `109`) | **`144/144 PASS`** |
+| **Final (F22)** Tier 5 경계 강화 & 정합화 | `[Unreleased]` | `floor_div_mod` `divmod`, `chunk.py` 정규 ASCII 델타, `active_boss`/버프 타이머/`NaN` fail-closed, `app.py` `R1/R3/R4/R6/R7/R9`, `world_renderer.py` 예외 축소, CI `Win32Exception`, stale 픽스처 `5`건·모크 정합화, `test_tier5_hardening.py`(`9`) | **`328/328 PASS`** |
+| **Turn 3 감사 보완** | `[Unreleased]` | `audit_report_3.md`(`HOLD`, `cb5faf1`): `DBG-F008`/`XPF-F003`(`--self-check` 결정론적 `.exe` 게이트), `DBG-F009`(부트스트랩 선행 stdio/로깅), `DBG-F010`(`VoxelFrontier/` ZIP & 태그-버전 일치), `SEC-F005`(Node 24 SHA 핀닝 & `RotatingFileHandler`/심링크 거부), `IMP-F010`(문서 동기화) | **`331/331 PASS`** |
 
-## 4. 검증 증거 (Turn 1 보완 후 재실행 결과)
+## 4. Turn 3 보완 후 최종 검증 증거 (실측 명령 및 출력 요약)
 
-### 4.1 헤드리스 단위/통합 테스트 (11개 모듈, 51개 테스트)
-- 명령: `PYTHONPATH=src pytest -v`
-- 결과: **`51 passed in 90.67s (0:01:30)`** (종료 코드 `0`)
-- 정적 검사: `python3 -m compileall -q src tests` (종료 코드 `0`), `rg -n "numpy|\bnp\b|pickle|eval\(|exec\(" src/ tests/` → 제품 코드 `0`건 (`test_audit_regressions.py` 단언 문자열 2건만 존재).
-- 비고: 초회 실행(`49 passed / 2 failed`)에서 `test_dbg_f002`(테스트 좌표 상부 자연 지형 미제거)와 `test_sec_f002`(시드 `55`에서 `IMP-F004` 수정 덕분에 초기 랜드마크 2개가 정상 생성된 것을 `len==0`으로 단언) 셋업 2건을 수정한 뒤 재실행하여 `51/51 PASS` 확인.
+1. **전체 테스트 스위트 (`331` 항목: 기존 `56` + M1~M4 `95` + M5 `24` + E2E `144` + Tier 5 `9` + Turn 3 Windows 패키징 보강 `3`)**
+   - 명령: `PYTHONPATH=src pytest -v`
+   - 출력: `======================= 331 passed in 175.25s (0:02:55) ========================` (종료 코드 `0`, `0 failed, 0 skipped, 0 xfailed`)
+2. **바이트코드 컴파일**
+   - 명령: `python3 -m compileall -q src tests packaging`
+   - 출력: 종료 코드 `0` (`COMPILEALL_OK`)
+3. **CI YAML, `git diff --check` 및 로컬 `--self-check` 실실행**
+   - `ruby -ryaml -e '%w[.github/workflows/windows-release.yml .gitlab-ci.yml].each { |f| YAML.safe_load_file(f, permitted_classes: [], aliases: false); puts "#{f}: OK" }'` → 두 파일 모두 `OK`
+   - `git diff --check` → 종료 코드 `0` (`DIFF_CHECK_OK`)
+   - `env VOXEL_FRONTIER_HOME="$TMPD" PYTHONPATH=src python3 -m voxel_frontier --self-check` → 종료 코드 `0`, `self-check OK: i18n=401 wavs=29 atlas=8276 bytes frozen=False`, `saves/` 미생성 (`NO_SAVES_OK`)
+4. **오프스크린 Xvfb 스모크 (`--no-save`, Final 편집 완료 후 실측 기준)**
+   - 명령: `TMPD=$(mktemp -d) && xvfb-run -a env VOXEL_FRONTIER_HOME="$TMPD" PYTHONPATH=src python3 -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --no-save --screenshot /tmp/vf_worker_smoke.png`
+   - 출력: 종료 코드 `0`, `SCREENSHOT_BYTES: 996004`, `SCREENSHOT_SIZE: (1280, 720) MODE: RGBA`, `SAVES_EXISTS: False` (푸시 후 GitHub Actions `smoke` 및 `build-windows` 실측 결과는 본 섹션 하단·`audit_roadmap.md`에 별도 기록)
 
-### 4.2 오프스크린 렌더링 스모크 테스트
-- 명령: `xvfb-run -a -s "-screen 0 1280x720x24" env PYTHONPATH=src LIBGL_ALWAYS_SOFTWARE=1 python3 -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --screenshot /tmp/vf_audit_fix.png`
-- 결과: 종료 코드 `0`, 한글 폰트(`NotoSansCJK-Regular.ttc`) 로드 성공, OpenAL 미존재로 `NullAudioManager` 정상 폴백.
-- 시각 확인(`/tmp/vf_audit_fix.png`): `[R] 회오리베기`·`[V] 대지강타`·`[C] 활력파동` 라벨 절단 해소, `Texture.apply()` 기반 미니맵 동적 마커, 수면 측면 메시, 보스 HP 바 및 Phase 2~3 쇼케이스 정상 렌더링.
-
-### 4.3 패키징 및 CI 설정 검증
-- `.gitlab-ci.yml`: `ruby -ryaml -e 'd=YAML.load_file(".gitlab-ci.yml"); puts "RUBY YAML OK: #{d.keys.inspect}"'` → **`RUBY YAML OK: ["stages", "variables", "cache", "test_headless", "smoke_offscreen", "build_package", "release_tag"]`** (종료 코드 `0`)
-- 휠 빌드: `pip wheel --no-deps -w /tmp/vf_dist_audit .` → 성공 (`voxel_frontier-0.4.0-py3-none-any.whl`, `101,118` bytes, `39`파일, `ko.json` 및 `core/config.py` 포함)
-- 의존성 메타데이터(`METADATA`):
-  `Requires-Dist: ursina>=7.0.0`, `Requires-Dist: panda3d>=1.10.14`, `Requires-Dist: pillow>=10.0.0`, `Requires-Dist: pytest>=8.0.0; extra == "dev"` (`numpy` 제거 확인).
-- 빌드/스모크 임시 산출물(`build/`, `src/voxel_frontier.egg-info/`, `/tmp/vf_dist_audit`, `saves/smokeworld*`) 정리 완료.
-
-## 5. 미검증 항목 및 잔여 리스크
-- **실제 데스크톱 GPU 및 스피커 출력**: 원격 Linux VM에는 물리 GPU와 ALSA/OpenAL 오디오 장치가 없어 소프트웨어 OpenGL(`llvmpipe`) + `NullAudioManager`로만 검증됨.
-- **수동 인터랙티브 플레이**: 화면 좌우 끝 마우스 에임 피킹, 구조물/작물 철거, 깊은 강물 나룻배 배치, 보관함 백팩 27칸/장비 해제 버튼 클릭, 낚시 입질 체감, 보스전 밸런스는 로컬 데스크톱 환경에서 최종 확인 필요.
-- **CI 실행 환경**: 현재 원격 저장소는 GitHub이며 CI 파일은 `.gitlab-ci.yml`만 존재(GitLab 미러링 시 `python:3.12-slim` X11 추가 라이브러리 필요 여부 및 `release_tag` 링크 확인 필요, 또는 GitHub Actions 워크플로 추가 검토 권장).
-- **Turn 2 재감사**: 독립 감사 세션에서 `audit_report_2.md` 최종 판정(`PASS`) 확인 필요.
+## 5. 미검증 항목 및 잔여 리스크 (정직한 공개)
+- **실기기 Windows GPU / OpenAL / `malgun.ttf`**: 원격 Linux VM에는 물리 GPU·오디오 장치·Windows 환경이 없어 소프트웨어 OpenGL(`llvmpipe`) + `NullAudioManager` + `NotoSansCJK-Regular.ttc`로만 검증됨.
+- **GitLab 실제 러너 미실행**: 원격 저장소는 GitHub(`origin`)이며 `.gitlab-ci.yml`은 구문·계약 테스트로만 검증됨.
+- **영속성 및 보안 잔여 한계 (`SECURITY.md` §5)**: 3파일 순차 `os.replace()` OS 창, `O_NOFOLLOW`/하드링크 검사 미적용, 비보스 일반 습격자 `WorldSnapshot` v3 미저장, `world/generator.py` 직접 초대형 좌표 호출(세이브 상한 외부), `packaging/icon.ico` 미포함.

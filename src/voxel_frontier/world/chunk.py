@@ -5,6 +5,8 @@ Spec: spec.md §10, §12
 
 from __future__ import annotations
 
+import re
+
 from voxel_frontier.core.math_utils import floor_div_mod
 from voxel_frontier.core.types import (
     BiomeId,
@@ -16,6 +18,9 @@ from voxel_frontier.core.types import (
 )
 from voxel_frontier.data.catalog import BLOCKS
 from voxel_frontier.world.generator import WorldGenerator
+
+_CANON_INT_RE = re.compile(r"\A-?(?:0|[1-9][0-9]*)\Z")
+_MAX_CANON_INT_LEN = 300
 
 
 class Chunk:
@@ -70,16 +75,29 @@ class WorldMap:
             raw_bucket = self.deltas[ckey]
             if isinstance(raw_bucket, dict):
                 for pos_str, bid in raw_bucket.items():
+                    if not isinstance(bid, int) or isinstance(bid, bool):
+                        continue
+                    if not isinstance(pos_str, str):
+                        continue
+                    parts = pos_str.split(",")
+                    if len(parts) != 3 or not all(
+                        len(part) <= _MAX_CANON_INT_LEN and _CANON_INT_RE.match(part)
+                        for part in parts
+                    ):
+                        continue
                     try:
-                        xs, ys, zs = str(pos_str).split(",")
-                        wx, wy, wz = int(xs), int(ys), int(zs)
-                        block_id = BlockId(int(bid))
-                    except (ValueError, TypeError):
+                        wx, wy, wz = int(parts[0]), int(parts[1]), int(parts[2])
+                        if f"{wx},{wy},{wz}" != pos_str:
+                            continue
+                        block_id = BlockId(bid)
+                    except (ValueError, TypeError, OverflowError):
                         continue
-                    if not (0 <= wy < WORLD_HEIGHT):
+                    if not (1 <= wy < WORLD_HEIGHT):
                         continue
-                    _, lx = floor_div_mod(wx, CHUNK_SIZE)
-                    _, lz = floor_div_mod(wz, CHUNK_SIZE)
+                    key_cx, lx = floor_div_mod(wx, CHUNK_SIZE)
+                    key_cz, lz = floor_div_mod(wz, CHUNK_SIZE)
+                    if key_cx != cx or key_cz != cz:
+                        continue
                     chunk.set(lx, wy, lz, block_id)
         self.chunks[coord] = chunk
         for ncoord in ((cx - 1, cz), (cx + 1, cz), (cx, cz - 1), (cx, cz + 1)):
@@ -169,9 +187,21 @@ class WorldMap:
 
     def get_surface_y(self, x: int, z: int) -> int:
         """해당 (x, z)에서 플레이어가 발을 디딜 수 있는 가장 높은 solid 블록 바로 위 y 반환."""
-        for y in range(WORLD_HEIGHT - 2, 0, -1):
+        for y in range(WORLD_HEIGHT - 1, 0, -1):
             bid = self.get_block(x, y, z)
             if BLOCKS[bid].solid and bid not in (BlockId.LEAVES,):
+                return y + 1
+        return 16
+
+    def get_terrain_surface_y(self, x: int, z: int) -> int:
+        """나뭇잎·원목을 제외한 지형 표면 바로 위 y 좌표를 반환한다.
+
+        물 블록은 비고체(solid=False)이므로 수중 여부를 판별하려는 호출자는
+        반환된 sy 좌표에서 ``self.is_water(x, sy, z)``를 직접 확인해야 한다.
+        """
+        for y in range(WORLD_HEIGHT - 1, 0, -1):
+            bid = self.get_block(x, y, z)
+            if BLOCKS[bid].solid and bid not in (BlockId.LEAVES, BlockId.WOOD_LOG):
                 return y + 1
         return 16
 

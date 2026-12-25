@@ -24,6 +24,8 @@ def smoothstep(t: float) -> float:
 
 def floor_div_mod(coord: int, size: int) -> tuple[int, int]:
     """음수 좌표에서도 일관된 (청크 인덱스, 로컬 인덱스) 반환."""
+    if isinstance(coord, int) and isinstance(size, int):
+        return divmod(coord, size)
     chunk = math.floor(coord / size)
     local = coord - chunk * size
     return chunk, local

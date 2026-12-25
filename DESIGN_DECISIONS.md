@@ -63,3 +63,23 @@
   3. 미사용 `numpy`를 제거하고 `requirements.txt`(런타임)와 `requirements-dev.txt`(`pytest`)를 분리하며, `core/config.py:resolve_runtime_root()`로 `VOXEL_FRONTIER_HOME` → 개발 루트 → OS 사용자 데이터 경로 순 해석을 중앙화한다.
   4. 모닥불 `F` 상호작용의 즉시 `+20 HP` 회복은 최초 활성화 1회로 제한하고, 사망 35% 드랍 대상은 `resource`/`block`/`food`(`qty >= 2`)로 `spec.md`에 명문화한다. 방어 포탑 피해(`18`)는 고정 피해로 명시한다.
 - **결과**: 데스크톱 에임/채굴/보관함/보안 경계가 일치하고, 패키징 설치 실행 시 읽기 전용 CWD에서도 안전하게 동작한다.
+
+## ADR-010: Windows PyInstaller `--onedir` 데스크톱 패키징 및 GitHub Actions 릴리스 병행
+- **맥락**: Turn 2 재감사 `PASS`(`a153a8b`) 이후 일반 Windows 사용자가 Python 환경 없이 실행 가능한 배포판과 자동 릴리스 파이프라인을 구축했고(`c799600`), Turn 3 감사(`docs/audit/audit_report_3.md`, `HOLD`)에서 미실행 `.exe` 배포(`DBG-F008`/`XPF-F003`), 초기 import 전 stdio/로깅 부재(`DBG-F009`), 평면 ZIP·태그 버전 검증 누락(`DBG-F010`), Actions 가변 태그/Node 20 deprecation·무제한 로그(`SEC-F005`)가 지적되었다.
+- **결정**:
+  1. `voxel_frontier.spec`(`--onedir`, `upx=False`, 기본 `console=False`, 디버그 시 `VF_BUILD_CONSOLE=1`, `tkinter` 제외)과 `packaging/pyinstaller_entry.py`를 통해 `ursina`/`panda3d`/`gltf`/`direct`/`data/i18n/ko.json`을 번들링한다.
+  2. `packaging/pyinstaller_entry.py`는 `from voxel_frontier.app import main`(및 `ursina`/`panda3d` import) **이전**에 `sys.frozen` stdio 보정(`os.devnull`)과 심볼릭 링크·경계 검사가 적용된 `RotatingFileHandler(maxBytes=2_000_000, backupCount=3)` 부트스트랩 로깅을 먼저 설정한다. `core/config.py:resolve_runtime_root()`는 `sys.frozen` 실행 시 개발 체크아웃 탐색을 건너뛰고 `%LOCALAPPDATA%/voxel_frontier`로 고정하며, `app.py:_configure_logging()`도 동일한 심볼릭 링크·경계 검사 및 `RotatingFileHandler`를 적용한다. 치명적 오류 시 `win32` + `frozen` + 비대화형(`--smoke-frames`/`--self-check`)이 아닌 경우에만 `ctypes.windll.user32.MessageBoxW`로 안내한다.
+  3. `.github/workflows/windows-release.yml`의 모든 액션을 Node 24 호환 전체 40자리 커밋 SHA로 핀닝하고, `test`(Linux `compileall src tests packaging` + `pytest`) → `smoke`(`xvfb-run` + `--no-save` + `ci_smoke.png` 크기 검사) → `build-windows`(태그 `vX.Y.Z == v<pyproject.toml version>` 일치 강제 → PyInstaller → `dist/VoxelFrontier/VoxelFrontier.exe --self-check` 결정론적 기동/로그 검증(종료 코드 `0`, `self-check OK`, 트레이스백/오류/`saves/` 부재) → `VoxelFrontier/` 최상위 폴더 포함 `Compress-Archive` + 엔트리 검증 + `.sha256`) → `release`(`v*.*.*` 태그 푸시 시 `gh release create`)를 자동화하며 `.gitlab-ci.yml`을 병행 유지한다.
+- **검토한 대안 및 기각 사유**: `--onefile`+`UPX`(추출 지연 및 백신 오탐 증가로 기각), `tkinter` 오류 다이얼로그(번들 용량 증가 및 `spec` 제외 충돌로 기각), `windows-latest`에서 OpenGL 창 생성 의존 스모크만 단독 강제(GDI Generic OpenGL 1.1 불안정으로 기각 → 결정론적 `--self-check` 필수 게이트 + Linux `xvfb-run` 실렌더 스모크 이원화).
+- **결과**: 태그-버전 불일치·기동 불능 바이너리·평면 ZIP·로그 무제한 증가·가변 Action 태그 리스크를 구조적으로 차단하며, 실기기 GPU/OpenAL/`malgun.ttf` 체감 및 SmartScreen 코드 서명은 잔여 리스크(`audit_report_3.md` §8)로 관리한다.
+
+## ADR-011: 유기적 연결성·모듈화 아키텍처 개편 (`[Unreleased]`)
+- **맥락**: Phase 1~4 구현 완료 후 기능 간 단절(제작/강화/이벤트/오디오/HUD 불일치), `simulation.py` 비대화(`1,761` LOC), 중복 상수, 증표 용도 부재, 일부 익스플로잇(`bridge_plank` 복사, `crop.stage` 미도달, 야간 리로드)이 확인되었다.
+- **결정**:
+  1. `game/simulation.py`를 비순환 DAG 헤드리스 서브모듈 7종(`persistence.py`, `landmarks.py`, `lifestyle.py`, `defense.py`, `transport.py`, `bosses.py`, `milestones.py`)으로 분해해 `888` LOC(`-49.6%`) 얇은 코디네이터로 유지하고, 읽기 전용 프레젠테이션 쿼리/액션 헬퍼 13종 및 frozen 데이터클래스 4종(`UpgradeInfo`, `InteractPrompt`, `BossStatus`, `MilestoneStatus`)을 노출한다.
+  2. 자유 문자열 이벤트를 `EventKind(str, Enum)` `34`종으로 통합하고, `app.py`에서 전수 처리 + `consume_pending_events()` 단일 플러시(중복 SFX 제거) + 3D 거리 기반 음량 감쇠·원거리 카메라 흔들림 억제를 적용한다.
+  3. `data/catalog.py` 단일 진실 원천을 강화한다(`UPGRADE_COSTS`, `MAX_UPGRADE_LEVEL`, `StructureDef.is_station`/`craft_category`, 구리 티어 장비 2종, 증표 제단 3종 가호/챔피언 보너스, 개척 마일스톤 8종). `core/types.py`에 `CURRENT_SCHEMA_VERSION=3`, `MAX_DAY_NUMBER=1_000_000`을 중앙화한다.
+  4. `audio/synth.py`(`SYNTH_VERSION=2`, `29` WAV: 앰비언트 `6` + SFX `23`)와 `render/atlas.py`(`ATLAS_VERSION=2`, `256×256` 자체 검증 캐시)를 버전 마커 기반으로 관리하며, `AudioPlayer`는 불변 `_base_volumes`로 볼륨 드리프트를 차단하고 `SFX`/`BGM` 채널을 분리한다.
+  5. `WorldSnapshot` v3에 하위 호환 선택 필드(`day_night_state`, `drops`, `active_boss`, `riding_vehicle_id`)를 추가하고, `SaveStore`는 3파일 사전 심볼릭 링크 검사 + `allow_nan=False` 사전 직렬화 + `.tmp` `fsync` 후 `os.replace` 커밋으로 원자성을 강화한다.
+  6. `pyproject.toml`은 PEP 639 `license = "Apache-2.0"` 및 `[build-system].requires = ["setuptools>=77.0"]`를 함께 채택하고, 패키지 버전은 `0.4.0`을 유지한 채 변경분을 `[Unreleased]`에 기록한다.
+- **결과**: 핵심 게임 루프(채집→제작→강화→생활→방어→유적→웨이포인트→3대 보스→제단→마일스톤)가 단일 계약으로 연결되었고, `tests/e2e/` AST 보안·무결성·스텁 스위트와 결합해 회귀를 조기에 차단한다.

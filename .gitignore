@@ -10,3 +10,4 @@ build/
 release-assets/
 logs/
 *.tmp
+.agents/

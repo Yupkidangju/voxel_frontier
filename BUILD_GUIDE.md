@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 빌드 및 실행 가이드 (`BUILD_GUIDE.md`)
 
-> 문서 버전: `0.4.0` | 기준 문서: `spec.md`, `.gitlab-ci.yml`
+> 문서 버전: `0.4.0` (`[Unreleased]` 유기적 연결성·완성도 업그레이드 반영) | 기준 문서: `spec.md`, `.gitlab-ci.yml`, `.github/workflows/windows-release.yml`, `voxel_frontier.spec`, `SECURITY.md`
 
 ## 1. 사전 요구 사항
 - Python `3.11+` (검증 환경: `3.12.16`)
@@ -27,10 +27,13 @@ python3 -m pip install -e ".[dev]"
 - 진입점 모듈: `src/voxel_frontier/__main__.py` → `voxel_frontier.app.main()`
 - 런타임 루트 결정 순서 (`core/config.py:resolve_runtime_root()`):
   1. `VOXEL_FRONTIER_HOME` 환경변수 지정 경로
-  2. 개발 체크아웃 루트 (`spec.md` 존재 시)
-  3. 휠 설치형 실행 시 OS 사용자 데이터 디렉터리 (`%LOCALAPPDATA%/voxel_frontier`, `~/Library/Application Support/voxel_frontier`, `$XDG_DATA_HOME/voxel_frontier` 또는 `~/.local/share/voxel_frontier`)
-- 세이브 경로: `<runtime_root>/saves/<slot_id>/` (`meta.json`, `player.json`, `world_delta.json`, 스키마 `v3`)
-- 생성 캐시 경로: `<runtime_root>/.cache/audio/*.wav`, `<runtime_root>/.cache/voxel_atlas.png`
+  2. 개발 체크아웃 루트 (`not getattr(sys, "frozen", False)` 이고 `spec.md` 존재 시)
+  3. 휠 설치형/번들(`sys.frozen`) 실행 시 OS 사용자 데이터 디렉터리 (`%LOCALAPPDATA%/voxel_frontier`, `~/Library/Application Support/voxel_frontier`, `$XDG_DATA_HOME/voxel_frontier` 또는 `~/.local/share/voxel_frontier`)
+- 세이브 경로: `<runtime_root>/saves/<slot_id>/` (`meta.json`, `player.json`, `world_delta.json`, 스키마 `v3`; `--no-save` 시 미생성)
+- 로그 경로: `<runtime_root>/logs/voxel_frontier.log` (UTF-8 파일 로깅; UI 토스트/오류 창에 내부 예외 원문 미노출)
+- 생성 캐시 경로:
+  - `<runtime_root>/.cache/audio/*.wav` (`SYNTH_VERSION=2`, `29`개 WAV + `.synth_version` 마커, 손상 시 자동 재생성)
+  - `<runtime_root>/.cache/voxel_atlas.png` (`ATLAS_VERSION=2`, `256×256` RGBA PNG + `vf_atlas_version` 메타·CRC 검증)
 
 ## 4. 실행 명령
 ### 일반 데스크톱 실행
@@ -41,12 +44,22 @@ PYTHONPATH=src python3 -m voxel_frontier
 
 ### 원격/헤드리스 오프스크린 스모크 실행 (Linux)
 ```bash
-xvfb-run -a -s "-screen 0 1280x720x24" env PYTHONPATH=src LIBGL_ALWAYS_SOFTWARE=1 python3 -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --screenshot /tmp/vf_smoke.png
+xvfb-run -a -s "-screen 0 1280x720x24" env PYTHONPATH=src LIBGL_ALWAYS_SOFTWARE=1 VOXEL_FRONTIER_HOME=/tmp/vf-smoke python3 -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --no-save --screenshot /tmp/vf_smoke.png
 ```
+- `--no-save` 플래그는 `SaveStore` 초기화를 건너뛰어 `saves/` 디렉터리를 생성하지 않습니다.
+- CLI `main()`과 `VoxelFrontierApp.__init__()` 모두 `smoke_frames > 0`이면 `--auto-start` 여부와 무관하게 `--no-save`를 생략해도 기본값으로 저장하지 않습니다.
 
-### 단위/통합 테스트 실행
+### 단위/통합 및 E2E 테스트 실행
 ```bash
-PYTHONPATH=src pytest -v
+# 전체 테스트 (기존 + M1~M5 단위/통합 + tests/e2e/)
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider
+
+# 빠른 단위/통합 테스트 전용 (E2E 제외)
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider --ignore=tests/e2e
+
+# 정적 컴파일 및 무결성/보안/스텁 검사
+PYTHONDONTWRITEBYTECODE=1 python3 -m compileall -q src tests
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/e2e/test_content_integrity.py tests/e2e/test_contracts_and_security.py tests/e2e/test_presentation_stubs.py
 ```
 
 ## 5. 로컬 패키징 및 CI/CD 릴리스
@@ -57,11 +70,12 @@ python3 -m pip wheel --no-deps -w dist .
 python3 -m pip install build
 python3 -m build --outdir dist
 ```
-생성된 `dist/voxel_frontier-<version>-py3-none-any.whl`에 `voxel_frontier/data/i18n/ko.json`이 포함됩니다(`pyproject.toml` `[tool.setuptools.package-data]`).
+- `pyproject.toml`은 PEP 639 `license = "Apache-2.0"` 및 `[build-system].requires = ["setuptools>=77.0"]`를 사용합니다.
+- 생성된 `dist/voxel_frontier-<version>-py3-none-any.whl`에 `voxel_frontier/data/i18n/ko.json`이 포함됩니다(`pyproject.toml` `[tool.setuptools.package-data]`).
 
 ### GitLab CI/CD 파이프라인 (`.gitlab-ci.yml`)
-1. `test_headless` (`test`): `requirements-dev.txt` 설치 후 `pytest -v --junitxml=report.xml` 실행 및 JUnit 리포트 아티팩트 업로드.
-2. `smoke_offscreen` (`smoke`): `xvfb` + `fonts-noto-cjk` 설치 후 `--demo-phase23` 오프스크린 렌더링 및 `ci_smoke.png` 아티팩트 보관(14일).
+1. `test_headless` (`test`): `requirements-dev.txt` 설치 → `python -m compileall -q src tests` → `pytest -v --junitxml=report.xml` 및 JUnit 아티팩트 업로드.
+2. `smoke_offscreen` (`smoke`): `xvfb` + `fonts-noto-cjk` 설치 → `VOXEL_FRONTIER_HOME` 격리 + `--demo-phase23 --no-save` 오프스크린 렌더링 → `test -s ci_smoke.png` 검증 및 아티팩트 보관(14일).
 3. `build_package` (`build`): `python -m build`로 `dist/` 아티팩트 생성(30일).
 4. `release_tag` (`release`): 시맨틱 버전 태그(`vX.Y.Z`) 푸시 시 `release-cli`로 GitLab Release 자동 생성.
 
@@ -72,32 +86,35 @@ git push gitlab main --tags
 ```
 
 ### Windows 데스크톱 앱 빌드 (PyInstaller) & GitHub Actions CI/CD → Release
-- 진입점 래퍼: `packaging/pyinstaller_entry.py`
-- 빌드 스펙: `voxel_frontier.spec` (`--onedir`, `upx=False`, `console=False`, `ursina`/`panda3d`/`gltf`/`direct`/`data/i18n` 번들링)
-- GitHub Actions 워크플로: `.github/workflows/windows-release.yml`
-  1. `test` (`ubuntu-latest`): `compileall` + `pytest -v` (JUnit 리포트 업로드)
-  2. `smoke` (`ubuntu-latest`): `xvfb-run` 오프스크린 렌더링 스모크 (`ci_smoke.png` 업로드)
-  3. `build-windows` (`windows-latest`): PyInstaller로 `dist/VoxelFrontier/` 빌드, `VoxelFrontier.exe` 및 `_internal/voxel_frontier/data/i18n/ko.json` 존재 검증, `LICENSE`/`README.md`/`CHANGELOG.md` 동봉 후 `VoxelFrontier-<version>-windows-x64.zip` + `.sha256` 생성 및 아티팩트 업로드(30일)
+- 진입점 래퍼: `packaging/pyinstaller_entry.py` (`ursina`/`panda3d` import **이전** `sys.frozen` stdio 보정 + 심볼릭 링크 거부 회전 로그 초기화)
+- 빌드 스펙: `voxel_frontier.spec` (`--onedir`, `upx=False`, `console=False`, `tkinter` 제외, `ursina`/`panda3d`/`gltf`/`direct`/`data/i18n` 번들링)
+- GitHub Actions 워크플로: `.github/workflows/windows-release.yml` (모든 액션 **Node 24 호환 40자리 전체 커밋 SHA 핀닝**)
+  1. `test` (`ubuntu-latest`): `compileall -q src tests packaging` + `pytest -v` (JUnit 리포트 업로드)
+  2. `smoke` (`ubuntu-latest`): `VOXEL_FRONTIER_HOME` 격리 + `xvfb-run` `--no-save` 오프스크린 스모크 + `test -s ci_smoke.png` 검증 (`ci_smoke.png` 업로드)
+  3. `build-windows` (`windows-latest`): 태그 푸시 시 `REF_NAME == v<pyproject.toml version>` 일치 검증 → PyInstaller로 `dist/VoxelFrontier/` 빌드 → `VoxelFrontier.exe` 및 `ko.json` 확인 → 임시 `VOXEL_FRONTIER_HOME`에서 `VoxelFrontier.exe --self-check` 결정론적 실행 검증(종료 코드 `0`, `logs/voxel_frontier.log` `self-check OK`, 오류/트레이스백/`saves/` 부재) → `LICENSE`/`README.md`/`CHANGELOG.md` 동봉 → 최상위 `VoxelFrontier/` 폴더를 포함한 `VoxelFrontier-<version>-windows-x64.zip` + 엔트리 검증 + `.sha256` 생성 및 아티팩트 업로드(30일)
   4. `release` (`ubuntu-latest`): `vX.Y.Z` 태그 푸시 시 `gh release create`(또는 재실행 시 `--clobber` 업로드)로 GitHub Release 자동 발행
 
 ```powershell
 # Windows 로컬 직접 빌드 예시
 python -m pip install -r requirements.txt "pyinstaller>=6.10.0"
 pyinstaller --noconfirm --clean voxel_frontier.spec
+# 창 없이 번들 import/i18n/에셋/시뮬레이션 1틱 자가진단:
+.\dist\VoxelFrontier\VoxelFrontier.exe --self-check
 # 실행 디버깅(콘솔 창 표시)이 필요할 때:
 $env:VF_BUILD_CONSOLE="1"; pyinstaller --noconfirm --clean voxel_frontier.spec
 ```
 
 ```bash
-# GitHub Release 발행 (main 반영 후 태그 푸시)
+# GitHub Release 발행 (pyproject.toml 버전과 일치하는 태그를 main 반영 후 푸시)
 git tag v0.4.0
 git push origin v0.4.0
 ```
-- **참고**: 번들 실행(`sys.frozen`) 시 세이브/캐시/로그는 `core/config.py:resolve_runtime_root()`에 따라 `%LOCALAPPDATA%/voxel_frontier` 아래에 저장되며, 런타임 오류 추적용 로그는 `<runtime_root>/logs/voxel_frontier.log`에 기록됩니다.
+- **참고 (오류 로그·대화상자 폴백)**: 로그는 `<runtime_root>/logs/voxel_frontier.log`(`RotatingFileHandler`, `2 MB × 3` 백업, 심볼릭 링크 거부)에 기록됩니다. 번들 실행(`sys.frozen`, `win32`) 중 대화형 모드에서 치명적 오류 발생 시 `tkinter` 대신 `ctypes.windll.user32.MessageBoxW`로 예외 클래스명과 로그 경로만 안내하고 종료 코드 `1`을 반환하며, `--smoke-frames`/`--self-check` 실행 시에는 대화상자를 억제합니다.
+- **참고 (압축 구조)**: `VoxelFrontier-<version>-windows-x64.zip`은 단일 루트 폴더 `VoxelFrontier/` 아래에 실행 파일과 `_internal/`을 담아 배포합니다.
 - **참고**: 선택적으로 `packaging/icon.ico` 파일을 추가하면 `voxel_frontier.spec`이 자동으로 앱 아이콘으로 포함합니다.
 
 ## 6. 환경별 주의 사항
-- **한글 폰트**: Panda3D/Ursina에서 `.ttc` 폰트가 환경에 따라 로딩 실패할 수 있습니다. `render/ui_theme.py`가 후보 폰트를 순차 검증하고 실패 시 콘솔/로그에 경고를 출력한 뒤 기본 폰트로 폴백합니다. (Windows 10/11은 기본 설치된 `C:/Windows/Fonts/malgun.ttf` 사용; 추후 오픈 라이선스 `.ttf` 내장 가능)
+- **한글 폰트 및 경로**: `render/ui_theme.py`가 후보 폰트를 순차 검증하고 실패 시 로그 경고 후 기본 폰트로 폴백합니다(Windows 10/11 기본 `C:/Windows/Fonts/malgun.ttf`). 텍스처/오디오/스크린샷 경로는 모두 Panda3D `Filename.fromOsSpecific()`으로 변환해 한글 경로를 안전하게 처리합니다.
 - **오디오 장치 없는 Linux VM**: `audio/synth.py`의 WAV 생성은 항상 성공하며, `audio_player.py`는 오디오 장치 초기화 실패 시 예외 없이 무음 모드로 전환합니다.
-- **일시정지 음소거**: 게임 내 `Esc` 메뉴에서 오디오 음소거를 토글할 수 있습니다.
+- **일시정지 설정**: 게임 내 `Esc` 메뉴에서 음소거, `효과음`/`배경음` 볼륨, `전체화면`, `FPS 표시`(기본 `OFF`), `조작키 안내`를 조정할 수 있습니다.
 - **고해상도/DPI**: 기본 창 해상도는 `1280×720`이며, 줌은 마우스 휠(`[12.0, 38.0]`)로 조정합니다.

@@ -53,7 +53,7 @@ def in_melee_arc(
     dx = target_x - attacker_x
     dz = target_z - attacker_z
     dist = math.hypot(dx, dz)
-    if dist > max_range:
+    if not (dist <= max_range):
         return False
     if dist < 0.85:
         return True

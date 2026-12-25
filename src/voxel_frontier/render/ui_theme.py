@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
 
 from ursina import Text, color
 
@@ -20,21 +19,61 @@ def hex_color(h: str, alpha: float = 1.0):
     return color.rgba(c.r, c.g, c.b, alpha)
 
 
-# designs.md §3 토큰
+def rgba_with_alpha(col, alpha: float):
+    """기존 색상의 RGB 채널을 유지한 채 알파만 [0.0, 1.0] 범위로 적용한다."""
+    clamped = max(0.0, min(1.0, float(alpha)))
+    return color.rgba(col.r, col.g, col.b, clamped)
+
+
+# designs.md §3 기본 토큰
 BG_PANEL = hex_color("#161B26", 0.86)
 BG_PANEL_DARK = hex_color("#0E131D", 0.92)
 BORDER_PANEL = hex_color("#5C6F91", 1.0)
 BORDER_GOLD = hex_color("#E6B84C", 1.0)
 TEXT_PRIMARY = hex_color("#F4F6FA", 1.0)
 TEXT_MUTED = hex_color("#A7B4CC", 1.0)
+TEXT_DISABLED = hex_color("#64748B", 1.0)
+TEXT_ON_GOLD = hex_color("#0F172A", 1.0)
 HP_BAR = hex_color("#E04F5F", 1.0)
 STAMINA_BAR = hex_color("#39C07F", 1.0)
 HUNGER_BAR = hex_color("#E69F35", 1.0)
 XP_BAR = hex_color("#4DA6FF", 1.0)
 ACCENT_CRAFT = hex_color("#34A89B", 1.0)
 ACCENT_DANGER = hex_color("#C93B4A", 1.0)
+ACCENT_WARNING = hex_color("#F59E0B", 1.0)
+ACCENT_INFO = hex_color("#38BDF8", 1.0)
+ACCENT_SUCCESS = hex_color("#22C55E", 1.0)
 BTN_DEFAULT = hex_color("#2A354B", 0.96)
 BTN_DISABLED = hex_color("#1E2430", 0.70)
+
+# HUD 확장 시맨틱 토큰
+BAR_TRACK = hex_color("#0F172A", 1.0)
+SLOT_BG = hex_color("#182132", 0.94)
+BOSS_BAR_P1 = hex_color("#A855F7", 1.0)
+BOSS_BAR_P2 = hex_color("#F43F5E", 1.0)
+SKILL_READY_BG = hex_color("#134E4A", 0.96)
+SKILL_CD_BG = hex_color("#1E293B", 0.90)
+BG_TOOLTIP = hex_color("#0B1220", 0.95)
+BG_BANNER_RAID = hex_color("#7F1D1D", 0.88)
+BG_DEAD_OVERLAY = color.rgba32(70, 12, 18, 175)
+HURT_FLASH_RGB = (220, 38, 38)
+HOTBAR_HOVER_RGBA = color.rgba32(255, 255, 255, 25)
+
+# 미니맵 마커 RGBA 팔레트 (단일 정의)
+MINIMAP_BG_RGBA = (22, 27, 38, 255)
+MINIMAP_WATER_RGBA = (48, 152, 214, 255)
+MINIMAP_CAMPFIRE_RGBA = (249, 115, 22, 255)
+MINIMAP_WAYPOINT_RGBA = (56, 224, 240, 255)
+MINIMAP_STATION_RGBA = (52, 211, 153, 255)
+MINIMAP_PEDESTAL_RGBA = (192, 132, 252, 255)
+MINIMAP_RUIN_LOOT_RGBA = (251, 191, 36, 255)
+MINIMAP_CHEST_RGBA = (226, 174, 108, 255)
+MINIMAP_VEHICLE_RGBA = (96, 165, 250, 255)
+MINIMAP_ANCHOR_RGBA = (163, 230, 53, 255)
+MINIMAP_GRAVESTONE_RGBA = (248, 250, 252, 255)
+MINIMAP_BOSS_RGBA = (232, 121, 249, 255)
+MINIMAP_ENEMY_RGBA = (239, 68, 68, 255)
+MINIMAP_PLAYER_RGBA = (250, 204, 21, 255)
 
 
 _FONT_CANDIDATES = (
