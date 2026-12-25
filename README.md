@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier)
 
-> Python + Ursina(Panda3D) 기반 **2.5D 쿼터뷰 복셀 핵&슬래시 · 채집 · 건축 생존 게임** (`v0.5.0` + `[Unreleased]` 그래픽·물리 업그레이드 및 Turn 4 감사 보완)
+> Python + Ursina(Panda3D) 기반 **2.5D 쿼터뷰 복셀 핵&슬래시 · 채집 · 건축 생존 게임** (`v0.6.0` — 그래픽·물리 업그레이드 · Turn 6 감사 `PASS`)
 > 현재 규모: `21` 블록 · `20` 구조물 · `79` 아이템 · `57` 레시피 · `8` 몬스터/보스 · `8` 개척 마일스톤 · `29` 절차적 WAV · `430` 한국어 i18n 키
 
 ## 주요 기능
@@ -27,7 +27,7 @@
 - **동적 다중 앰비언트 & 3D 시각 연출**: 바이옴/밤/보스 상태별 6트랙 앰비언트 자동 전환, 23종 효과음, 거리 기반 음량 감쇠·원거리 진동 억제.
 - **고도화된 한국어 HUD/UX**: FIFO 토스트 큐(최대 4개 페이드), **8개 제작 탭**(`전체`/`기초`/`시설`/`건축`/`제련`/`요리`/`연금`/`장비`), 시설 `F` 연동 탭 오픈, `보유/필요` 비율·비활성 사유, 전 `79`종 툴팁, 야간 습격 배너, 월드 선택/웨이포인트 페이지네이션, 보관함 `백팩 모두 넣기`, 일시정지 설정(SFX/BGM 볼륨·그래픽 품질·전체화면·FPS 기본 OFF·조작키 안내), 미니맵 유적/시설/방위/수정 바이옴 힌트.
 
-### 그래픽 및 물리 표현 대폭 업그레이드 (`[Unreleased]`)
+### 그래픽 및 물리 표현 대폭 업그레이드 (`v0.6.0`)
 - **GLSL 130 지형·수면 셰이더 & 고밀도 `ATLAS_VERSION=3`**: 반구 조명·구름 그림자·2차 감쇠 점광원(6개)·선형 안개 `(56, 118)`·수정 자발광, CPU↔GPU 파동 동기화 수면(프레넬·수심 그라데이션·해안 포말), 수관 그림자·바이옴 틴트·`32×32×2` 타일 아틀라스, 구형 GPU/소프트웨어 렌더러 안전 폴백.
 - **살아있는 월드 & 다관절 3D 모델 · 물리 VFX**: 흔들리는 화염/불씨, 회전 부유 제단·석상, 바람에 흔들리는 작물, 바이옴 부유 입자(꽃가루·반딧불이·눈송이·비전 입자), 고고도 복셀 구름; 다관절 영웅·5종 몬스터·3대 보스·상세 탈것·동적 높이 감쇠 접지 그림자; 복셀 바운스 3D 파편, 무기 티어별 가산 슬래시 호, 16분할 충격파, 보스 AoE 지상 예고 링, 현수선 낚싯줄, 채굴 균열 오버레이.
 - **운동학 물리 · 스프링 카메라 · 화면 비네트 · 품질 토글**: 표면 마찰 감속·점프 버퍼·가변 점프·아르키메데스 수면 부력·대시 서브스테핑·계단 자동 스텝업, 질량/강인도 넉백, 포물선 활/바위 탄도 + DDA 표면 법선, 바운스·부유·곡선 유도 드랍, 관성 수레/나룻배; 지수 감쇠 카메라 추종/룩어헤드/부드러운 FOV 줌/대시 킥/착지 딥/방향성 트라우마 제곱 쉐이크, 저체력·수중·보스·습격 방사형 화면 비네트, 일시정지 `그래픽 품질`(`높음`/`보통`) 토글.
@@ -82,8 +82,8 @@ python3 -m pip wheel --no-deps -w dist .
 - [designs.md](designs.md) — UI/UX, 화면 흐름, 토큰, CTA, 34종 `EventKind` 매핑
 - [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) — 핵심 기술 의사결정 기록 (ADR-001~012)
 - [BUILD_GUIDE.md](BUILD_GUIDE.md) — 설치, 실행, `--no-save`, `--self-check`, 패키징, Windows/GitLab CI/CD 가이드
-- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, Turn 1~5 감사 보완, `v0.5.0` 배포 및 `[Unreleased]` 그래픽·물리 업그레이드
-- [CHANGELOG.md](CHANGELOG.md) — 상세 변경 이력 (`[Unreleased]` 및 `[0.5.0]`~`[0.1.0]`)
+- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, Turn 1~6 감사 `PASS`, `v0.5.0`·`v0.6.0` 배포 이력
+- [CHANGELOG.md](CHANGELOG.md) — 상세 변경 이력 (`[0.6.0]`~`[0.1.0]`)
 - [IMPLEMENTATION_SUMMARY.md](IMPLEMENTATION_SUMMARY.md) — 구현 요약 및 검증 증거
 - [LESSONS_LEARNED.md](LESSONS_LEARNED.md) — 엔지니어링 회고 및 교훈
 - [SECURITY.md](SECURITY.md) — 보안 모델, 경로/역직렬화/AST 검증 경계 및 잔여 리스크
@@ -92,3 +92,4 @@ python3 -m pip wheel --no-deps -w dist .
 - [docs/audit/audit_report_3.md](docs/audit/audit_report_3.md) — Turn 3 독립 감사 리포트 (`HOLD` — Windows 릴리스 파이프라인 보완)
 - [docs/audit/audit_report_4.md](docs/audit/audit_report_4.md) — Turn 4 독립 감사 리포트 (`HOLD` — M1~M5/Turn 4 보완 완료)
 - [docs/audit/audit_report_5.md](docs/audit/audit_report_5.md) — Turn 5 독립 감사 리포트 (`HOLD` — 그래픽·물리 Turn 5 보완 완료)
+- [docs/audit/audit_report_6.md](docs/audit/audit_report_6.md) — Turn 6 재감사 리포트 (`PASS`, 지적 0건)

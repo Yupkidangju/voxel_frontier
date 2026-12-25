@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 설계 의사결정 기록 (`DESIGN_DECISIONS.md`)
 
-> 문서 버전: `0.5.0` (`[Unreleased]` 그래픽 및 물리 표현 업그레이드 반영) | 기준 문서: `spec.md`
+> 문서 버전: `0.6.0` (그래픽 및 물리 표현 업그레이드 · Turn 6 `PASS` 반영) | 기준 문서: `spec.md`
 
 ---
 
@@ -84,7 +84,7 @@
   6. `pyproject.toml`은 PEP 639 `license = "Apache-2.0"` 및 `[build-system].requires = ["setuptools>=77.0"]`를 함께 채택하고, Turn 3 보완과 함께 `v0.5.0`으로 릴리스한다.
 - **결과**: 핵심 게임 루프(채집→제작→강화→생활→방어→유적→웨이포인트→3대 보스→제단→마일스톤)가 단일 계약으로 연결되었고, `tests/e2e/` AST 보안·무결성·스텁 스위트와 결합해 회귀를 조기에 차단한다.
 
-## ADR-012: 순수 절차적 그래픽·셰이더·물리 표현 업그레이드 아키텍처 (`[Unreleased]`)
+## ADR-012: 순수 절차적 그래픽·셰이더·물리 표현 업그레이드 아키텍처 (`v0.6.0`)
 - **맥락**: `v0.5.0` 기준으로 기능·구조 연결성은 완성되었으나, 스칼라 `scene.fog_density`로 인한 안개 워시아웃, 단조로운 16×16 텍스처·단순 블록형 캐릭터/몬스터/보스, 즉각 정지·직선 탄도·무관성 탈것 등 그래픽과 물리 연출 표현력에 한계가 존재했다. 동시에 외부 에셋·`numpy` 금지, 헤드리스 AST 격리, `EventKind` 34종·`synth.py` 29트랙·`256×256` 아틀라스·`CURRENT_SCHEMA_VERSION=3`·5개 렌더 스텁 로더 호환, Linux `xvfb-run` Mesa `llvmpipe` 안정성을 무손상으로 유지해야 했다.
 - **결정**:
   1. **인라인 GLSL 130 셰이더 & `llvmpipe` 안전 그림자 정책**: `DirectionalLight(shadows=True)` 및 `lit_with_shadows_shader`는 Mesa `llvmpipe`에서 세그폴트(exit `139`)를 유발하므로 영구 금지한다. 대신 `render/shaders.py`에 인라인 GLSL 130 지형/수면 셰이더(`default_input={}`, 구형 드라이버/스텁 자동 폴백)를 두고, `world/mesher.py` 컬럼 하늘/수관 그림자 베이킹 + `render/atlas.py` 순수 PIL 방사형 접지 그림자(`build_radial_shadow_image`) + 선형 안개 범위 튜플 `(56.0, 118.0)` + 2차 감쇠 점광원 `(1.0, 0.08, 0.028)`을 조합한다.

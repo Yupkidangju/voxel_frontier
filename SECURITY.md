@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 보안 정책 및 경계 명세 (`SECURITY.md`)
 
-> 문서 버전: `0.5.0` (`[Unreleased]` 그래픽 및 물리 표현 업그레이드 반영) | 기준 문서: `spec.md` §17, `DESIGN_DECISIONS.md`
+> 문서 버전: `0.6.0` (그래픽 및 물리 표현 업그레이드 · Turn 6 `PASS` 반영) | 기준 문서: `spec.md` §17, `DESIGN_DECISIONS.md`
 
 ---
 
@@ -67,7 +67,7 @@
 - **절차적 에셋 캐시 자가 검증, 심볼릭 링크 차단 (`SEC-F006`) 및 순수 PIL 마스크**:
   - `render/atlas.py`: `_reject_symlink_atlas_path()`로 `.cache/`·`voxel_atlas.png`의 심볼릭 링크를 사전 거부하고 `is_relative_to()` 경계를 확인하며, 임시 파일은 `tempfile.NamedTemporaryFile(..., delete=False)`(`O_CREAT | O_EXCL` 독점 생성) 후 `os.replace()`로 원자적 교체합니다. `ATLAS_VERSION=3` (`32×32×2` = `256×256` RGBA, `25,110` bytes) 메타(`vf_atlas_version`), PNG `_IEND_TRAILER` CRC 확인, `PIL.Image.verify()`, 포맷/모드/`256×256` 크기 검증, `DecompressionBombError`/`IndexError` 방어. `build_radial_shadow_image`/`build_vignette_image`는 크기/RGB 경계를 클램프해 순수 `PIL.Image`로 메모리 생성합니다.
   - `audio/synth.py`: `_reject_symlink_cache_dir()`/`_reject_symlink_cache_file()`로 `.cache/`·`.cache/audio/`·각 `.wav`·`.synth_version`의 심볼릭 링크를 사전 거부하고 `is_relative_to()` 경계를 확인하며, 임시 파일은 `tempfile.NamedTemporaryFile(..., delete=False)`(`O_CREAT | O_EXCL` 독점 생성) 후 `os.replace()`로 교체합니다. `SYNTH_VERSION=2` 및 `.synth_version` 마커, `_is_valid_wav()`(모노·16-bit·`22050 Hz`·`nframes >= 101`·정확한 PCM 길이) 손상 시 자동 재생성.
-- **물리 · 셰이더 · VFX · 카메라 · 비네트 Fail-Closed 경계 (`[Unreleased]`)**:
+- **물리 · 셰이더 · VFX · 카메라 · 비네트 Fail-Closed 경계 (`v0.6.0`)**:
   - `world/physics.py` & `game/{simulation,combat,bosses,transport,lifestyle,defense}.py`: `_is_finite_num` `OverflowError` 차단, `PhysicsCue` 큐 틱당 `MAX_PHYSICS_CUES_PER_TICK=64` 상한 및 비유한/`bool`/`str`/`bytes`/공백 `kind` 차단, 이중 `NaN` 앵커·초대형 좌표(`>1e7`)·오염 탈것·`NaN` HP/0 HP 재생·적대적 직접 `dt`·`normalize_2d`/`aim_velocity_3d` 오버플로우 방어. 모든 G2 운동학 필드는 비직렬화(transient)로 유지해 세이브 공격 표면을 넓히지 않으며, `export_snapshot`은 비유한 스탯을 안전 기본값으로 폴백(`allow_nan=False`)하고 `restore_snapshot`은 일시 물리 상태·큐를 초기화합니다.
   - `render/shaders.py`: 유니폼 값 타입 허용 목록(비어 있지 않은 문자열 이름 및 유한 스칼라·벡터·튜플 값 검증), `update_world_shader_inputs` 단축/비시퀀스/`None` 폴백, `10**400` `OverflowError` 차단, float32 `[0.0, 1e6]` 클램프, GLSL 130 `pow(max(..., 1e-5), exp)` `0.0` 방어, `DirectionalLight(shadows=True)`/`lit_with_shadows_shader` 영구 배제.
   - `render/{world_renderer,entity_renderer,mesh_builders,vfx,hud}.py` 및 `app.py`: `NaN`/`±Inf`/`±1e308`/`10**400`/`bool`/`str`/`bytes`/언해시어블 ID·`sim.world is None`·초경량 스텁 입력에 대해 예외 없이 유한 범위로 클램프하고 고정 파티클·입자 풀 상한(`MAX_PARTICLES=120`, `MAX_FLOAT_TEXTS=24`, 바이옴 입자 `36`, 불씨 `12`)을 강제합니다.

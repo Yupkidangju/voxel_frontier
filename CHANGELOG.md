@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-> `v0.5.0`(`76e338d`) 이후 수행된 **그래픽 및 물리효과 표현 대폭 업그레이드(G1~G5 + E2E `gfx-phys-v1` + Final `F18` Tier 5 강화)** 및 **Turn 4~5 독립 감사(`docs/audit/audit_report_4.md` `1374a58`, `docs/audit/audit_report_5.md` `6afa1fa`) 보완** 내역입니다. 외부 에셋·`numpy` 없이 순수 절차적 Python + Pillow + Ursina/Panda3D(GLSL 130)로 3D 조명·안개·수면·그림자·다관절 모델·물리 운동학·탄도·VFX·카메라·화면 비네트·품질 설정을 전면 업그레이드하고, Turn 4(9/9 `Verified`)와 Turn 5(`Major` 2건 `DBG-F015`/`DBG-F016` + `Minor` 3건 `DBG-F017`/`DBG-F018`/`IMP-F014`)를 전량 보완했습니다.
+## [0.6.0] - 2026-12-25
+
+> `v0.5.0`(`76e338d`) 이후 수행된 **그래픽 및 물리효과 표현 대폭 업그레이드(G1~G5 + E2E `gfx-phys-v1` + Final `F18` Tier 5 강화)** 및 **Turn 4~5 독립 감사(`docs/audit/audit_report_4.md` `1374a58`, `docs/audit/audit_report_5.md` `6afa1fa`) 보완** 후 **Turn 6 재감사(`docs/audit/audit_report_6.md`, `a43ef8f`) `PASS`**(지적 `0`건, `580 passed, 0 warnings`)를 확정해 발행하는 릴리스입니다. 외부 에셋·`numpy` 없이 순수 절차적 Python + Pillow + Ursina/Panda3D(GLSL 130)로 3D 조명·안개·수면·그림자·다관절 모델·물리 운동학·탄도·VFX·카메라·화면 비네트·품질 설정을 전면 업그레이드하고, Turn 4(9/9 `Verified`)와 Turn 5(`Major` 2건 `DBG-F015`/`DBG-F016` + `Minor` 3건 `DBG-F017`/`DBG-F018`/`IMP-F014`)를 전량 보완했습니다.
 
 ### Turn 5 독립 감사 보완 (`docs/audit/audit_report_5.md`, `6afa1fa`)
 - **`DBG-F015` (원거리 엔티티·그림자·파티클 언로드 청크 스래싱 수정)**: `world/chunk.py:WorldMap`에 청크를 생성하지 않는 조회 헬퍼(`is_chunk_loaded_at`, `is_solid_if_loaded`, `is_water_if_loaded`, `get_water_surface_y_if_loaded`)를 추가하고, `transport.py`(`update_vehicles`, `_find_water_y`, `_step_rowboat`), `bosses.py`(`update_monsters`, `update_drops`), `entity_renderer.py`(`_find_ground_y_below`), `vfx.py`(`update_particles`)에 적용해 언로드된 원거리 청크가 매 틱·매 프레임 재생성되지 않도록 차단했습니다.
@@ -119,7 +121,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **저장소 위생 및 패키징 메타**: `.gitignore`에 `.agents/`를 추가하고(`*.spec` 유지), `pyproject.toml`에 PEP 639 `license = "Apache-2.0"`, `[build-system].requires = ["setuptools>=77.0"]`, `version = "0.5.0"`을 반영했습니다.
 
 ### 수정 (Fixed)
-- **증식·성장·채집·탈것 결함**: `BRIDGE_PLANK` 무한 판자 복사(`drop_item='bridge_plank'`), `crop.stage` `growth == 100.0` 미도달(`growth // 33.4`), `farmland_plot` 중복 파종 무반응(`ok=False`), 농지 철거 시 부유 고아 작물 잔류, 사거리 초과 `mining_*` 잔류 상태, 배치된 탈것(`minecart`/`rowboat`) 회수 도메인 API를 구현했습니다(실시간 입력 배선은 `[Unreleased]` Turn 4 `IMP-F011`에서 완료).
+- **증식·성장·채집·탈것 결함**: `BRIDGE_PLANK` 무한 판자 복사(`drop_item='bridge_plank'`), `crop.stage` `growth == 100.0` 미도달(`growth // 33.4`), `farmland_plot` 중복 파종 무반응(`ok=False`), 농지 철거 시 부유 고아 작물 잔류, 사거리 초과 `mining_*` 잔류 상태, 배치된 탈것(`minecart`/`rowboat`) 회수 도메인 API를 구현했습니다(실시간 입력 배선은 `v0.6.0` Turn 4 `IMP-F011`에서 완료).
 - **지형·유적·방어 결함**: `is_water(wx, sy-1, wz)` 오판 및 나무 위 유적 스폰(`get_terrain_surface_y` + 기둥 접지 + `5×5×8` 상공 정화/6-연결 BFS), 포탑/투사체 자기충돌·벽 관통(`raycast_voxel` LOS), 습격자의 닫힌 문/벽 실시간 HP 파괴 미연동 결함을 수정했습니다.
 - **세이브/시간/버프 악용 방지**: 야간 습격/보스 중 리로드 악용(`day_night_state`, `active_boss`, `drops`, `riding_vehicle_id` 영속화), 공격/이속 버프 타이머 교차 연장, `save_store` 동일 초 정렬 역전(`timespec="microseconds"`) 및 부분 `.tmp` 잔류를 수정했습니다.
 - **이벤트·오디오·렌더·UI 결함**:

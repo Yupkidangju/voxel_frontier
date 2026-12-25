@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 감사 및 로드맵 (`audit_roadmap.md`)
 
-> 문서 버전: `0.5.0` (`[Unreleased]` 그래픽 및 물리 표현 업그레이드 반영) | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `SECURITY.md`
+> 문서 버전: `0.6.0` (그래픽 및 물리 표현 업그레이드 · Turn 6 감사 `PASS` 반영) | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `SECURITY.md`
 
 ## 1. Phase별 목표 및 검증 포인트
 
@@ -39,7 +39,7 @@
 - [x] **M4 (`401` `ko.json` 키, `0` 약어 충돌)**: FIFO 토스트 큐(최대 4개), 8 제작 탭(`전체`/`기초`/`시설`/`건축`/`제련`/`요리`/`연금`/`장비`), 비율/비활성 사유/강화 미리보기/79종 툴팁, 야간 습격 배너, `WORLD_SELECT`/`WAYPOINT` 페이지네이션, `백팩 모두 넣기`, 일시정지 설정(SFX/BGM/전체화면/FPS 기본 OFF/키 안내).
 - [x] **M5 (완료 — 2차 경계 방어 포함)**: `app.py` 34 `EventKind` 전수 처리·거리 감쇠·원거리/비정상 좌표 진동 억제·동시 사망 `DEAD` 우선·승리 모달 1회·시설 `F` 사후 `_station_tab_from_events` 우선 매칭·중복 SFX 제거·오류 원문 비노출·시드/이름/저장 예외 방어·모달 단축키 차단/모드 가드·`--no-save`(`main()` 및 `__init__()` 공통 `smoke_frames > 0` 기본값)·`Filename.fromOsSpecific` 스크린샷·`win32` `frozen` `MessageBoxW` 폴백·`held_keys.get()`, `.gitignore`(`.agents/`), `pyproject.toml`(`setuptools>=77.0`, `license = "Apache-2.0"`), CI 스모크(`ci_smoke.png`, `.exe` 스모크 경합 가드, `.gitlab-ci.yml` `compileall`), `test_m5_app_integration.py`(`24`항목/`21`함수), D3D 문서 10종 정합화(`LESSONS_LEARNED.md`, `SECURITY.md` 포함).
 - [x] **E2E 트랙 (`144`개 수집, `144/144 PASS`)**: `test_content_integrity.py`(`8`), `test_contracts_and_security.py`(`14`), `test_presentation_stubs.py`(`13`), `test_tier1..4_*.py`(`109`, stale 픽스처 `5`건 정합화 완료).
-- [x] **Final (F22) Tier 5 경계 강화 및 정합화**: `floor_div_mod` 정확한 정수 `divmod`, `world/chunk.py` 정규 ASCII `pos_str` 검증, `bosses.py`(`active_boss` 비수치/`bool`/비유한/`OverflowError` 가드, 버프 타이머 게이트, `NaN` 거리 정리), `simulation.py`(`step(dt)` `OverflowError`, `buff_speed_timer` 게이트, 구조물 철거 `structure=`), `transport.py`/`combat.py`/`lifestyle.py` `NaN` fail-closed, `world_renderer.py` 예외 범위 축소, `app.py` `R1`/`R3`/`R4`/`R6`/`R7`/`R9`, `.github/workflows/windows-release.yml` `Win32Exception` 포착, `test_m5_app_integration.py` `CHEST_SIZE`/`"cobblestone"`/`"개척의 첫걸음"` 정합화, `tests/test_tier5_hardening.py`(`9`) 추가.
+- [x] **Final (F22) Tier 5 경계 강화 및 정합화**: `floor_div_mod` 정확한 정수 `divmod`, `world/chunk.py` 정규 ASCII 델타, `bosses.py`(`active_boss` 비수치/`bool`/비유한/`OverflowError` 가드, 버프 타이머 게이트, `NaN` 거리 정리), `simulation.py`(`step(dt)` `OverflowError`, `buff_speed_timer` 게이트, 구조물 철거 `structure=`), `transport.py`/`combat.py`/`lifestyle.py` `NaN` fail-closed, `world_renderer.py` 예외 범위 축소, `app.py` `R1`/`R3`/`R4`/`R6`/`R7`/`R9`, `.github/workflows/windows-release.yml` `Win32Exception` 포착, `test_m5_app_integration.py` `CHEST_SIZE`/`"cobblestone"`/`"개척의 첫걸음"` 정합화, `tests/test_tier5_hardening.py`(`9`) 추가.
 - **최종 통과 게이트 (Final F22 실측, 총 `328`개)**:
   1. `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider -v`: **`328 passed in 118.61s (0:01:58)`** (`0 failed, 0 skipped, 0 xfailed`). (PASS)
   2. `PYTHONDONTWRITEBYTECODE=1 python3 -m compileall -q src tests` exit `0`, Ruby YAML 검증 2건 OK, `pyproject.toml`(`0.4.0`, `Apache-2.0`) 확인, `git diff --check` exit `0`. (PASS)
@@ -57,7 +57,7 @@
   2. `python3 -m compileall -q src tests packaging`, Ruby `YAML.safe_load_file` 2건, `git diff --check`, `--self-check`(`self-check OK: i18n=401 wavs=29 atlas=8276 bytes frozen=False`, `saves/` 미생성). (PASS)
   3. GitHub Actions `51704816887` (`main`): `Headless Tests` `1m16s` / `Offscreen Smoke` `51s` / `Build Windows Desktop App` `1m12s` 전량 **`success`**, `VoxelFrontier.exe --self-check` 실측(`self-check OK: i18n=401 wavs=29 atlas=8221 bytes frozen=True`, `109` bytes 로그), `VoxelFrontier-v0.4.0-windows-x64.zip` (`71,439,224` bytes, `sha256sum OK`, 최상위 `VoxelFrontier/` 단일 폴더), Node.js 20 경고 `0`건. (PASS)
 
-### 그래픽 및 물리 표현 업그레이드 (`[Unreleased]`, G1~G5 + E2E `gfx-phys-v1` + Final `F18`)
+### 그래픽 및 물리 표현 업그레이드 (완료 — `v0.6.0`, G1~G5 + E2E `gfx-phys-v1` + Final `F18`)
 - [x] **G1 (`29` 신규 테스트, 감사 `CLEAN`)**: `core/types.py` `PhysicsCue`/`SurfaceMaterial`, `data/catalog.py` `SURFACE_MATERIALS`/`MOB_PHYSICS`, `world/chunk.py` `get_water_surface_y`, `world/physics.py` `CollisionResult`·서브스테핑·`wood_stairs` 스텝업·`compute_submersion`·`sample_water_wave`, `world/mesher.py` 수관 그림자·바이옴 틴트·수심/해안·자발광·LUT 성능 최적화.
 - [x] **G2 (`37` 신규 테스트, 감사 `CLEAN`)**: `PhysicsCue` 큐(`MAX_PHYSICS_CUES_PER_TICK=64`), 표면 마찰 해제 감속·점프 버퍼·가변 점프·아르키메데스 부력, 질량/강인도 넉백·보스 AoE 예고, 포물선 활/바위 탄도·DDA 법선, 바운스/부유/유도 드랍, 관성 수레/나룻배, 포물선 낚시(전부 비직렬화 `v1–v3` 호환).
 - [x] **G3 (`20` 신규 테스트, 감사 `CLEAN`)**: `ATLAS_VERSION=3` (`32×32×2` = `256×256` RGBA, `25,110` bytes) + 순수 PIL 그림자/비네트, `render/shaders.py` 인라인 GLSL 130 지형·수면 셰이더(구형 GPU/스텁 자동 폴백), 선형 안개 `(56.0, 118.0)`, 2차 감쇠 점광원 `(1.0, 0.08, 0.028)`, 살아있는 구조물·바이옴 부유 입자·고고도 구름·`set_quality()`.
@@ -78,7 +78,7 @@
 - [x] `DBG-F014` (`Minor`): `--self-check` 실행 전 `saves/` 존재 여부 보존(`had_saves`), `pyinstaller_entry.py` `--smoke-frames=N`/닫힌·`os.devnull` `stderr` 감지, `app.py:_is_usable_stderr()` 중복 `devnull` 핸들러 차단, `.gitlab-ci.yml` `compileall -q src tests packaging` 및 `pyproject.toml` 태그-버전 패리티 보강.
 - [x] `SEC-F006` (`Minor`): `SaveStore.__init__`·`atlas.py`·`synth.py` 디렉터리/파일/`.tmp` 심볼릭 링크 거부, `catalog.py:_LANG_RE` `\A...\Z`, `SECURITY.md` `SEC-F005`/`SEC-F006` 동기화.
 - [x] `IMP-F013` / `IMP-F012` (`Minor`): 잔여 하드코딩 한국어 UI 문자열 `ko.json`(`430`키) 전수 외부화(`deposit_all_to_chest` `"toast.backpack_empty"` 통일) 및 전 문서 버전·실측 수치·`vf-exe-selfcheck`·`spec.md` §8 동기화.
-- **Turn 4 수정 후 통과 게이트 (`[Unreleased]` 최종 실측)**:
+- **Turn 4 수정 후 통과 게이트 (`v0.6.0` 개발 중 실측)**:
   1. `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider`: **`572 passed in 359.03s (0:05:59)`** (`0 failed, 0 skipped, 0 xfailed`, `tests/test_turn4_audit_regressions.py` `7`건 포함). (PASS)
   2. `python3 -m compileall -q src tests packaging`, Ruby `YAML.safe_load_file` 2건, `git diff --check`, `--self-check`(빈 디렉터리 + 기존 `saves/` 디렉터리 각 `self-check OK: i18n=430 wavs=29 atlas=25110 bytes frozen=False`), `xvfb-run` 12프레임 스모크(`1,233,281` bytes, `1280×720` RGBA, `saves=False`, `stderr_bytes=0`). (PASS)
   3. GitHub Actions `51778087889` (`main`, 커밋 `2aa7d70`): `Headless Tests` `2m39s` / `Offscreen Smoke` `43s` / `Build Windows Desktop App` `1m13s` 전량 **`success`**, `VoxelFrontier.exe --self-check` 실측(`self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True`, `110` bytes 로그), `VoxelFrontier-v0.5.0-windows-x64.zip` (`71,636,147` bytes, 최상위 단일 폴더 `VoxelFrontier/`), Node.js 20 경고 `0`건. (PASS)
@@ -90,10 +90,14 @@
 - [x] `DBG-F017` (`Minor`): `entity_renderer.py`에서 `bob_offset`/`-bobber_dip`/`+hover_offset` 중복 가감 제거(시뮬레이션 위치 단일 기준 통일).
 - [x] `DBG-F018` (`Minor`): `entity_renderer.py:708`에서 `pl.get("knock_dir")` 우선 조회(레거시 `"knockback_dir"` 폴백)로 `EventKind.HIT` 방향성 피격 스파크 연결.
 - [x] `IMP-F014` (`Minor`) + Info 폴리시: `spec.md`/`designs.md`/`LESSONS_LEARNED.md`/`SECURITY.md` 잔여 수치·`nearest_reclaimable_vehicle` 시그니처 동기화, `shaders.py` `pow(max(..., 1e-5))` 방어, `.gitlab-ci.yml` 버전 정규식 점 이스케이프, `test_gfx_phys_tier1.py` Pillow 14 경고 16건 제거.
-- **Turn 5 수정 후 통과 게이트 (`[Unreleased]` 최종 실측)**:
+- **Turn 5 수정 후 통과 게이트 (`9a311c8` / `475f84e` 실측)**:
   1. `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider`: **`580 passed in 369.43s (0:06:09)`** (`0 failed, 0 skipped, 0 warnings`, `tests/test_turn5_audit_regressions.py` `8`건 포함). (PASS)
   2. `python3 -m compileall -q src tests packaging`, Ruby `YAML.safe_load_file` 2건, `git diff --check`, `xvfb-run` 12프레임 스모크(`1,233,403` bytes, `1280×720` RGBA, `saves=False`, `stderr_bytes=0`). (PASS)
   3. GitHub Actions `51787438900` (`main`, 커밋 `9a311c8`): `Headless Tests` `3m26s`(`580 passed in 193.16s`, 경고 `0`건) / `Offscreen Smoke` `32s` / `Build Windows Desktop App` `2m1s` 전량 **`success`**, `VoxelFrontier.exe --self-check` 실측(`self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True`, `110` bytes 로그), `VoxelFrontier-v0.5.0-windows-x64.zip` (`71,641,121` bytes, 최상위 단일 폴더 `VoxelFrontier/`), Node.js 20 경고 `0`건. (PASS)
+
+### Turn 6 독립 재감사 (`docs/audit/audit_report_6.md`, `a43ef8f` — **`PASS`** → `v0.6.0` 릴리스)
+- **최종 판정:** **`PASS`** (대상 커밋 `475f84e`, CI 런 `51787438900` — Turn 5 항목 5건(`DBG-F015`~`DBG-F018`, `IMP-F014`) + Info 폴리시 4건 전량 **`Verified`**, Pass 1·2·3 잔여 차단·비차단 이슈 **`0`건**, `580 passed, 0 warnings`).
+- **릴리스 조치:** `pyproject.toml`, `src/voxel_frontier/__init__.py`, `CHANGELOG.md` 및 D3D 문서 일괄 `0.6.0` 동기화 후 `v0.6.0` 태그 푸시로 Windows 데스크톱 GitHub Release 발행.
 
 ### Phase 5 후보 (추후 진행 예정)
 - [ ] 실기기 Windows에서 릴리스 ZIP(`VoxelFrontier.exe`) 실행·한글 폰트(`malgun.ttf`)·OpenAL 오디오·마우스 피킹 검증

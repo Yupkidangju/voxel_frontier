@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 마스터 명세서 (`spec.md`)
 
-> 문서 버전: `0.5.0` (`[Unreleased]` 그래픽 및 물리 표현 업그레이드 반영) | 작성일: `2026-12-21` (최신 동기화: `2026-12-25`) | 언어: 한국어 (`ko`)
+> 문서 버전: `0.6.0` (그래픽 및 물리 표현 업그레이드 · Turn 6 감사 `PASS` 반영) | 작성일: `2026-12-21` (최신 동기화: `2026-12-25`) | 언어: 한국어 (`ko`)
 > 준수 기준: `GHack/AGENTS.md` (D3D Protocol v1.4), `GHack/AI_IMPLEMENTATION_DOC_STANDARD.md`  
 > 표기 규칙: 사용자 인터뷰로 확정된 항목은 **확정**, 에이전트가 보완한 기본값은 **[Assumption]** 으로 표기합니다.
 
@@ -14,7 +14,7 @@
 ## 2. 프로젝트 식별 정보
 - **프로젝트명 [Assumption]**: 복셀 프론티어 (`Voxel Frontier`)
 - **패키지 경로**: `src/voxel_frontier` (`42` `.py` 모듈)
-- **버전**: `0.5.0` (`v0.5.0` `76e338d` + `[Unreleased]` 그래픽·물리 업그레이드 G1~G5/Final F18 + Turn 4~5 감사 보완)
+- **버전**: `0.6.0` (`v0.5.0` `76e338d` 이후 그래픽·물리 업그레이드 G1~G5/Final F18 + Turn 4~6 감사 `PASS` `a43ef8f`)
 - **런타임**: Python `3.11+` (검증 환경: `3.12.16`)
 - **플랫폼**: 데스크톱 (Windows / macOS / Linux; Windows 배포판 PyInstaller `--onedir` + 원격 Linux 검증은 `xvfb-run` 오프스크린 포함)
 - **기본 언어**: 한국어 (`ko`), 문자열 테이블 분리(`data/i18n/ko.json`, `430`키)로 다국어 확장 가능
@@ -52,13 +52,13 @@ Ursina(Panda3D) 기반 2.5D 쿼터뷰 직교 카메라와 진짜 3D 복셀 청�
 | 전투/성장 | 무기 교체(검/도끼/활/지팡이 + 구리 티어) + 3타 콤보 + 무적 대시 + 스킬 3종 + 레벨업 | 인터뷰 확정 |
 | 조작 전환 | 1~9 핫바 + `Tab`/`B` 건축 고스트 프리뷰 ON/OFF + `Space` 점프 / `Shift` 대시 / `F` 상호작용 / `J` 마일스톤 | 인터뷰 확정 + `v0.5.0` 확장 |
 | 생존 스탯 | `HP` + `Stamina` + `Hunger` (갈증·체온 제외) | 인터뷰 확정 |
-| 아트/조명 | 선명한 판타지 복셀, `ATLAS_VERSION=3`, GLSL 130 지형/수면 셰이더, 선형 안개 `(56, 118)`, 2차 감쇠 점광원, 다관절 모델·물리 VFX·방사형 비네트 | 인터뷰 확정 + `v0.5.0` / `[Unreleased]` 확장 |
+| 아트/조명 | 선명한 판타지 복셀, `ATLAS_VERSION=3`, GLSL 130 지형/수면 셰이더, 선형 안개 `(56, 118)`, 2차 감쇠 점광원, 다관절 모델·물리 VFX·방사형 비네트 | 인터뷰 확정 + `v0.5.0` / `v0.6.0` 확장 |
 | 바이옴/보스 | 4대 바이옴(`meadow_river`, `forest`, `rock_snow_mountain`, `ancient_crystal`) + 보스 3종 + 제단 3종 | 인터뷰 확정 + `v0.5.0` 확장 |
-| 확장 콘텐츠 | 농사·요리·낚시·관성 레일/수레·관성 나룻배·웨이포인트·가시/감속 함정·포탑·4바이옴 유적·장비 강화·마일스톤 8종 | 인터뷰 확정 + `v0.5.0` / `[Unreleased]` 확장 |
+| 확장 콘텐츠 | 농사·요리·낚시·관성 레일/수레·관성 나룻배·웨이포인트·가시/감속 함정·포탑·4바이옴 유적·장비 강화·마일스톤 8종 | 인터뷰 확정 + `v0.5.0` / `v0.6.0` 확장 |
 | 저장 방식 | 싱글플레이 + 다중 월드 슬롯(이름·시드) 로컬 델타 JSON 저장 (`schema_version: 3`, v1~v3 하위 호환, 운동학 필드 비직렬화) | 인터뷰 확정 |
-| 언어/오디오 | 한국어 기본 UI(`i18n/ko.json`, `430`키) + 절차적 WAV `29`종(다중 앰비언트 `6` + SFX `23`) | 인터뷰 확정 + `v0.5.0` / `[Unreleased]` 확장 |
+| 언어/오디오 | 한국어 기본 UI(`i18n/ko.json`, `430`키) + 절차적 WAV `29`종(다중 앰비언트 `6` + SFX `23`) | 인터뷰 확정 + `v0.5.0` / `v0.6.0` 확장 |
 | 사망 페널티 | 소프트 코어 (장비·레벨·증표 면제, `resource`/`block`/`food` 35% 묘비 드랍, 모닥불/스폰 부활) | 인터뷰 확정 |
-| 개발 단계 | 문서 선행 작성 → Phase 1~4 → Turn 1~3 감사 → `v0.5.0` 유기적 연결성 → `[Unreleased]` 그래픽·물리 업그레이드(G1~G5 + Final F18) | 인터뷰 확정 |
+| 개발 단계 | 문서 선행 작성 → Phase 1~4 → Turn 1~3 감사 → `v0.5.0` 유기적 연결성 → `v0.6.0` 그래픽·물리 업그레이드(G1~G5 + Final F18 + Turn 4~6 감사 `PASS`) | 인터뷰 확정 |
 | 타이틀/폰트 [Assumption] | `복셀 프론티어`, 시스템 한글 폰트 자동 탐색(`Noto Sans CJK KR` 등) | 보완 |
 
 ## 6. 기술 스택 및 아키텍처 원칙
@@ -123,7 +123,8 @@ voxel_frontier/
 │   ├── audit_report_2.md         # Turn 2 재감사 리포트 (PASS)
 │   ├── audit_report_3.md         # Turn 3 감사 리포트 (HOLD — Windows 릴리스 파이프라인)
 │   ├── audit_report_4.md         # Turn 4 감사 리포트 (HOLD — M1~M5/Turn 4 보완 완료)
-│   └── audit_report_5.md         # Turn 5 감사 리포트 (HOLD — 그래픽·물리 Turn 5 보완 완료)
+│   ├── audit_report_5.md         # Turn 5 감사 리포트 (HOLD — 그래픽·물리 Turn 5 보완 완료)
+│   └── audit_report_6.md         # Turn 6 재감사 리포트 (PASS — 지적 0건)
 ├── saves/                        # 런타임 생성 월드 슬롯 (gitignore)
 ├── logs/                         # 런타임 회전 로그 (심볼릭 링크 거부, gitignore)
 ├── .cache/                       # 런타임 생성 오디오/아틀라스 캐시 (gitignore)
@@ -435,7 +436,7 @@ class BlockId(IntEnum):
 | `wayfarer` | `waypoints_placed` | 2 | 160 | `power_elixir`×1 |
 | `frontier_champion` | `bosses_defeated` | 3 | 350 | `crystal_shard`×10 |
 
-## 15. 단계별 로드맵 및 Phase 2~4 / `[Unreleased]` 상세 계약
+## 15. 단계별 로드맵 및 Phase 2~4 / `v0.6.0` 상세 계약
 
 ### Phase 1 (`v0.1.0`) — 코어 플레이어블
 무한 청크(`16×16×48`, 4바이옴) + 코어 물리/채굴/건축 + 쿼터뷰 직교 카메라 + 4종 무기 콤보/대시/스킬 3종 + 몬스터 5종 + 낮/밤·습격 + 제작/용광로/보관함/방어 포탑 + 다중 슬롯 델타 저장 + 절차적 오디오 + 한국어 UI.
@@ -462,18 +463,18 @@ class BlockId(IntEnum):
   - `.gitlab-ci.yml`: `test_headless`(`compileall -q src tests packaging` + `pytest`) → `smoke_offscreen`(`--no-save` + `ci_smoke.png`) → `build_package`(태그-버전 일치 검증 + `python -m build`) → `release_tag`(태그-버전 일치 검증).
   - `.github/workflows/windows-release.yml` + `voxel_frontier.spec`: Node 24 SHA 핀닝, `test`(`compileall src tests packaging` + `pytest`) → `smoke`(`--no-save` + `ci_smoke.png`) → `build-windows`(태그-버전 일치 검증 + PyInstaller `--onedir` + `VoxelFrontier.exe --self-check` 결정론적 기동/로그 검증 + `VoxelFrontier/` 루트 포함 ZIP/`.sha256`) → `release`(`v*.*.*`).
 
-### 그래픽 및 물리 표현 업그레이드 + Turn 4 감사 보완 (`[Unreleased]`, G1~G5 + Final F18 + Turn 4)
+### 그래픽 및 물리 표현 업그레이드 + Turn 4~6 감사 `PASS` (`v0.6.0`, G1~G5 + Final F18 + Turn 4~6)
 - **G1 (코어 물리 · 재질 · 파동 · 메셔)**: `PhysicsCue`(10종)/`SurfaceMaterial`, `SURFACE_MATERIALS`/`MOB_PHYSICS`, `move_and_collide_detailed`(대시 서브스테핑·`wood_stairs` 스텝업), `compute_submersion`, `sample_water_wave`/`WATER_WAVE_PARAMS`, 메셔 하늘/수관 그림자·바이옴 틴트·수심/해안·자발광·풍부한 식생·LUT 최적화.
 - **G2 (헤드리스 운동학 · 전투 · 탄도 · 드랍 · 탈것 · 낚시)**: `PhysicsCue` 큐(`64`/tick), 마찰 해제 감속·점프 버퍼·가변 점프·수면 부력, 질량/강인도 넉백·보스 AoE 예고, 포물선 활/바위·DDA 법선, 바운스/부유/유도 드랍, 관성 수레/나룻배, 포물선 낚시(전부 비직렬화 `v1–v3` 호환).
 - **G3 (`ATLAS_VERSION=3` · GLSL 130 · 대기 · 살아있는 월드)**: `32×32×2` (`256×256` RGBA) 아틀라스 + 순수 PIL 그림자/비네트, `render/shaders.py` 인라인 GLSL 130 지형/수면 셰이더(폴백 안전), 선형 안개 `(56.0, 118.0)`, 2차 감쇠 점광원 `(1.0, 0.08, 0.028)`, 살아있는 구조물·바이옴 입자·구름·`set_quality()`.
 - **G4 (다관절 3D · 그림자 · 물리 VFX)**: `render/mesh_builders.py` + `render/vfx.py`, 다관절 영웅/몬스터 5/보스 3/탈것/투사체, 높이 감쇠 접지 그림자, 바운스 3D 파편·무기 티어 슬래시 호·16분할 충격파·보스 예고 링·현수선 낚싯줄·채굴 균열·`handle_physics_cues()`.
 - **G5 (카메라 · 비네트 · 품질 토글 · 문서)**: 스프링 카메라/룩어헤드/부드러운 FOV/대시·치명타·보스 킥/착지 딥/방향성 트라우마 쉐이크, `PhysicsCue` 브리지, HUD 방사형 비네트, Pause `그래픽 품질`(`높음`/`보통`) 토글, D3D 문서 10종 동기화.
-- **Final (`F18`, Tier 5 경계 강화)** & **Turn 4 감사 보완 (`docs/audit/audit_report_4.md`, `1374a58`)**:
+- **Final (`F18`, Tier 5 경계 강화)** & **Turn 4~6 감사 보완 (`audit_report_4.md`~`audit_report_6.md`, Turn 6 **`PASS`** `a43ef8f`)**:
   - `IMP-F011` / `XPF-F004`: `X` 키 입력(`reclaim_nearest_vehicle`)·HUD `[X] 회수` 프롬프트·`ko.json` 키 안내 배선 완료.
-  - `DBG-F011`: `lifestyle.is_crop_hydrated()`/`find_nearby_water()` `get_block_if_loaded()` 전환 및 `world_renderer._sync_crops()` 언로드 청크 재로드 차단.
-  - `DBG-F012`: `simulation.step()` 상호작용 모달 전환 직후 조기 종료(`self.mode != GameMode.PLAYING`) 및 틱 종료 사망 가드(`self.mode != GameMode.DEAD`), `update_survival()` `p.hp > 0.0` 가드.
-  - `DBG-F013` / `DBG-F014`: `respawn_player()` 부활 지점 청크 즉시 선로드, `--self-check` 기존 `saves/` 보존 체크, `pyinstaller_entry.py` `--smoke-frames=N`/`os.devnull` 보정, `.gitlab-ci.yml` `packaging`/태그 버전 패리티.
-  - `SEC-F006` / `IMP-F012` / `IMP-F013`: `SaveStore.__init__`/`atlas.py`/`synth.py` 심볼릭 링크 거부, `_LANG_RE` `\A...\Z`, 잔여 하드코딩 한국어 UI 문자열 `ko.json`(`430`키) 전수 외부화 및 `tests/test_turn4_audit_regressions.py`(`7`건) 추가.
+  - `DBG-F011` / `DBG-F015`: `lifestyle.is_crop_hydrated()`/`find_nearby_water()`·`world_renderer._sync_crops()`·`transport.py`·`bosses.py`·`entity_renderer.py`·`vfx.py` 언로드 청크 재생성 스래싱 완전 차단(`get_block_if_loaded` / `is_chunk_loaded_at` 계열).
+  - `DBG-F012` / `DBG-F016`: `simulation.step()` 상호작용 모달 전환 직후 조기 종료(`self.mode != GameMode.PLAYING`)·틱 종료 사망 가드(`self.mode != GameMode.DEAD`)·`update_survival()` `p.hp > 0.0` 가드 및 `bosses.py:_find_clear_boss_spawn()` 보스 AABB 비충돌 소환 탐색.
+  - `DBG-F013` / `DBG-F014` / `DBG-F017` / `DBG-F018`: `respawn_player()` 부활 청크 즉시 선로드, `--self-check` 기존 `saves/` 보존 체크, `pyinstaller_entry.py` `--smoke-frames=N`/`os.devnull` 보정, `.gitlab-ci.yml` `packaging`/태그 버전 패리티, `entity_renderer.py` 수직 오프셋 단일화 및 `knock_dir` 방향성 스파크 연결.
+  - `SEC-F006` / `IMP-F012`~`F014`: `SaveStore.__init__`/`atlas.py`/`synth.py` 심볼릭 링크 거부, `_LANG_RE` `\A...\Z`, 잔여 하드코딩 한국어 UI 문자열 `ko.json`(`430`키) 전수 외부화, `shaders.py` `pow(max(..., 1e-5))` 방어, `tests/test_turn4_audit_regressions.py`(`7`) + `tests/test_turn5_audit_regressions.py`(`8`) 추가 및 Turn 6 재감사 **`PASS`**(지적 `0`건).
 
 ## 16. 명령 및 검증 기준
 - 런타임 의존성 설치: `pip install -r requirements.txt`

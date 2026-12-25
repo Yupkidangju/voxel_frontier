@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 구현 요약 (`IMPLEMENTATION_SUMMARY.md`)
 
-> 문서 버전: `0.5.0` (`[Unreleased]` 그래픽·물리 업그레이드 및 Turn 4~5 감사 보완 반영) | 최신 동기화: `2026-12-25` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/audit/audit_report_1.md`~`audit_report_5.md`, `SECURITY.md`
+> 문서 버전: `0.6.0` (그래픽·물리 업그레이드 및 Turn 4~6 감사 `PASS` 반영) | 최신 동기화: `2026-12-25` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/audit/audit_report_1.md`~`audit_report_6.md`, `SECURITY.md`
 
 ## 1. 전체 런타임 흐름
 1. `python3 -m voxel_frontier` (또는 설치형 `voxel-frontier`, Windows 번들 `VoxelFrontier/VoxelFrontier.exe` → `packaging/pyinstaller_entry.py`) → `voxel_frontier.app.main()` 실행
@@ -41,19 +41,20 @@
 | **E2E** 무결성·보안·스텁·티어 1~4 | `v0.5.0` | `tests/e2e/` `11` `.py` 파일(테스트 `7`모듈 + 지원 `4`모듈, `144`개: 무결성 `8` + 계약/AST 보안 `14` + 스텁 `13` + 티어 1~4 `109`) | **`144/144 PASS`** |
 | **Final (F22)** Tier 5 경계 강화 & 정합화 | `v0.5.0` | `floor_div_mod` `divmod`, `chunk.py` 정규 ASCII 델타, `active_boss`/버프 타이머/`NaN` fail-closed, `app.py` `R1/R3/R4/R6/R7/R9`, `world_renderer.py` 예외 축소, `test_tier5_hardening.py`(`9`) | **`328/328 PASS`** |
 | **Turn 3 감사 보완** | `v0.5.0` (`76e338d`) | `audit_report_3.md`(`HOLD`, `cb5faf1`): `DBG-F008`/`XPF-F003`(`--self-check`), `DBG-F009`(부트스트랩 로깅), `DBG-F010`(`VoxelFrontier/` ZIP & 태그 일치), `SEC-F005`(Node 24 SHA 핀닝 & `RotatingFileHandler`/심링크 거부), `IMP-F010` | **`331/331 PASS`** |
-| **G1** 코어 물리·재질·파동·메셔 | `[Unreleased]` | `PhysicsCue`/`SurfaceMaterial`, `SURFACE_MATERIALS`/`MOB_PHYSICS`, `move_and_collide_detailed`(서브스테핑·계단 스텝업), `sample_water_wave`, 수관 그림자·바이옴 틴트·수심/해안·자발광·LUT 메셔 | `test_g1`: `29/29` |
-| **G2** 헤드리스 운동학·전투·탄도·탈것·낚시 | `[Unreleased]` | `PhysicsCue` 큐(`64` 상한), 마찰 감속·점프 버퍼·가변 점프·부력, 질량 넉백·보스 예고, 포물선 활/바위·DDA 법선, 바운스/부유/유도 드랍, 관성 수레/나룻배, 포물선 낚시(전부 비직렬화) | `test_g2`: `37/37` |
-| **G3** `ATLAS_VERSION=3`·GLSL 130·대기·구조물 | `[Unreleased]` | `32×32×2`(`256×256`) 아틀라스 + 순수 PIL 그림자/비네트, 인라인 GLSL 130 지형/수면 셰이더, 선형 안개 `(56, 118)`, 2차 감쇠 점광원, 살아있는 구조물·바이옴 입자·구름·`set_quality()` | `test_g3`: `20/20` |
-| **G4** 다관절 3D 모델·접지 그림자·물리 VFX | `[Unreleased]` | `mesh_builders.py` + `vfx.py` 신규, 다관절 영웅/몬스터 5/보스 3/탈것/투사체, 높이 감쇠 그림자, 복셀 바운스 파편·슬래시 호·충격파·예고 링·현수선 낚싯줄·채굴 균열·`handle_physics_cues()` | `test_g4`: `21/21` |
-| **G5** 카메라·비네트·품질 토글·D3D 문서 | `[Unreleased]` | 스프링 카메라/룩어헤드/부드러운 FOV/대시 킥/착지 딥/방향성 트라우마 쉐이크, `PhysicsCue` 브리지, HUD 방사형 비네트·Pause `그래픽 품질` 토글, 적대적 입력·빈 인스턴스 방어, D3D 10종 동기화 | `test_g5`: `20/20`, A7 `6/6` |
-| **E2E (`gfx-phys-v1`)** 그래픽·물리 티어 1~4 | `[Unreleased]` | `tests/e2e/test_gfx_phys_tier{1..4}.py` `94` 수집 항목(Tier 1 `46`, Tier 2 `32`, Tier 3 `10`, Tier 4 `6`) | **`94/94 PASS`** |
-| **Final (`F18`)** Phase 1~2 Tier 5 강화 | `[Unreleased]` | `physics.py` `10**400` `OverflowError`, `world_delta.json` 정제, 오염 탈것·이중 NaN·`NaN` HP/0 HP 재생·수영/대시 리셋·`app`/`hud`/`shaders`/`world_renderer` 경계 방어 + `test_gfx_phys_tier5_hardening.py`(`13`) | **`565/565 PASS`** |
+| **G1** 코어 물리·재질·파동·메셔 | `v0.6.0` | `PhysicsCue`/`SurfaceMaterial`, `SURFACE_MATERIALS`/`MOB_PHYSICS`, `move_and_collide_detailed`(서브스테핑·계단 스텝업), `sample_water_wave`, 수관 그림자·바이옴 틴트·수심/해안·자발광·LUT 메셔 | `test_g1`: `29/29` |
+| **G2** 헤드리스 운동학·전투·탄도·탈것·낚시 | `v0.6.0` | `PhysicsCue` 큐(`64` 상한), 마찰 감속·점프 버퍼·가변 점프·부력, 질량 넉백·보스 예고, 포물선 활/바위·DDA 법선, 바운스/부유/유도 드랍, 관성 수레/나룻배, 포물선 낚시(전부 비직렬화) | `test_g2`: `37/37` |
+| **G3** `ATLAS_VERSION=3`·GLSL 130·대기·구조물 | `v0.6.0` | `32×32×2`(`256×256`) 아틀라스 + 순수 PIL 그림자/비네트, 인라인 GLSL 130 지형/수면 셰이더, 선형 안개 `(56, 118)`, 2차 감쇠 점광원, 살아있는 구조물·바이옴 입자·구름·`set_quality()` | `test_g3`: `20/20` |
+| **G4** 다관절 3D 모델·접지 그림자·물리 VFX | `v0.6.0` | `mesh_builders.py` + `vfx.py` 신규, 다관절 영웅/몬스터 5/보스 3/탈것/투사체, 높이 감쇠 그림자, 복셀 바운스 파편·슬래시 호·충격파·예고 링·현수선 낚싯줄·채굴 균열·`handle_physics_cues()` | `test_g4`: `21/21` |
+| **G5** 카메라·비네트·품질 토글·D3D 문서 | `v0.6.0` | 스프링 카메라/룩어헤드/부드러운 FOV/대시 킥/착지 딥/방향성 트라우마 쉐이크, `PhysicsCue` 브리지, HUD 방사형 비네트·Pause `그래픽 품질` 토글, 적대적 입력·빈 인스턴스 방어, D3D 10종 동기화 | `test_g5`: `20/20`, A7 `6/6` |
+| **E2E (`gfx-phys-v1`)** 그래픽·물리 티어 1~4 | `v0.6.0` | `tests/e2e/test_gfx_phys_tier{1..4}.py` `94` 수집 항목(Tier 1 `46`, Tier 2 `32`, Tier 3 `10`, Tier 4 `6`) | **`94/94 PASS`** |
+| **Final (`F18`)** Phase 1~2 Tier 5 강화 | `v0.6.0` | `physics.py` `10**400` `OverflowError`, `world_delta.json` 정제, 오염 탈것·이중 NaN·`NaN` HP/0 HP 재생·수영/대시 리셋·`app`/`hud`/`shaders`/`world_renderer` 경계 방어 + `test_gfx_phys_tier5_hardening.py`(`13`) | **`565/565 PASS`** |
 | **Turn 4 감사 보완** | `2aa7d70` / `db86350` | `audit_report_4.md`(`HOLD`): 9/9 전량 수정 및 Turn 5 재감사 **`Verified`** (`IMP-F011`+`XPF-F004`, `DBG-F011`~`F014`, `SEC-F006`, `IMP-F012`~`F013`) + `test_turn4_audit_regressions.py`(`7`) | **`572/572 PASS`** |
-| **Turn 5 감사 보완** | `[Unreleased]` (`6afa1fa` 후속) | `audit_report_5.md`(`HOLD`): `DBG-F015`(원거리 탈것·드랍·보스·그림자·파티클 언로드 청크 스래싱 차단), `DBG-F016`(보스 AABB 비충돌 소환 탐색), `DBG-F017`(`bobber_dip`/`hover_offset`/`bob_offset` 단일 기준), `DBG-F018`(`knock_dir` 방향성 스파크 연결), `IMP-F014`(잔여 문서 수치·`nearest_reclaimable_vehicle`·`shaders.py` `pow(..., 1e-5)`·Pillow 14 경고 제거) + `test_turn5_audit_regressions.py`(`8`) | **`580/580 PASS`** |
+| **Turn 5 감사 보완** | `9a311c8` / `475f84e` | `audit_report_5.md`(`HOLD`): `DBG-F015`(원거리 탈것·드랍·보스·그림자·파티클 언로드 청크 스래싱 차단), `DBG-F016`(보스 AABB 비충돌 소환 탐색), `DBG-F017`(`bobber_dip`/`hover_offset`/`bob_offset` 단일 기준), `DBG-F018`(`knock_dir` 방향성 스파크 연결), `IMP-F014`(잔여 문서 수치·`nearest_reclaimable_vehicle`·`shaders.py` `pow(..., 1e-5)`·Pillow 14 경고 제거) + `test_turn5_audit_regressions.py`(`8`) | **`580/580 PASS`** |
+| **Turn 6 독립 재감사** | `a43ef8f` (`v0.6.0`) | `audit_report_6.md` **`PASS`** (Turn 5 5/5 + Info 4/4 전량 `Verified`, Pass 1~3 잔여 지적 `0`건) | **`580/580 PASS`** |
 
 ## 4. 최신 검증 증거 (실측 명령 및 출력 요약)
 
-### 4.1 그래픽·물리 업그레이드 + Turn 4~5 감사 보완 (`[Unreleased]`) 최종 실측 검증
+### 4.1 `v0.6.0` (그래픽·물리 업그레이드 + Turn 4~6 감사 `PASS`) 최종 실측 검증
 1. **전체 테스트 스위트 (총 `580` 수집 항목, `37` 모듈: `v0.5.0` `331` + G1~G5 `127` + E2E `gfx-phys-v1` `94` + Final F18 Tier 5 `13` + Turn 4 `7` + Turn 5 `8`)**
    - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider`: **`580 passed in 369.43s (0:06:09)`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
 2. **바이트코드 컴파일 · YAML 파싱 · 저장소 전체 `git diff --check`**
