@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 감사 및 로드맵 (`audit_roadmap.md`)
 
-> 문서 버전: `0.4.0` (`[Unreleased]` 유기적 연결성·완성도 업그레이드 반영) | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `SECURITY.md`
+> 문서 버전: `0.5.0` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `SECURITY.md`
 
 ## 1. Phase별 목표 및 검증 포인트
 

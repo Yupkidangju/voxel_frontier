@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "voxel-frontier"
-version = "0.4.0"
+version = "0.5.0"
 description = "2.5D quarter-view voxel hack-and-slash survival game built with Ursina/Panda3D"
 readme = "README.md"
 license = "Apache-2.0"

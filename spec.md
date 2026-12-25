@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 마스터 명세서 (`spec.md`)
 
-> 문서 버전: `0.4.0` (`[Unreleased]` 유기적 연결성·완성도 업그레이드 반영) | 작성일: `2026-12-21` (최신 동기화: `2026-12-24`) | 언어: 한국어 (`ko`)
+> 문서 버전: `0.5.0` | 작성일: `2026-12-21` (최신 동기화: `2026-12-25`) | 언어: 한국어 (`ko`)
 > 준수 기준: `GHack/AGENTS.md` (D3D Protocol v1.4), `GHack/AI_IMPLEMENTATION_DOC_STANDARD.md`  
 > 표기 규칙: 사용자 인터뷰로 확정된 항목은 **확정**, 에이전트가 보완한 기본값은 **[Assumption]** 으로 표기합니다.
 
@@ -14,7 +14,7 @@
 ## 2. 프로젝트 식별 정보
 - **프로젝트명 [Assumption]**: 복셀 프론티어 (`Voxel Frontier`)
 - **패키지 경로**: `src/voxel_frontier` (`39` `.py` 모듈)
-- **버전**: `0.4.0` (Turn 2 재감사 `PASS` `a153a8b`, Minor 폴리시 `b473db1`, Windows PyInstaller/GitHub Actions 릴리스 `c799600` 완료; 유기적 연결성·완성도 업그레이드는 `[Unreleased]`로 기록)
+- **버전**: `0.5.0` (Turn 2 재감사 `PASS` `a153a8b`, Minor 폴리시 `b473db1`, Windows PyInstaller/GitHub Actions 릴리스 `c799600`, 유기적 연결성 업그레이드 + Turn 3 감사 보완 `0bcc197`)
 - **런타임**: Python `3.11+` (검증 환경: `3.12.16`)
 - **플랫폼**: 데스크톱 (Windows / macOS / Linux; Windows 배포판 PyInstaller `--onedir` + 원격 Linux 검증은 `xvfb-run` 오프스크린 포함)
 - **기본 언어**: 한국어 (`ko`), 문자열 테이블 분리(`data/i18n/ko.json`, `401`키)로 다국어 확장 가능

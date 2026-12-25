@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-> 패키지 버전은 `0.4.0`을 유지하며, 아래 항목은 `c799600` 이후 수행된 **유기적 연결성·구조·콘텐츠·오디오/렌더·HUD/UX·보안·테스트·CI/문서 완성도 업그레이드(M1~M5 + E2E + Final F22)** 및 **Turn 3 독립 감사(`docs/audit/audit_report_3.md`, `cb5faf1`) 보완** 전체 변경 내역입니다.
+## [0.5.0] - 2026-12-25
+
+> `v0.4.0`(`c799600`) 이후 수행된 **유기적 연결성·구조·콘텐츠·오디오/렌더·HUD/UX·보안·테스트·CI/문서 완성도 업그레이드(M1~M5 + E2E + Final F22)** 및 **Turn 3 독립 감사(`docs/audit/audit_report_3.md`, `cb5faf1`) 보완** 릴리스입니다.
 
 ### Turn 3 독립 감사 보완 (`docs/audit/audit_report_3.md`, `cb5faf1`)
 - **`DBG-F008` / `XPF-F003` (Windows 번들 결정론적 자가진단 게이트)**: `src/voxel_frontier/app.py`에 창 생성 없는 `--self-check` 모드를 추가해 `ursina`/`panda3d`/`PIL`/`pyperclip`/`screeninfo`/`voxel_frontier` import, `load_i18n("ko")`, 아틀라스/오디오 생성, `SimulationEngine` 1틱 실행, `saves/` 미생성을 검증하고 `self-check OK` 로그를 기록합니다. `.github/workflows/windows-release.yml`의 `build-windows` 잡이 `Compress-Archive` 전에 임시 `VOXEL_FRONTIER_HOME`으로 `dist/VoxelFrontier/VoxelFrontier.exe --self-check`를 실행해 종료 코드 `0`, `logs/voxel_frontier.log` 생성·`self-check OK` 포함, 트레이스백/오류/`saves/` 부재를 단언합니다.

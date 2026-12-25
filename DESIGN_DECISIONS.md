@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 설계 의사결정 기록 (`DESIGN_DECISIONS.md`)
 
-> 문서 버전: `0.4.0` | 기준 문서: `spec.md`
+> 문서 버전: `0.5.0` | 기준 문서: `spec.md`
 
 ---
 
