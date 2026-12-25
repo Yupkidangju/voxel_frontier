@@ -31,6 +31,7 @@ from voxel_frontier.game.day_night import DayNightClock
 from voxel_frontier.game.entities import (
     CropState,
     DropEntity,
+    FishingState,
     GravestoneEntity,
     MonsterEntity,
     PlayerState,
@@ -283,12 +284,13 @@ def _restore_player(sim: SimulationEngine, pd: dict[str, Any]) -> tuple[PlayerSt
         val = _safe_int(raw_up.get(key, 0), 0)
         return max(0, min(MAX_UPGRADE_LEVEL, val if val is not None else 0))
 
-    max_hp = max(1.0, _finite_float(pd.get("max_hp", 100.0), 100.0))
-    raw_hp = max(0.0, _finite_float(pd.get("hp", max_hp), max_hp))
+    max_stat_cap = float(_MAX_BASE_STAT)
+    max_hp = max(1.0, min(max_stat_cap, _finite_float(pd.get("max_hp", 100.0), 100.0)))
+    raw_hp = max(0.0, min(max_stat_cap, _finite_float(pd.get("hp", max_hp), max_hp)))
     hp = min(max_hp, raw_hp)
-    max_stam = max(1.0, _finite_float(pd.get("max_stamina", 100.0), 100.0))
+    max_stam = max(1.0, min(max_stat_cap, _finite_float(pd.get("max_stamina", 100.0), 100.0)))
     stamina = max(0.0, min(max_stam, _finite_float(pd.get("stamina", max_stam), max_stam)))
-    max_hg = max(1.0, _finite_float(pd.get("max_hunger", 100.0), 100.0))
+    max_hg = max(1.0, min(max_stat_cap, _finite_float(pd.get("max_hunger", 100.0), 100.0)))
     hunger = max(0.0, min(max_hg, _finite_float(pd.get("hunger", max_hg), max_hg)))
 
     raw_level = _safe_int(pd.get("level", 1), 1)
@@ -393,6 +395,10 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
         for sid in SKILLS
     }
 
+    safe_max_hp = max(1.0, _finite_float(p.max_hp, 100.0))
+    safe_max_stamina = max(1.0, _finite_float(p.max_stamina, 100.0))
+    safe_max_hunger = max(1.0, _finite_float(p.max_hunger, 100.0))
+
     player_data: dict[str, Any] = {
         "pos": [round(_finite_float(p.pos.x, 0.5), 4), round(_finite_float(p.pos.y, 18.0), 4), round(_finite_float(p.pos.z, 0.5), 4)],
         "respawn_anchor": [
@@ -400,12 +406,12 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
             round(_finite_float(p.respawn_anchor.y, 18.0), 4),
             round(_finite_float(p.respawn_anchor.z, 0.5), 4),
         ],
-        "hp": round(max(0.0, _finite_float(p.hp, p.max_hp)), 2),
-        "max_hp": round(max(1.0, _finite_float(p.max_hp, 100.0)), 2),
-        "stamina": round(max(0.0, _finite_float(p.stamina, p.max_stamina)), 2),
-        "max_stamina": round(max(1.0, _finite_float(p.max_stamina, 100.0)), 2),
-        "hunger": round(max(0.0, _finite_float(p.hunger, p.max_hunger)), 2),
-        "max_hunger": round(max(1.0, _finite_float(p.max_hunger, 100.0)), 2),
+        "hp": round(max(0.0, _finite_float(p.hp, safe_max_hp)), 2),
+        "max_hp": round(safe_max_hp, 2),
+        "stamina": round(max(0.0, _finite_float(p.stamina, safe_max_stamina)), 2),
+        "max_stamina": round(safe_max_stamina, 2),
+        "hunger": round(max(0.0, _finite_float(p.hunger, safe_max_hunger)), 2),
+        "max_hunger": round(safe_max_hunger, 2),
         "level": max(1, min(_MAX_LEVEL, _safe_int(p.level, 1) or 1)),
         "xp": max(0, min(_MAX_COUNTER, _safe_int(p.xp, 0) or 0)),
         "base_attack": max(0, min(_MAX_BASE_STAT, 8 if (raw_ea := _safe_int(p.base_attack, 8)) is None else raw_ea)),
@@ -533,9 +539,26 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
 
 def restore_snapshot(sim: SimulationEngine, snap: WorldSnapshot) -> None:
     """저장 스냅샷을 검증·정제하여 시뮬레이션 엔진 상태를 복원한다."""
+    sim.structures.clear()
+    sim.chests.clear()
+    sim.gravestones.clear()
+    sim.crops.clear()
+    sim.vehicles.clear()
+    sim.drops.clear()
+    sim.monsters.clear()
+    sim.projectiles.clear()
+    sim.claimed_landmarks.clear()
+    sim.active_chest_id = None
     ignore_map = getattr(sim, "_proj_ignore_cells", None)
     if isinstance(ignore_map, dict):
         ignore_map.clear()
+    cues = getattr(sim, "_physics_cues", None)
+    if isinstance(cues, list):
+        cues.clear()
+    sim._move_vel_x = 0.0
+    sim._move_vel_z = 0.0
+    sim._mining_chip_timer = 0.0
+    sim.fishing = FishingState()
     sim.clock = _restore_clock(sim, snap.day_night_state)
     pd = snap.player if isinstance(snap.player, dict) else {}
     sim.player, raw_hp = _restore_player(sim, pd)

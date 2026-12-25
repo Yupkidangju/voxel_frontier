@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 보안 정책 및 경계 명세 (`SECURITY.md`)
 
-> 문서 버전: `0.4.0` (`[Unreleased]` 유기적 연결성·완성도 업그레이드 반영) | 기준 문서: `spec.md` §17, `DESIGN_DECISIONS.md`
+> 문서 버전: `0.5.0` (`[Unreleased]` 그래픽 및 물리 표현 업그레이드 반영) | 기준 문서: `spec.md` §17, `DESIGN_DECISIONS.md`
 
 ---
 
@@ -22,6 +22,7 @@
 ### 2.1 세이브 저장소 (`src/voxel_frontier/game/save_store.py`)
 - **슬롯 ID 검증**: `SLOT_ID_RE = re.compile(r"\A[a-zA-Z0-9_-]{1,40}\Z")` (`fullmatch()` 사용으로 후행 개행 `\n` 차단). `sanitize_slot_id()`는 허용 문자 외 치환·트림 후 비어 있으면 `world_<1000..9999>`로 폴백하고 최대 `36`자로 자릅니다.
 - **디렉터리/파일 경계 및 심볼릭 링크 거부**:
+  - `SaveStore.__init__(saves_root)` (`SEC-F006`): `Path(saves_root)` 자체의 `is_symlink()` 여부를 `resolve()`/`mkdir()` 전에 사전 거부합니다.
   - `SaveStore._slot_dir(slot_id)`: 문자열 타입 및 정규식 검증, `raw_target.is_symlink()` 거부, `target.parent == self.root` 및 `target.is_relative_to(self.root)` 검증.
   - `SaveStore._safe_slot_file(slot_dir, filename)`: `raw_path.is_symlink()` 거부, `resolved.parent == slot_dir` 및 `resolved.is_relative_to(self.root)` 검증.
   - `_stage_tmp_text(path, text)`: 대상 파일 및 `.tmp` 파일의 심볼릭 링크 여부를 사전 검사한 뒤 UTF-8로 기록·`flush()`·`os.fsync(fp.fileno())` 수행. 예외(`BaseException`) 시 `.tmp` 정리.
@@ -33,19 +34,24 @@
   4. 커밋 성공 후에만 메모리 `meta.updated_at` (`timespec="microseconds"`) 및 `meta.schema_version = CURRENT_SCHEMA_VERSION` 갱신.
 - **로드 방어 (`list_slots`, `load_world`)**: 심볼릭 링크·유효하지 않은 `slot_id` 건너뛰기, `meta.slot_id == 디렉터리명` 일치 검사, `(OSError, json.JSONDecodeError, ValueError, KeyError, TypeError, OverflowError)` 포착 후 경고 로그 및 안전 폴백(`None`).
 
-### 2.2 런타임 루트·로깅·오류 표시 (`core/config.py`, `app.py`)
+### 2.2 런타임 루트·로깅·오류 표시·공급망 (`core/config.py`, `app.py`, `packaging/pyinstaller_entry.py`, `.github/workflows/windows-release.yml`)
 - `resolve_runtime_root(override=None)` 우선순위:
   1. 명시적 `override.expanduser().resolve()`
   2. `VOXEL_FRONTIER_HOME` 환경변수
   3. 개발 체크아웃 루트 (`not getattr(sys, "frozen", False)` 이고 `spec.md` 존재 시)
   4. OS 사용자 데이터 디렉터리 (`%LOCALAPPDATA%/voxel_frontier`, `~/Library/Application Support/voxel_frontier`, `$XDG_DATA_HOME/voxel_frontier` 또는 `~/.local/share/voxel_frontier`)
+- **회전 로그 & 심볼릭 링크 차단 (`SEC-F005`)**:
+  - `app.py:_configure_logging()`과 `packaging/pyinstaller_entry.py:_configure_bootstrap_logging()` 모두 `logs/` 디렉터리와 `voxel_frontier.log`의 `is_symlink()`를 거부하고 `resolve().is_relative_to(root_resolved)` 경계를 검증한 뒤 `RotatingFileHandler(maxBytes=2_000_000, backupCount=3, encoding="utf-8")`로 기록합니다.
 - **오류 메시지 비노출**:
-  - `app.py`의 `manual_save()` 및 `return_to_title()` 실패 시 기술적 사유(`res.reason`)는 `logger.warning()`으로 `<runtime_root>/logs/voxel_frontier.log`에만 기록하고, HUD 토스트에는 안전한 한국어 안내(`"월드 저장에 실패했습니다. 로그 파일을 확인하세요."`)만 표시합니다.
-  - PyInstaller 창 모드(`sys.frozen`, `win32`, `smoke_frames <= 0`) 치명적 오류 대화상자(`ctypes.windll.user32.MessageBoxW`) 역시 상세 트레이스백 대신 예외 클래스명(`type(exc).__name__`)과 로그 경로만 표시합니다(`tkinter` 미사용).
-- **스모크 실행 격리**: `--no-save` 플래그(및 `main()`/`VoxelFrontierApp.__init__()` 공통 `smoke_frames > 0` 기본값) 시 `SaveStore` 자체를 초기화하지 않아 `saves/` 디렉터리를 생성하지 않습니다.
+  - `app.py`의 `manual_save()` 및 `return_to_title()` 실패 시 기술적 사유(`res.reason`)는 `logger.warning()`으로 `<runtime_root>/logs/voxel_frontier.log`에만 기록하고, HUD 토스트에는 안전한 한국어 안내(`tr("toast.save_failed")`)만 표시합니다.
+  - PyInstaller 창 모드(`sys.frozen`, `win32`, 비대화형 플래그 제외) 치명적 오류 대화상자(`ctypes.windll.user32.MessageBoxW`) 역시 상세 트레이스백 대신 예외 클래스명(`type(exc).__name__`)과 로그 경로만 표시합니다(`tkinter` 미사용).
+- **스모크·자가진단 격리 (`--no-save`, `--self-check`)**:
+  - `--no-save` 플래그(및 `main()`/`VoxelFrontierApp.__init__()` 공통 `smoke_frames > 0` 기본값) 시 `SaveStore` 자체를 초기화하지 않아 `saves/` 디렉터리를 생성하지 않습니다.
+  - `--self-check`(`app.py:_run_self_check()`)는 필수 모듈 import·`ko.json`·아틀라스·29 WAV·`SimulationEngine` 1틱 및 실행 전 부재했던 `saves/`가 새로 생성되지 않았음을 검증하며, `.github/workflows/windows-release.yml`에서 패키징 전 `VoxelFrontier.exe --self-check`로 실실행됩니다.
+- **CI 공급망 핀닝 (`SEC-F005`)**: `.github/workflows/windows-release.yml`의 모든 외부 GitHub Actions(`uses:`)는 Node 24 호환 40자리 전체 커밋 SHA로 고정되어 있습니다.
 
 ### 2.3 다국어 리소스 로더 (`src/voxel_frontier/data/catalog.py`)
-- `_LANG_RE = re.compile(r"^[a-zA-Z0-9_-]{2,16}$")`로 `lang` 검증.
+- `_LANG_RE = re.compile(r"\A[a-zA-Z0-9_-]{2,16}\Z")`로 `lang` 검증(`fullmatch()` + `\A...\Z`로 후행 개행 원천 차단).
 - `load_i18n(lang)`에서 `i18n_root = (Path(__file__).parent / "i18n").resolve()` 기준으로 `raw_path.is_symlink()` 거부 및 `path.parent == i18n_root` / `path.is_relative_to(i18n_root)` 경계 검증 수행.
 
 ---
@@ -55,24 +61,28 @@
   - `_finite_float()`: `bool` 거부, `OverflowError` 포착, `math.isfinite()` 강제.
   - `_safe_int()`: `bool`/`None`/비유한 `float` 거부, `OverflowError` 포착.
   - `MAX_DAY_NUMBER = 1_000_000`.
-- **청크 델타 및 좌표 정수 검증 (`world/chunk.py:ensure_chunk`, `core/math_utils.py:floor_div_mod`)**: 비-`dict` 버킷 무시, `_CANON_INT_RE` 기반 정규 ASCII `pos_str` 검증(`_MAX_CANON_INT_LEN=300`, `f"{wx},{wy},{wz}" == pos_str`), `bool` 제외 엄격 정수 `BlockId`, `1 <= wy < WORLD_HEIGHT`, 청크 소유권(`key_cx == cx and key_cz == cz`) 검증, `int` 입력에 대한 정확한 `divmod` 분기(`10**400` `OverflowError` 및 IEEE-754 경계 오차 차단).
-- **스냅샷 상한 검증 (`game/persistence.py`)**: `_MAX_DROP_TTL=180.0`, `_MAX_BUFF_MULT=5.0`, `_MAX_BUFF_TIMER=3600.0`, `_MAX_SKILL_CD=600.0`, `_MAX_COORD_ABS=1_000_000_000`, `_MAX_STRUCT_HP=1_000_000`, `_MAX_LEVEL=1_000`, `_MAX_COUNTER=1_000_000_000`, `_MAX_BASE_STAT=100_000`, `_MAX_ID_LEN=64`, 중복 `struct_id` 및 공백 변형 `chests` 키 정리.
+- **청크 델타 및 좌표 정수 검증 (`world/chunk.py:sanitize_world_deltas`/`ensure_chunk`, `game/save_store.py:load_world`, `core/math_utils.py:floor_div_mod`)**: 로드·초기화·내보내기 전 구간에서 비-`dict` 버킷 무시, `_CANON_INT_RE` 기반 정규 ASCII 청크/좌표 키 검증(`_MAX_CANON_INT_LEN=300`, `_MAX_WORLD_COORD=10_000_000`), `bool` 제외 엄격 정수 `BlockId`, `1 <= wy < WORLD_HEIGHT`, 청크 소유권(`key_cx == cx and key_cz == cz`) 검증, `int` 입력에 대한 정확한 `divmod` 분기(`10**400` `OverflowError` 및 IEEE-754 경계 오차 차단).
+- **스냅샷 상한 검증 (`game/persistence.py`)**: `_MAX_DROP_TTL=180.0`, `_MAX_BUFF_MULT=5.0`, `_MAX_BUFF_TIMER=3600.0`, `_MAX_SKILL_CD=600.0`, `_MAX_COORD_ABS=1_000_000_000`, `_MAX_STRUCT_HP=1_000_000`, `_MAX_LEVEL=1_000`, `_MAX_COUNTER=1_000_000_000`, `_MAX_BASE_STAT=100_000`(`max_hp`/`max_stamina`/`max_hunger` 포함), `_MAX_ID_LEN=64`, 중복 `struct_id` 및 공백 변형 `chests` 키 정리.
 - **미니맵 델타 검증 (`render/hud.py`)**: `_CANON_INT_RE = re.compile(r"\A-?(?:0|[1-9][0-9]*)\Z")` 기반 정규 키·소유권·높이·반경(`±51`)·유효 `BlockId` 검사.
-- **절차적 에셋 캐시 자가 검증**:
-  - `render/atlas.py`: `ATLAS_VERSION=2` 메타(`vf_atlas_version`), PNG `_IEND_TRAILER` CRC 확인, `PIL.Image.verify()`, 포맷/모드/`256×256` 크기 검증, `DecompressionBombError`/`IndexError` 방어.
-  - `audio/synth.py`: `SYNTH_VERSION=2` 및 `.synth_version` 마커, `_is_valid_wav()`(모노·16-bit·`22050 Hz`·`nframes >= 101`·정확한 PCM 길이) 손상 시 자동 재생성.
+- **절차적 에셋 캐시 자가 검증, 심볼릭 링크 차단 (`SEC-F006`) 및 순수 PIL 마스크**:
+  - `render/atlas.py`: `_reject_symlink_atlas_path()`로 `.cache/`·`voxel_atlas.png`·`.tmp`의 심볼릭 링크를 사전 거부하고 `is_relative_to()` 경계를 확인합니다. `ATLAS_VERSION=3` (`32×32×2` = `256×256` RGBA, `25,110` bytes) 메타(`vf_atlas_version`), PNG `_IEND_TRAILER` CRC 확인, `PIL.Image.verify()`, 포맷/모드/`256×256` 크기 검증, `DecompressionBombError`/`IndexError` 방어. `build_radial_shadow_image`/`build_vignette_image`는 크기/RGB 경계를 클램프해 순수 `PIL.Image`로 메모리 생성합니다.
+  - `audio/synth.py`: `_reject_symlink_cache_dir()`/`_reject_symlink_cache_file()`로 `.cache/`·`.cache/audio/`·각 `.wav`·`.synth_version`·`.tmp`의 심볼릭 링크를 사전 거부하고 `is_relative_to()` 경계를 확인합니다. `SYNTH_VERSION=2` 및 `.synth_version` 마커, `_is_valid_wav()`(모노·16-bit·`22050 Hz`·`nframes >= 101`·정확한 PCM 길이) 손상 시 자동 재생성.
+- **물리 · 셰이더 · VFX · 카메라 · 비네트 Fail-Closed 경계 (`[Unreleased]`)**:
+  - `world/physics.py` & `game/{simulation,combat,bosses,transport,lifestyle,defense}.py`: `_is_finite_num` `OverflowError` 차단, `PhysicsCue` 큐 틱당 `MAX_PHYSICS_CUES_PER_TICK=64` 상한 및 비유한/`bool`/`str`/`bytes`/공백 `kind` 차단, 이중 `NaN` 앵커·초대형 좌표(`>1e7`)·오염 탈것·`NaN` HP/0 HP 재생·적대적 직접 `dt`·`normalize_2d`/`aim_velocity_3d` 오버플로우 방어. 모든 G2 운동학 필드는 비직렬화(transient)로 유지해 세이브 공격 표면을 넓히지 않으며, `export_snapshot`은 비유한 스탯을 안전 기본값으로 폴백(`allow_nan=False`)하고 `restore_snapshot`은 일시 물리 상태·큐를 초기화합니다.
+  - `render/shaders.py`: 유니폼 값 타입 허용 목록(비어 있지 않은 문자열 이름 및 유한 스칼라·벡터·튜플 값 검증), `update_world_shader_inputs` 단축/비시퀀스/`None` 폴백, `10**400` `OverflowError` 차단, float32 `[0.0, 1e6]` 클램프, `DirectionalLight(shadows=True)`/`lit_with_shadows_shader` 영구 배제.
+  - `render/{world_renderer,entity_renderer,mesh_builders,vfx,hud}.py` 및 `app.py`: `NaN`/`±Inf`/`±1e308`/`10**400`/`bool`/`str`/`bytes`/언해시어블 ID·`sim.world is None`·초경량 스텁 입력에 대해 예외 없이 유한 범위로 클램프하고 고정 파티클·입자 풀 상한(`MAX_PARTICLES=120`, `MAX_FLOAT_TEXTS=24`, 바이옴 입자 `36`, 불씨 `12`)을 강제합니다.
 - **한글/비-ASCII 경로 안전화**: `render/world_renderer.py`, `render/audio_player.py`, `app.py`(스크린샷 캡처) 모두 Panda3D `Filename.fromOsSpecific()` 사용.
 
 ---
 
 ## 4. 코드 실행 금지 및 정적 검증
-- `src/` 전체 금지 항목: `__import__`, `exec`, `eval`, `pickle`, `_pickle`, `cPickle`, `marshal`, `shelve`, `runpy`, 동적 `builtins`/`sys.modules`/`importlib` 우회.
-- 헤드리스 엔진 격리: `core/`, `data/`, `world/`, `game/`, `audio/` 내 `ursina`, `panda3d`, `direct` import `0`건.
+- `src/` 전체 금지 항목: `__import__`, `exec`, `eval`, `pickle`, `_pickle`, `cPickle`, `marshal`, `shelve`, `runpy`, `numpy`, 동적 `builtins`/`sys.modules`/`importlib` 우회.
+- 헤드리스 엔진 격리: `core/`, `data/`, `world/`, `game/`, `audio/` 내 `ursina`, `panda3d`, `direct` import `0`건. `render/{shaders,mesh_builders,vfx}.py`는 최상위 엔진 import를 두지 않으며 `app.py`/`hud.py`에서 직접 import하지 않습니다.
 - 자동 검증 테스트:
-  - `tests/e2e/test_contracts_and_security.py` (AST 기반 보안·격리 스캔)
+  - `tests/e2e/test_contracts_and_security.py` & `tests/e2e/test_gfx_phys_tier2.py` (AST 기반 보안·격리·적대적 입력·비직렬화 스캔)
   - `tests/e2e/test_content_integrity.py` (`EventKind` 커버리지, `tr()`/i18n 정합성, 레시피 보존)
-  - `tests/test_audit_regressions.py` (`SEC-F001~F004`, `IMP-F009`)
-  - `tests/test_m5_app_integration.py` (저장 실패 토스트 비노출, `--no-save`, `MessageBoxW` 예외 원문 비노출)
+  - `tests/test_audit_regressions.py` (`SEC-F001~F004`, `IMP-F009`), `tests/test_windows_packaging.py` (`SEC-F005` 회전 로그·심링크 거부·Actions SHA 핀닝), `tests/test_turn4_audit_regressions.py` (`SEC-F006` `atlas.py`/`synth.py`/`SaveStore.__init__` 심볼릭 링크 거부 및 Turn 4 회귀)
+  - `tests/test_m5_app_integration.py`, `tests/test_g1_physics_and_mesher.py`~`tests/test_g5_camera_hud_smoke.py`, `tests/test_gfx_phys_tier5_hardening.py` (저장 실패 토스트 비노출, `--no-save`, `MessageBoxW` 예외 원문 비노출, 물리/셰이더/VFX/카메라/비네트/영속성 적대적 입력 방어)
 
 ---
 

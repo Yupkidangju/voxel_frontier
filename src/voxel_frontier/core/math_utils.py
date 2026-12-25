@@ -130,10 +130,24 @@ def fbm2d(x: float, z: float, seed: int, octaves: int = 4, lacunarity: float = 2
 
 
 def normalize_2d(dx: float, dz: float) -> tuple[float, float]:
-    length = math.hypot(dx, dz)
-    if length < 1e-6:
+    if isinstance(dx, bool) or isinstance(dz, bool):
         return 0.0, 0.0
-    return dx / length, dz / length
+    if not isinstance(dx, (int, float)) or not isinstance(dz, (int, float)):
+        return 0.0, 0.0
+    try:
+        fx = float(dx)
+        fz = float(dz)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0, 0.0
+    if not (math.isfinite(fx) and math.isfinite(fz)):
+        return 0.0, 0.0
+    length = math.hypot(fx, fz)
+    if not math.isfinite(length) or length < 1e-6:
+        return 0.0, 0.0
+    nx, nz = fx / length, fz / length
+    if not (math.isfinite(nx) and math.isfinite(nz)):
+        return 0.0, 0.0
+    return nx, nz
 
 
 def camera_to_world_move(forward: float, right: float, yaw_deg: float) -> tuple[float, float]:

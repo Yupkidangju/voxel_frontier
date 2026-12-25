@@ -301,3 +301,28 @@ class RaycastHit:
     place_pos: tuple[int, int, int]
     normal: tuple[int, int, int]
     distance: float
+
+
+@dataclass(slots=True)
+class PhysicsCue:
+    """헤드리스 시뮬레이션에서 렌더/카메라/오디오로 전달하는 일시적 물리 연출 단서."""
+
+    kind: str  # "land"|"jump"|"footstep"|"water_splash"|"water_wake"|"proj_impact"|"drop_bounce"|"rail_spark"|"mining_chip"|"telegraph"
+    pos: Vec3
+    normal: Vec3 = field(default_factory=lambda: Vec3(0.0, 1.0, 0.0))
+    vel: Vec3 = field(default_factory=lambda: Vec3(0.0, 0.0, 0.0))
+    intensity: float = 1.0
+    material: str = "stone"
+    color_hex: str = "#CBD5E1"
+    radius: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class SurfaceMaterial:
+    """블록 표면의 마찰·반발·저항·기본 파티클 색상을 정의하는 불변 물리 재질."""
+
+    name: str
+    friction: float       # 0.55 (snow) .. 1.0 (stone)
+    restitution: float    # bounce factor 0.20 .. 0.50
+    drag: float           # extra surface damping
+    color_hex: str        # default dust/chip tint

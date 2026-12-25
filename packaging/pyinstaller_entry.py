@@ -112,13 +112,20 @@ def _show_bootstrap_error_dialog(exc: BaseException, log_path: Path | None) -> N
 
 
 def run_entry(argv: list[str] | None = None) -> int:
-    has_stderr = sys.stderr is not None
+    has_stderr = (
+        sys.stderr is not None
+        and not getattr(sys.stderr, "closed", False)
+        and getattr(sys.stderr, "name", "") != os.devnull
+    )
     if getattr(sys, "frozen", False):
         _ensure_frozen_stdio()
     runtime_root = _resolve_bootstrap_runtime_root()
     log_path = _configure_bootstrap_logging(runtime_root, enable_stream=has_stderr)
     args = sys.argv[1:] if argv is None else argv
-    non_interactive = ("--smoke-frames" in args) or ("--self-check" in args)
+    non_interactive = any(
+        a == "--smoke-frames" or a.startswith("--smoke-frames=") or a == "--self-check"
+        for a in args
+    )
 
     try:
         from voxel_frontier.app import main

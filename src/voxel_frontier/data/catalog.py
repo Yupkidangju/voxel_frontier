@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 import re
 
-from voxel_frontier.core.types import BiomeId, BlockId
+from voxel_frontier.core.types import BiomeId, BlockId, SurfaceMaterial
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,6 +286,50 @@ BLOCKS: dict[BlockId, BlockDef] = {
         base_color=(158, 114, 68),
     ),
 }
+
+
+_DEFAULT_SURFACE_MATERIAL = SurfaceMaterial(
+    name="stone",
+    friction=1.00,
+    restitution=0.42,
+    drag=0.00,
+    color_hex="#CBD5E1",
+)
+
+SURFACE_MATERIALS: dict[BlockId, SurfaceMaterial] = {
+    BlockId.AIR: SurfaceMaterial("air", friction=0.80, restitution=0.20, drag=0.05, color_hex="#CBD5E1"),
+    BlockId.GRASS: SurfaceMaterial("grass", friction=0.92, restitution=0.26, drag=0.08, color_hex="#60B24C"),
+    BlockId.DIRT: SurfaceMaterial("dirt", friction=0.92, restitution=0.24, drag=0.10, color_hex="#8A603E"),
+    BlockId.STONE: SurfaceMaterial("stone", friction=1.00, restitution=0.42, drag=0.00, color_hex="#828892"),
+    BlockId.SAND: SurfaceMaterial("sand", friction=0.82, restitution=0.20, drag=0.22, color_hex="#DEC88A"),
+    BlockId.WATER: SurfaceMaterial("water", friction=0.60, restitution=0.20, drag=0.65, color_hex="#3098D6"),
+    BlockId.SNOW: SurfaceMaterial("snow", friction=0.55, restitution=0.22, drag=0.14, color_hex="#ECF4FC"),
+    BlockId.WOOD_LOG: SurfaceMaterial("wood", friction=0.94, restitution=0.34, drag=0.04, color_hex="#7A5230"),
+    BlockId.LEAVES: SurfaceMaterial("foliage", friction=0.84, restitution=0.22, drag=0.18, color_hex="#388A3E"),
+    BlockId.PLANKS: SurfaceMaterial("wood", friction=0.95, restitution=0.36, drag=0.03, color_hex="#B2804C"),
+    BlockId.COBBLESTONE: SurfaceMaterial("stone", friction=1.00, restitution=0.44, drag=0.00, color_hex="#70767E"),
+    BlockId.COAL_ORE: SurfaceMaterial("stone", friction=1.00, restitution=0.42, drag=0.00, color_hex="#484C54"),
+    BlockId.COPPER_ORE: SurfaceMaterial("ore", friction=1.00, restitution=0.45, drag=0.00, color_hex="#C27248"),
+    BlockId.IRON_ORE: SurfaceMaterial("ore", friction=1.00, restitution=0.46, drag=0.00, color_hex="#BCAEA2"),
+    BlockId.CRYSTAL_ORE: SurfaceMaterial("crystal", friction=0.96, restitution=0.48, drag=0.00, color_hex="#4EE0F0"),
+    BlockId.CRYSTAL_BLOCK: SurfaceMaterial("crystal", friction=0.96, restitution=0.50, drag=0.00, color_hex="#8A6CFF"),
+    BlockId.SLATE_STONE: SurfaceMaterial("stone", friction=1.00, restitution=0.44, drag=0.00, color_hex="#4A4C62"),
+    BlockId.FLOWER_PATCH: SurfaceMaterial("foliage", friction=0.88, restitution=0.22, drag=0.12, color_hex="#F4C648"),
+    BlockId.BERRY_BUSH: SurfaceMaterial("foliage", friction=0.86, restitution=0.22, drag=0.16, color_hex="#D63E5C"),
+    BlockId.FARMLAND: SurfaceMaterial("dirt", friction=0.88, restitution=0.22, drag=0.16, color_hex="#623E22"),
+    BlockId.BRIDGE_PLANK: SurfaceMaterial("wood", friction=0.95, restitution=0.36, drag=0.03, color_hex="#9E7244"),
+}
+
+
+def get_surface_material(block_id: BlockId) -> SurfaceMaterial:
+    """블록 ID에 대응하는 표면 물리 재질을 반환한다(미등록·비정상 입력은 기본 석재 폴백)."""
+    if isinstance(block_id, bool) or not isinstance(block_id, (BlockId, int)):
+        return _DEFAULT_SURFACE_MATERIAL
+    try:
+        key = block_id if isinstance(block_id, BlockId) else BlockId(block_id)
+    except (TypeError, ValueError):
+        return _DEFAULT_SURFACE_MATERIAL
+    return SURFACE_MATERIALS.get(key, _DEFAULT_SURFACE_MATERIAL)
 
 
 STRUCTURES: dict[str, StructureDef] = {
@@ -598,6 +642,29 @@ ENEMIES: dict[str, EnemyDef] = {
 }
 
 
+_DEFAULT_MOB_PHYSICS: tuple[float, float, str] = (1.0, 1.0, "walk")
+
+# enemy_id -> (mass, poise, motion_style)
+# motion_style: "walk" | "hop" | "hover" | "heavy"
+MOB_PHYSICS: dict[str, tuple[float, float, str]] = {
+    "slime": (0.7, 0.4, "hop"),
+    "goblin": (1.0, 0.8, "walk"),
+    "wolf": (0.95, 0.75, "walk"),
+    "rock_golem": (2.2, 2.0, "heavy"),
+    "crystal_wisp": (0.85, 0.65, "hover"),
+    "forest_guardian": (3.5, 3.0, "heavy"),
+    "mountain_golem_boss": (4.5, 4.0, "heavy"),
+    "crystal_lord": (3.8, 3.2, "hover"),
+}
+
+
+def get_mob_physics(enemy_id: str) -> tuple[float, float, str]:
+    """몬스터/보스 ID에 대응하는 (mass, poise, motion_style) 튜플을 반환한다."""
+    if not isinstance(enemy_id, str):
+        return _DEFAULT_MOB_PHYSICS
+    return MOB_PHYSICS.get(enemy_id, _DEFAULT_MOB_PHYSICS)
+
+
 SKILLS: dict[str, SkillDef] = {
     "whirlwind": SkillDef("whirlwind", "skill.whirlwind", stamina_cost=25.0, cooldown=5.0, radius=3.2, damage_mult=1.8, knockback=4.5),
     "ground_slam": SkillDef("ground_slam", "skill.ground_slam", stamina_cost=32.0, cooldown=7.5, radius=3.8, damage_mult=2.3, knockback=7.5),
@@ -639,7 +706,7 @@ STARTER_HOTBAR: list[tuple[str, int]] = [
 
 
 _I18N_CACHE: dict[str, str] | None = None
-_LANG_RE = re.compile(r"^[a-zA-Z0-9_-]{2,16}$")
+_LANG_RE = re.compile(r"\A[a-zA-Z0-9_-]{2,16}\Z")
 
 
 def load_i18n(lang: str = "ko") -> dict[str, str]:

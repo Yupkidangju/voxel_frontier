@@ -960,7 +960,7 @@ def test_remediation_defense_projectiles_traps_and_deposit_guards() -> None:
     sim.inventory.backpack = [None] * len(sim.inventory.backpack)
     res_empty = sim.deposit_all_to_chest("near_c")
     assert res_empty.ok is False
-    assert res_empty.reason == "백팩에 보관할 아이템이 없습니다."
+    assert res_empty.reason == "toast.backpack_empty"
     assert res_empty.data["chest_full"] is False
 
 

@@ -1,8 +1,8 @@
 # 복셀 프론티어 (Voxel Frontier) — 교훈 및 엔지니어링 회고 (`LESSONS_LEARNED.md`)
 
-> 문서 버전: `0.4.0` (`[Unreleased]` 유기적 연결성·완성도 업그레이드 반영) | 기준 문서: `spec.md`, `DESIGN_DECISIONS.md`, `CHANGELOG.md`
+> 문서 버전: `0.5.0` (`[Unreleased]` 그래픽·물리 업그레이드 및 Turn 4 감사 보완 반영) | 기준 문서: `spec.md`, `DESIGN_DECISIONS.md`, `CHANGELOG.md`
 
-본 문서는 Phase 1~4 개발, Turn 1~2 독립 감사(`docs/audit/audit_report_1.md`, `audit_report_2.md`), Windows PyInstaller 패키징(`c799600`), 그리고 `[Unreleased]` 유기적 연결성·완성도 업그레이드(M1~M5 + E2E) 과정에서 실제로 발견·해결한 핵심 엔지니어링 교훈을 정리합니다.
+본 문서는 Phase 1~4 개발, Turn 1~4 독립 감사(`docs/audit/audit_report_1.md`~`audit_report_4.md`), Windows PyInstaller 패키징(`c799600`), `v0.5.0` 유기적 연결성·완성도 업그레이드(M1~M5 + E2E + Final F22), 그리고 `[Unreleased]` 그래픽·물리 표현 업그레이드(G1~G5 + E2E `gfx-phys-v1` + Final `F18`) 및 Turn 4 감사 보완 과정에서 실제로 발견·해결한 핵심 엔지니어링 교훈을 정리합니다.
 
 ---
 
@@ -16,7 +16,7 @@
 ## 2. 대형 도메인 모듈 분해와 비순환 DAG
 - **문제**: `game/simulation.py`가 `1,761` LOC까지 비대해지며 농사·방어·탈것·보스·유적·직렬화가 한 파일에 강결합되어 변경 영향 범위 추적이 어려웠습니다.
 - **교훈**:
-  - 도메인 경계(`persistence.py`, `landmarks.py`, `lifestyle.py`, `defense.py`, `transport.py`, `bosses.py`, `milestones.py`)로 순수 함수/헬퍼를 분리하고, `if TYPE_CHECKING:` 타입 참조로 순환 import 없는 DAG를 유지했습니다(`simulation.py` `1,761 → 888` LOC, `-49.6%`).
+  - 도메인 경계(`persistence.py`, `landmarks.py`, `lifestyle.py`, `defense.py`, `transport.py`, `bosses.py`, `milestones.py`)로 순수 함수/헬퍼를 분리하고, `if TYPE_CHECKING:` 타입 참조로 순환 import 없는 DAG를 유지했습니다(`v0.5.0` 기준 `simulation.py` `1,761 → 888` LOC, `-49.6%`; 이후 G2 운동학/`PhysicsCue` 및 F18 Tier 5 경계 강화 추가 후 `1,391` LOC로 여전히 비순환 DAG 유지).
   - UI/렌더러가 내부 상태를 직접 뒤지지 않도록 `UpgradeInfo`, `InteractPrompt`, `BossStatus`, `MilestoneStatus` 등 읽기 전용 프레젠테이션 쿼리 헬퍼를 계약화하면 헤드리스 테스트와 UI 연동이 모두 단순해집니다.
 
 ## 3. 경계 조건 · 부동소수점 · Python `bool` 함정
@@ -65,3 +65,22 @@
 - **교훈**:
   - PEP 639 `license = "Apache-2.0"` 사용 시 `[build-system].requires = ["setuptools>=77.0"]`로 함께 상향해 경고와 호환성 실패를 모두 제거합니다.
   - CI 스모크 단계는 `--no-save`, `VOXEL_FRONTIER_HOME` 격리, `test -s ci_smoke.png` 검사를 포함해 빈/실패 스크린샷을 조용히 통과시키지 않습니다.
+
+## 8. GLSL 130 · Mesa `llvmpipe` · Ursina/Panda3D 렌더링 함정
+- **문제**:
+  - Ursina에서 `DirectionalLight(shadows=True)` 또는 `lit_with_shadows_shader`를 활성화하면 Linux `xvfb-run` Mesa `llvmpipe` 소프트웨어 GL 환경에서 C++ 세그폴트(exit `139`)가 발생했습니다.
+  - `scene.fog_density = 0.0022`(스칼라)는 Ursina 선형 안개 범위 설정에서 의도대로 동작하지 않아 근경·원경 전체가 뿌옇게 워시아웃되었고, `Shader(default_input=...)`를 비워 두지 않으면 `world_root.setShaderInput()` 전파를 자식 노드가 기본값으로 덮어썼습니다.
+  - Panda3D에서 동일 `Mesh` 인스턴스를 여러 엔티티가 공유하거나, `dt=1e308`을 회전/위상 곱셈에 그대로 넘기면 씬 그래프 행렬에 `NaN`이 유입되어 렌더링이 파손됩니다.
+- **교훈**:
+  - `llvmpipe` 안전을 위해 섀도우 맵을 영구 배제하고, `world/mesher.py` 컬럼 하늘/수관 그림자 + `render/atlas.py` 순수 PIL 방사형 접지 그림자 + `render/shaders.py` 인라인 GLSL 130(`default_input={}`, 구형 드라이버/스텁 자동 폴백) + 선형 안개 범위 튜플 `(56.0, 118.0)` + 2차 감쇠 점광원 `(1.0, 0.08, 0.028)`을 조합합니다.
+  - 메시 빌더는 엔티티마다 독립 `Mesh` 인스턴스를 생성하고, 모든 카메라/위상/셰이더 유니폼 입력은 `safe_dt` 클램프(`[0.0, 0.1]`)와 float32 유한 클램프(`[0.0, 1e6]`)를 거쳐 `1e308`/`10**400` 오버플로를 차단합니다.
+
+## 9. 5-스텁 로더 격리 · 비례 감쇠 운동학 · CPU↔GPU 단일 진실 원천
+- **문제**:
+  - 테스트 스위트에 존재하는 5개의 독립 렌더 스텁 로더와 `object.__new__` 부분 픽스처는 모듈 스냅샷 범위가 각각 달라, `app.py`나 `hud.py`가 새 `render/*` 엔진 모듈을 직접 import하면 스텁 경계가 깨집니다.
+  - 이동 관성에 고정 가속 클램프를 적용하면 `dt=0.01` 첫 틱 `buff_speed_mult=2.0` 속도 비율(`2.0x`) 계약이 깨지며, 수면 파동 상수를 Python과 GLSL에 이중 정의하면 나룻배·찌·드랍과 수면 메시 높이가 어긋납니다.
+  - 바운스 3D 파편을 단순 평면 `y=0` 판정으로 처리하면 고지대 지형을 관통하거나 지지 블록이 파괴된 뒤 공중에 떠 있었습니다.
+- **교훈**:
+  - 신규 `render/{shaders,mesh_builders,vfx}.py`는 최상위 엔진 import를 두지 않고 지연 import로 격리하며, `app.py`와 `hud.py`는 이 모듈들을 직접 import하지 않습니다(`hud.py`는 순수 PIL인 `atlas.build_vignette_image`만 import). 모든 신규 필드·메서드는 `getattr(..., default)`/`callable(...)`로 방어합니다.
+  - 플레이어 이동은 목표 속도 비례 지수 감쇠 + 해제 시 표면 마찰 감속(`SURFACE_MATERIALS`) 모델을 사용해 첫 틱 `2.0x` 버프 비율과 자연스러운 제동감을 동시에 만족합니다.
+  - `world/physics.py:WATER_WAVE_PARAMS`를 CPU `sample_water_wave()`와 GPU 수면 셰이더의 단일 진실 원천으로 공유하고, 3D 파편은 `world.is_solid` 스윕 충돌과 정착 후 재낙하 검사로 지형 정합성을 유지합니다.

@@ -12,7 +12,6 @@ from logging.handlers import RotatingFileHandler
 import math
 import os
 from pathlib import Path
-import random
 import re
 import sys
 
@@ -39,11 +38,29 @@ from voxel_frontier.world.physics import raycast_voxel
 
 logger = logging.getLogger("voxel_frontier")
 
-_SAVE_FAILURE_TOAST = "월드 저장에 실패했습니다. 로그 파일을 확인하세요."
-_INVALID_SEED_TOAST = "유효하지 않은 시드입니다."
-_STORAGE_FALLBACK_TOAST = "보관함에 아이템을 넣을 수 없습니다."
-_ACTION_FALLBACK_TOAST = "작업을 완료할 수 없습니다."
+_SAVE_FAILURE_TOAST = tr("toast.save_failed")
+_INVALID_SEED_TOAST = tr("toast.invalid_seed")
+_STORAGE_FALLBACK_TOAST = tr("toast.storage_failed")
+_ACTION_FALLBACK_TOAST = tr("toast.action_failed")
 _MAX_HIT_STOP = 0.25
+_CAM_FOV_DEFAULT = 22.0
+_CAM_FOV_MIN = 12.0
+_CAM_FOV_MAX = 38.0
+_CAM_FOLLOW_RATE = 9.0
+_CAM_LOOKAHEAD_RATE = 6.0
+_CAM_VEL_LOOKAHEAD_SCALE = 0.16
+_CAM_MAX_LOOKAHEAD = 1.25
+_CAM_FOV_RATE = 9.5
+_CAM_DASH_FOV_KICK = 1.8
+_CAM_BOSS_FOV_BONUS = 2.2
+_CAM_CRIT_FOV_PUNCH = -0.45
+_CAM_DIP_RATE = 18.0
+_CAM_DIP_IMPULSE_DECAY = 12.0
+_CAM_DIP_LAND_SCALE = 0.28
+_CAM_DIP_MAX = 0.45
+_CAM_WORLD_BOUND = 1_000_000.0
+_CAM_YAW_MAX_ABS = 1_000_000.0
+_VALID_GRAPHICS_QUALITIES: tuple[str, ...] = ("high", "medium")
 _SKILL_HOTKEYS: dict[str, str] = {
     "whirlwind": "r",
     "ground_slam": "v",
@@ -60,6 +77,26 @@ def _safe_finite_float(value: object, default: float = 0.0) -> float:
     except (TypeError, ValueError, OverflowError):
         return default
     return out if math.isfinite(out) else default
+
+
+def _strict_finite_float(value: object, default: float = 0.0) -> float:
+    """int/float 외 타입(str·bytes·bool 등)과 비유한·초대형 값을 배제하고 유한 float를 반환한다."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return default
+    try:
+        out = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return out if math.isfinite(out) else default
+
+
+def _normalize_yaw_deg(value: object, default: float = 45.0) -> float:
+    """카메라 yaw 각도를 bool·비유한·초대형 값으로부터 보호하며 [0, 360) 범위로 정규화한다."""
+    raw = _strict_finite_float(value, default)
+    if abs(raw) > _CAM_YAW_MAX_ABS:
+        raw = default
+    out = raw % 360.0
+    return 0.0 if out >= 360.0 or not math.isfinite(out) else out
 
 
 def _coord_float(value: object) -> float | None:
@@ -172,15 +209,29 @@ class VoxelFrontierApp:
 
         # 쿼터뷰 직교 카메라 초기화
         camera.orthographic = True
-        camera.fov = 22.0
+        camera.fov = _CAM_FOV_DEFAULT
         camera.clip_near = -80.0
         camera.clip_far = 220.0
         self.cam_yaw_target = 45.0
         self.cam_yaw = 45.0
         self.cam_pitch = 38.0
         self.cam_dist = 42.0
+        self.cam_fov_target = _CAM_FOV_DEFAULT
+        self._cam_focus_x: float | None = None
+        self._cam_focus_y: float | None = None
+        self._cam_focus_z: float | None = None
+        self._cam_look_x = 0.0
+        self._cam_look_z = 0.0
+        self._cam_dip = 0.0
+        self._cam_dip_impulse = 0.0
+        self._fov_kick = 0.0
         self._shake_timer = 0.0
         self._shake_amp = 0.0
+        self._shake_duration = 0.0
+        self._shake_phase = 0.0
+        self._shake_dir: tuple[float, float] = (0.0, 0.0)
+        self._cue_sfx_cd: dict[str, float] = {}
+        self._graphics_quality = "high"
         self._hit_stop = 0.0
         self._victory_shown = False
 
@@ -212,6 +263,7 @@ class VoxelFrontierApp:
             on_toggle_fullscreen=self.toggle_fullscreen,
             on_toggle_fps=self.toggle_fps,
             on_use_skill=self.use_skill,
+            on_graphics_quality=self.set_graphics_quality,
         )
 
         # 단발 입력 버퍼
@@ -233,18 +285,24 @@ class VoxelFrontierApp:
         self.app.run()
 
     def _edge(self, key: str) -> bool:
-        return self._edges.pop(key, False)
+        edges = getattr(self, "_edges", None)
+        return bool(edges.pop(key, False)) if isinstance(edges, dict) else False
 
     def _flush_pending_events(self) -> None:
-        if self.sim is None:
+        sim = getattr(self, "sim", None)
+        if sim is None:
             return
-        evs = self.sim.consume_pending_events()
+        evs = sim.consume_pending_events()
         if evs:
-            self.entity_renderer.handle_events(evs)
+            er = getattr(self, "entity_renderer", None)
+            er_handle = getattr(er, "handle_events", None)
+            if callable(er_handle):
+                er_handle(evs)
             self._dispatch_events(evs)
 
     def _dist_to_player(self, pos: object) -> float | None:
-        if self.sim is None or pos is None:
+        sim = getattr(self, "sim", None)
+        if sim is None or pos is None:
             return None
         try:
             if isinstance(pos, Vec3):
@@ -256,12 +314,16 @@ class VoxelFrontierApp:
             else:
                 return None
             tx, ty, tz = (_coord_float(v) for v in raw_target)
-            p = self.sim.player.pos
+            player = getattr(sim, "player", None)
+            p = getattr(player, "pos", None)
+            if p is None:
+                return None
             px, py, pz = (_coord_float(v) for v in (p.x, p.y, p.z))
             if any(v is None for v in (tx, ty, tz, px, py, pz)):
                 return None
-            return math.hypot(tx - px, ty - py, tz - pz)
-        except (TypeError, ValueError, OverflowError):
+            dist = math.hypot(tx - px, ty - py, tz - pz)
+            return dist if math.isfinite(dist) else None
+        except (AttributeError, TypeError, ValueError, OverflowError):
             return None
 
     def _resolve_event_dist(self, pos: object) -> tuple[bool, float | None]:
@@ -303,15 +365,13 @@ class VoxelFrontierApp:
             moved_qty = _safe_int(res.data.get("moved_qty", 0), 0)
             remaining = _safe_int(res.data.get("remaining_slots", 0), 0)
             if remaining > 0:
-                self.hud.show_toast(f"보관함에 아이템 {moved_qty}개를 넣었습니다. (남은 칸 {remaining}개)")
+                self.hud.show_toast(tr("toast.deposit_partial", qty=moved_qty, rem=remaining))
             else:
-                self.hud.show_toast(f"보관함에 아이템 {moved_qty}개를 넣었습니다.")
+                self.hud.show_toast(tr("toast.deposit_done", qty=moved_qty))
         else:
             self.audio.play("error")
             if res.data.get("chest_full"):
                 self.hud.show_toast(tr("toast.chest_full"))
-            elif res.reason == "백팩에 보관할 아이템이 없습니다.":
-                self.hud.show_toast(tr("toast.backpack_empty"))
             elif isinstance(res.reason, str) and res.reason.startswith("toast."):
                 self.hud.show_toast(tr(res.reason))
             else:
@@ -328,8 +388,25 @@ class VoxelFrontierApp:
             self._flush_pending_events()
         else:
             self.audio.play("error")
-            reason = tr(res.reason) if (isinstance(res.reason, str) and res.reason.startswith("toast.")) else "탈것을 회수할 수 없습니다."
+            reason = tr(res.reason) if (isinstance(res.reason, str) and res.reason.startswith("toast.")) else tr("toast.reclaim_failed")
             self.hud.show_toast(reason)
+
+    def reclaim_nearest_vehicle(self) -> None:
+        """플레이어 입력(X)으로 탑승 중이거나 근처에 배치된 탈것을 회수한다."""
+        sim = getattr(self, "sim", None)
+        if sim is None or getattr(self, "mode", None) != GameMode.PLAYING:
+            return
+        find_fn = getattr(sim, "nearest_reclaimable_vehicle", None)
+        vid = find_fn() if callable(find_fn) else None
+        if not isinstance(vid, str) or not vid:
+            audio_play = getattr(getattr(self, "audio", None), "play", None)
+            if callable(audio_play):
+                audio_play("error")
+            hud_toast = getattr(getattr(self, "hud", None), "show_toast", None)
+            if callable(hud_toast):
+                hud_toast(tr("toast.no_vehicle_nearby"))
+            return
+        self.reclaim_vehicle(vid)
 
     def use_skill(self, skill_id: str) -> None:
         if self.mode != GameMode.PLAYING or self.sim is None:
@@ -347,6 +424,57 @@ class VoxelFrontierApp:
         new_state = not bool(window.fps_counter.enabled)
         window.fps_counter.enabled = new_state
         return new_state
+
+    def set_graphics_quality(self, level: str) -> str:
+        """그래픽 품질('high' | 'medium')을 렌더러와 HUD에 일괄 반영한다."""
+        raw_cur = getattr(self, "_graphics_quality", "high")
+        cur = raw_cur if isinstance(raw_cur, str) and raw_cur in _VALID_GRAPHICS_QUALITIES else "high"
+        self._graphics_quality = cur
+        if not isinstance(level, str):
+            return cur
+        norm = level.strip().lower()
+        if norm not in _VALID_GRAPHICS_QUALITIES:
+            return cur
+        self._graphics_quality = norm
+        wr = getattr(self, "world_renderer", None)
+        wr_set = getattr(wr, "set_quality", None)
+        if callable(wr_set):
+            wr_set(norm)
+        er = getattr(self, "entity_renderer", None)
+        er_set = getattr(er, "set_quality", None)
+        if callable(er_set):
+            er_set(norm)
+        hud = getattr(self, "hud", None)
+        hud_set = getattr(hud, "set_graphics_quality_label", None)
+        if callable(hud_set):
+            hud_set(norm)
+        return norm
+
+    def _reset_camera_and_fx_state(self, *, reset_focus: bool = False) -> None:
+        self._hit_stop = 0.0
+        self._shake_timer = 0.0
+        self._shake_amp = 0.0
+        self._shake_duration = 0.0
+        self._shake_phase = 0.0
+        self._shake_dir = (0.0, 0.0)
+        self._cam_look_x = 0.0
+        self._cam_look_z = 0.0
+        self._cam_dip = 0.0
+        self._cam_dip_impulse = 0.0
+        self._fov_kick = 0.0
+        self._cue_sfx_cd = {}
+        if reset_focus:
+            self._cam_focus_x = None
+            self._cam_focus_y = None
+            self._cam_focus_z = None
+
+    def _drain_sim_physics_cues(self) -> list:
+        sim = getattr(self, "sim", None)
+        consume_cues = getattr(sim, "consume_physics_cues", None)
+        if callable(consume_cues):
+            raw = consume_cues()
+            return list(raw) if isinstance(raw, (list, tuple)) else []
+        return []
 
     def open_world_select(self) -> None:
         self.audio.play("ui_click")
@@ -409,12 +537,15 @@ class VoxelFrontierApp:
 
     def _enter_world(self, meta: WorldMeta, snapshot) -> None:
         self._edges.clear()
-        self._hit_stop = 0.0
-        self._shake_timer = 0.0
-        self._shake_amp = 0.0
+        self._reset_camera_and_fx_state(reset_focus=True)
+        self.cam_fov_target = _CAM_FOV_DEFAULT
         self.world_renderer.clear()
         self.entity_renderer.clear()
+        clear_transient = getattr(getattr(self, "hud", None), "clear_transient_state", None)
+        if callable(clear_transient):
+            clear_transient()
         self.sim = SimulationEngine(meta, snapshot)
+        self._drain_sim_physics_cues()
         progress = self.sim.boss_progress()
         self._victory_shown = bool(progress) and all(b.defeated for b in progress)
         self.mode = GameMode.PLAYING
@@ -425,80 +556,144 @@ class VoxelFrontierApp:
         self.audio.set_ambient(self.sim.active_ambient_track())
 
     def manual_save(self) -> None:
-        if self.sim is None:
+        sim = getattr(self, "sim", None)
+        if sim is None:
             return
-        if self.no_save or self.save_store is None:
-            self.hud.show_toast("임시 실행(--no-save) 모드에서는 저장하지 않습니다.")
+        no_save = bool(getattr(self, "no_save", False))
+        save_store = getattr(self, "save_store", None)
+        audio = getattr(self, "audio", None)
+        audio_play = getattr(audio, "play", None)
+        hud = getattr(self, "hud", None)
+        hud_toast = getattr(hud, "show_toast", None)
+        if no_save or save_store is None:
+            if callable(hud_toast):
+                hud_toast(tr("toast.no_save_mode"))
             return
         try:
-            res = self.save_store.save_world(self.sim.meta, self.sim.export_snapshot())
+            res = save_store.save_world(sim.meta, sim.export_snapshot())
         except Exception:  # noqa: BLE001
             logger.exception("월드 저장 중 예외가 발생했습니다.")
-            self.audio.play("error")
-            self.hud.show_toast(_SAVE_FAILURE_TOAST)
+            if callable(audio_play):
+                audio_play("error")
+            if callable(hud_toast):
+                hud_toast(_SAVE_FAILURE_TOAST)
             return
         if res.ok:
-            self.hud.show_toast(tr("toast.saved"))
+            if callable(hud_toast):
+                hud_toast(tr("toast.saved"))
         else:
             logger.warning("월드 저장 실패: %s", res.reason)
-            self.audio.play("error")
-            self.hud.show_toast(_SAVE_FAILURE_TOAST)
+            if callable(audio_play):
+                audio_play("error")
+            if callable(hud_toast):
+                hud_toast(_SAVE_FAILURE_TOAST)
 
     def return_to_title(self) -> None:
         save_ok = True
-        if self.sim is not None and not self.no_save and self.save_store is not None:
+        sim = getattr(self, "sim", None)
+        no_save = bool(getattr(self, "no_save", False))
+        save_store = getattr(self, "save_store", None)
+        if sim is not None and not no_save and save_store is not None:
             try:
-                res = self.save_store.save_world(self.sim.meta, self.sim.export_snapshot())
+                res = save_store.save_world(sim.meta, sim.export_snapshot())
                 if not res.ok:
                     save_ok = False
                     logger.warning("타이틀 복귀 중 월드 저장 실패: %s", res.reason)
             except Exception:  # noqa: BLE001
                 save_ok = False
                 logger.exception("타이틀 복귀 중 월드 저장 예외가 발생했습니다.")
-        self.audio.stop_ambient()
-        self._edges.clear()
-        self._hit_stop = 0.0
-        self._shake_timer = 0.0
-        self._shake_amp = 0.0
+        audio = getattr(self, "audio", None)
+        stop_ambient = getattr(audio, "stop_ambient", None)
+        if callable(stop_ambient):
+            stop_ambient()
+        edges = getattr(self, "_edges", None)
+        if isinstance(edges, dict):
+            edges.clear()
+        else:
+            self._edges = {}
+        self._reset_camera_and_fx_state(reset_focus=True)
         self._victory_shown = False
-        self.world_renderer.clear()
-        self.entity_renderer.clear()
+        wr = getattr(self, "world_renderer", None)
+        wr_clear = getattr(wr, "clear", None)
+        if callable(wr_clear):
+            wr_clear()
+        er = getattr(self, "entity_renderer", None)
+        er_clear = getattr(er, "clear", None)
+        if callable(er_clear):
+            er_clear()
         self.sim = None
         self.mode = GameMode.TITLE
-        self.hud.clear_transient_state()
-        self.hud.show_title()
+        hud = getattr(self, "hud", None)
+        clear_transient = getattr(hud, "clear_transient_state", None)
+        if callable(clear_transient):
+            clear_transient()
+        show_title = getattr(hud, "show_title", None)
+        if callable(show_title):
+            show_title()
         if not save_ok:
-            self.audio.play("error")
-            self.hud.show_toast(_SAVE_FAILURE_TOAST)
+            audio_play = getattr(audio, "play", None)
+            if callable(audio_play):
+                audio_play("error")
+            hud_toast = getattr(hud, "show_toast", None)
+            if callable(hud_toast):
+                hud_toast(_SAVE_FAILURE_TOAST)
 
     def resume_playing(self, play_sfx: bool = True) -> None:
-        if self.sim is None:
+        sim = getattr(self, "sim", None)
+        if sim is None:
             return
         if play_sfx:
-            self.audio.play("ui_click")
-        self._edges.clear()
+            audio_play = getattr(getattr(self, "audio", None), "play", None)
+            if callable(audio_play):
+                audio_play("ui_click")
+        edges = getattr(self, "_edges", None)
+        if isinstance(edges, dict):
+            edges.clear()
+        else:
+            self._edges = {}
         self.mode = GameMode.PLAYING
-        self.sim.mode = GameMode.PLAYING
-        self.hud.show_playing()
+        sim.mode = GameMode.PLAYING
+        show_playing = getattr(getattr(self, "hud", None), "show_playing", None)
+        if callable(show_playing):
+            show_playing()
 
     def respawn_player(self) -> None:
-        if self.sim is None:
+        sim = getattr(self, "sim", None)
+        if sim is None:
             return
-        res = self.sim.respawn_player()
+        audio = getattr(self, "audio", None)
+        hud = getattr(self, "hud", None)
+        res = sim.respawn_player()
         if not res.ok:
-            self.audio.play("error")
-            reason = tr(res.reason) if (isinstance(res.reason, str) and res.reason.startswith("toast.")) else "부활할 수 없습니다."
-            self.hud.show_toast(reason)
+            audio_play = getattr(audio, "play", None)
+            if callable(audio_play):
+                audio_play("error")
+            reason = tr(res.reason) if (isinstance(res.reason, str) and res.reason.startswith("toast.")) else tr("toast.respawn_failed")
+            hud_toast = getattr(hud, "show_toast", None)
+            if callable(hud_toast):
+                hud_toast(reason)
             return
-        self.world_renderer.sync(self.sim, initial_burst=True)
+        edges = getattr(self, "_edges", None)
+        if isinstance(edges, dict):
+            edges.clear()
+        else:
+            self._edges = {}
+        self._reset_camera_and_fx_state(reset_focus=True)
+        self._drain_sim_physics_cues()
+        reset_fx = getattr(hud, "reset_screen_fx", None)
+        if callable(reset_fx):
+            reset_fx()
+        wr_sync = getattr(getattr(self, "world_renderer", None), "sync", None)
+        if callable(wr_sync):
+            wr_sync(sim, initial_burst=True)
         self._update_camera(0.0, snap=True)
-        self._edges.clear()
-        self._hit_stop = 0.0
-        self._shake_timer = 0.0
-        self._shake_amp = 0.0
         self.mode = GameMode.PLAYING
-        self.audio.set_ambient(self.sim.active_ambient_track())
-        self.hud.show_playing()
+        set_ambient = getattr(audio, "set_ambient", None)
+        if callable(set_ambient):
+            set_ambient(sim.active_ambient_track())
+        show_playing = getattr(hud, "show_playing", None)
+        if callable(show_playing):
+            show_playing()
 
     def craft_recipe(self, recipe_id: str) -> None:
         if self.sim is None:
@@ -588,9 +783,11 @@ class VoxelFrontierApp:
         res, evs = self.sim.teleport_to_waypoint(struct_id)
         if not res.ok:
             self.audio.play("error")
-            reason = tr(res.reason) if (isinstance(res.reason, str) and res.reason.startswith("toast.")) else "웨이포인트로 이동할 수 없습니다."
+            reason = tr(res.reason) if (isinstance(res.reason, str) and res.reason.startswith("toast.")) else tr("toast.waypoint_failed")
             self.hud.show_toast(reason)
             return
+        self._reset_camera_and_fx_state(reset_focus=True)
+        self._drain_sim_physics_cues()
         self.world_renderer.sync(self.sim, initial_burst=True)
         self._update_camera(0.0, snap=True)
         self.audio.set_ambient(self.sim.active_ambient_track())
@@ -630,18 +827,34 @@ class VoxelFrontierApp:
         self.world_renderer.sync(self.sim, initial_burst=True)
 
     def _on_input(self, key: str) -> None:
-        if self.mode == GameMode.TITLE:
+        if not isinstance(key, str):
             return
+        mode = getattr(self, "mode", GameMode.TITLE)
+        if mode == GameMode.TITLE:
+            return
+        sim = getattr(self, "sim", None)
+        hud = getattr(self, "hud", None)
+        audio = getattr(self, "audio", None)
+        audio_play = getattr(audio, "play", None)
+        edges = getattr(self, "_edges", None)
+        if not isinstance(edges, dict):
+            edges = {}
+            self._edges = edges
 
-        if self.mode == GameMode.WORLD_SELECT:
+        if mode == GameMode.WORLD_SELECT:
             if key == "escape":
-                self.audio.play("ui_click")
-                self.hud.clear_transient_state()
+                if callable(audio_play):
+                    audio_play("ui_click")
+                clear_transient = getattr(hud, "clear_transient_state", None)
+                if callable(clear_transient):
+                    clear_transient()
                 self.mode = GameMode.TITLE
-                self.hud.show_title()
+                show_title = getattr(hud, "show_title", None)
+                if callable(show_title):
+                    show_title()
             elif key == "enter":
                 submit_btn = None
-                screen_root = getattr(self.hud, "screen_root", None)
+                screen_root = getattr(hud, "screen_root", None)
                 create_label = tr("btn.create_world")
                 for child in getattr(screen_root, "children", ()):
                     if getattr(child, "text", None) == create_label and callable(getattr(child, "on_click", None)):
@@ -654,71 +867,110 @@ class VoxelFrontierApp:
             return
 
         if key == "escape":
-            if self.mode in (GameMode.INVENTORY, GameMode.STORAGE, GameMode.WAYPOINT):
+            if mode in (GameMode.INVENTORY, GameMode.STORAGE, GameMode.WAYPOINT):
                 self.resume_playing()
-            elif self.mode == GameMode.PAUSED:
-                if getattr(self.hud, "_keybinds_open", False):
-                    self.audio.play("ui_click")
-                    self.hud.show_paused()
+            elif mode == GameMode.PAUSED:
+                if getattr(hud, "_keybinds_open", False):
+                    if callable(audio_play):
+                        audio_play("ui_click")
+                    show_paused = getattr(hud, "show_paused", None)
+                    if callable(show_paused):
+                        show_paused()
                 else:
                     self.resume_playing()
-            elif self.mode == GameMode.PLAYING and self.sim is not None:
-                if getattr(self.hud, "_milestones_open", False):
-                    self.hud.toggle_milestones(self.sim)
-                elif getattr(self.hud, "_victory_open", False):
+            elif mode == GameMode.PLAYING and sim is not None:
+                if getattr(hud, "_milestones_open", False):
+                    toggle_ms = getattr(hud, "toggle_milestones", None)
+                    if callable(toggle_ms):
+                        toggle_ms(sim)
+                elif getattr(hud, "_victory_open", False):
                     self.resume_playing()
                 else:
-                    self._edges.clear()
+                    edges.clear()
                     self.mode = GameMode.PAUSED
-                    self.sim.mode = GameMode.PAUSED
-                    self.hud.show_paused()
+                    sim.mode = GameMode.PAUSED
+                    show_paused = getattr(hud, "show_paused", None)
+                    if callable(show_paused):
+                        show_paused()
             return
 
-        if self.mode == GameMode.PLAYING and (
-            getattr(self.hud, "_milestones_open", False)
-            or getattr(self.hud, "_victory_open", False)
+        if mode == GameMode.PLAYING and (
+            getattr(hud, "_milestones_open", False)
+            or getattr(hud, "_victory_open", False)
         ):
-            if key == "j" and getattr(self.hud, "_milestones_open", False) and self.sim is not None:
-                self._edges.clear()
-                self.hud.toggle_milestones(self.sim)
+            if key == "j" and getattr(hud, "_milestones_open", False) and sim is not None:
+                edges.clear()
+                toggle_ms = getattr(hud, "toggle_milestones", None)
+                if callable(toggle_ms):
+                    toggle_ms(sim)
             return
 
-        if key == "i" and self.sim is not None:
-            if self.mode == GameMode.PLAYING:
-                self._edges.clear()
+        if key == "i" and sim is not None:
+            if mode == GameMode.PLAYING:
+                edges.clear()
                 self.mode = GameMode.INVENTORY
-                self.sim.mode = GameMode.INVENTORY
-                self.hud.show_inventory(self.sim)
-            elif self.mode == GameMode.INVENTORY:
+                sim.mode = GameMode.INVENTORY
+                show_inv = getattr(hud, "show_inventory", None)
+                if callable(show_inv):
+                    show_inv(sim)
+            elif mode == GameMode.INVENTORY:
                 self.resume_playing()
             return
 
-        if self.mode != GameMode.PLAYING or self.sim is None:
+        if mode != GameMode.PLAYING or sim is None:
             return
 
         if key == "f5":
             self.manual_save()
         elif key == "m":
-            self.hud.toggle_minimap_size()
+            toggle_mm = getattr(hud, "toggle_minimap_size", None)
+            if callable(toggle_mm):
+                toggle_mm()
         elif key == "j":
-            self._edges.clear()
-            self.hud.toggle_milestones(self.sim)
+            edges.clear()
+            toggle_ms = getattr(hud, "toggle_milestones", None)
+            if callable(toggle_ms):
+                toggle_ms(sim)
+        elif key == "x":
+            self.reclaim_nearest_vehicle()
         elif key == "q":
-            self.cam_yaw_target -= 90.0
+            self.cam_yaw_target = _normalize_yaw_deg(
+                _normalize_yaw_deg(getattr(self, "cam_yaw_target", 45.0), 45.0) - 90.0,
+                45.0,
+            )
         elif key == "e":
-            self.cam_yaw_target += 90.0
+            self.cam_yaw_target = _normalize_yaw_deg(
+                _normalize_yaw_deg(getattr(self, "cam_yaw_target", 45.0), 45.0) + 90.0,
+                45.0,
+            )
         elif key == "scroll up":
-            camera.fov = max(12.0, camera.fov - 2.0)
+            cur_fov = _strict_finite_float(getattr(camera, "fov", _CAM_FOV_DEFAULT), _CAM_FOV_DEFAULT)
+            cur_target = _strict_finite_float(getattr(self, "cam_fov_target", None), cur_fov)
+            cur_target = max(_CAM_FOV_MIN, min(_CAM_FOV_MAX, cur_target))
+            self.cam_fov_target = max(_CAM_FOV_MIN, cur_target - 2.0)
         elif key == "scroll down":
-            camera.fov = min(38.0, camera.fov + 2.0)
+            cur_fov = _strict_finite_float(getattr(camera, "fov", _CAM_FOV_DEFAULT), _CAM_FOV_DEFAULT)
+            cur_target = _strict_finite_float(getattr(self, "cam_fov_target", None), cur_fov)
+            cur_target = max(_CAM_FOV_MIN, min(_CAM_FOV_MAX, cur_target))
+            self.cam_fov_target = min(_CAM_FOV_MAX, cur_target + 2.0)
         elif key in "123456789" and len(key) == 1:
-            self.sim.select_hotbar(int(key) - 1)
+            select_hb = getattr(sim, "select_hotbar", None)
+            if callable(select_hb):
+                select_hb(int(key) - 1)
         elif key in ("space", "shift", "left shift", "f", "r", "v", "c", "tab", "b", "t", "left mouse down", "right mouse down"):
-            self._edges[key] = True
+            edges[key] = True
 
     def _compute_mouse_aim_and_target(self) -> tuple[float, float, tuple[int, int, int] | None, tuple[int, int, int] | None]:
-        assert self.sim is not None
-        p = self.sim.player.pos
+        sim = getattr(self, "sim", None)
+        player = getattr(sim, "player", None)
+        p = getattr(player, "pos", None)
+        if sim is None or p is None:
+            return (
+                _strict_finite_float(getattr(player, "facing_x", 0.0), 0.0),
+                _strict_finite_float(getattr(player, "facing_z", 1.0), 1.0),
+                None,
+                None,
+            )
         # 직교 카메라에서 마우스 UI 좌표 -> 광선 원점/방향 계산 (aspect_ratio 이중 곱셈 제거)
         try:
             mx, my = float(mouse.x), float(mouse.y)
@@ -736,15 +988,15 @@ class VoxelFrontierApp:
             dir_np = camera.forward
             ray_orig = Vec3(orig_t[0], orig_t[1], orig_t[2])
             ray_dir = Vec3(float(dir_np.x), float(dir_np.y), float(dir_np.z))
-            extra_targets = set(self.sim.structures.keys()) | set(self.sim.crops.keys())
-            active = self.sim.active_item_stack()
+            extra_targets = set(sim.structures.keys()) | set(sim.crops.keys())
+            active = sim.active_item_stack()
             idef = ITEMS.get(active.item_id) if active else None
             include_water = bool(idef and (idef.place_vehicle == "rowboat" or idef.kind == "tool_fishing"))
             hit = raycast_voxel(
                 ray_orig,
                 ray_dir,
                 max_dist=140.0,
-                world=self.sim.world,
+                world=sim.world,
                 include_non_solid=True,
                 extra_targets=extra_targets,
                 include_water=include_water,
@@ -755,47 +1007,316 @@ class VoxelFrontierApp:
                 return ax, az, hit.block_pos, hit.place_pos
         except Exception:  # noqa: BLE001
             pass
-        return self.sim.player.facing_x, self.sim.player.facing_z, None, None
+        return (
+            _strict_finite_float(getattr(player, "facing_x", 0.0), 0.0),
+            _strict_finite_float(getattr(player, "facing_z", 1.0), 1.0),
+            None,
+            None,
+        )
+
+    def _extract_event_shake_dir(self, pl: dict) -> tuple[float, float] | None:
+        if not isinstance(pl, dict):
+            return None
+        for key in ("knock_dir", "knockback_dir"):
+            raw = pl.get(key)
+            if isinstance(raw, (list, tuple)) and len(raw) >= 2:
+                dx = _strict_finite_float(raw[0], float("nan"))
+                dz = _strict_finite_float(raw[1], float("nan"))
+                if math.isfinite(dx) and math.isfinite(dz):
+                    mag = math.hypot(dx, dz)
+                    if math.isfinite(mag) and mag > 1e-6:
+                        return (dx / mag, dz / mag)
+        pos = pl.get("pos")
+        sim = getattr(self, "sim", None)
+        if sim is not None and pos is not None:
+            if isinstance(pos, Vec3):
+                raw_t = (pos.x, pos.z)
+            elif isinstance(pos, (list, tuple)) and len(pos) >= 3:
+                raw_t = (pos[0], pos[2])
+            else:
+                return None
+            tx = _strict_finite_float(raw_t[0], float("nan"))
+            tz = _strict_finite_float(raw_t[1], float("nan"))
+            p = getattr(sim, "player", None)
+            ppos = getattr(p, "pos", None)
+            px = _strict_finite_float(getattr(ppos, "x", None), float("nan"))
+            pz = _strict_finite_float(getattr(ppos, "z", None), float("nan"))
+            if all(math.isfinite(v) for v in (tx, tz, px, pz)):
+                dx, dz = px - tx, pz - tz
+                mag = math.hypot(dx, dz)
+                if math.isfinite(mag) and mag > 1e-6:
+                    return (dx / mag, dz / mag)
+        return None
+
+    def _trigger_shake(
+        self,
+        duration: float,
+        amp: float,
+        dir_xz: tuple[float, float] | None = None,
+    ) -> None:
+        dur = max(0.0, min(0.6, _strict_finite_float(duration, 0.0)))
+        mag = max(0.0, min(0.6, _strict_finite_float(amp, 0.0)))
+        if dur <= 0.0 or mag <= 0.0:
+            return
+        cur_t = max(0.0, min(0.6, _strict_finite_float(getattr(self, "_shake_timer", 0.0), 0.0)))
+        cur_a = max(0.0, min(0.6, _strict_finite_float(getattr(self, "_shake_amp", 0.0), 0.0)))
+        cur_d = max(0.0, min(0.6, _strict_finite_float(getattr(self, "_shake_duration", 0.0), 0.0)))
+        self._shake_timer = max(cur_t, dur)
+        self._shake_amp = max(cur_a, mag)
+        self._shake_duration = max(cur_d, self._shake_timer)
+        if dir_xz is not None:
+            self._shake_dir = dir_xz
+
+    def _handle_physics_cues(self, cues: list, dt: float) -> None:
+        safe_dt = max(0.0, min(0.1, _strict_finite_float(dt, 0.0)))
+        cds = getattr(self, "_cue_sfx_cd", None)
+        if not isinstance(cds, dict):
+            cds = {}
+            self._cue_sfx_cd = cds
+        for ck in list(cds.keys()):
+            rem = _strict_finite_float(cds.get(ck, 0.0), 0.0) - safe_dt
+            if rem <= 0.0:
+                cds.pop(ck, None)
+            else:
+                cds[ck] = rem
+
+        if not isinstance(cues, (list, tuple)) or not cues:
+            return
+
+        audio = getattr(self, "audio", None)
+        audio_play = getattr(audio, "play", None)
+        can_play = callable(audio_play)
+
+        for cue in cues:
+            kind = getattr(cue, "kind", None)
+            if not isinstance(kind, str) or not kind:
+                continue
+            intensity = max(0.0, min(2.0, _strict_finite_float(getattr(cue, "intensity", 1.0), 0.0)))
+            if intensity <= 0.0:
+                continue
+            pos = getattr(cue, "pos", None)
+            has_pos, dist = self._resolve_event_dist(pos)
+            if has_pos and dist is None:
+                continue
+
+            if kind == "land":
+                if (not has_pos) or (dist is not None and dist <= 12.0):
+                    cur_imp = _strict_finite_float(getattr(self, "_cam_dip_impulse", 0.0), 0.0)
+                    self._cam_dip_impulse = max(cur_imp, min(_CAM_DIP_MAX, intensity * 0.22))
+                    if intensity >= 0.65:
+                        self._trigger_shake(0.07, min(0.14, 0.08 * intensity))
+                    if can_play and intensity >= 0.35 and cds.get("land", 0.0) <= 0.0:
+                        vol = self._spatial_volume_scale(pos, 0.28 * min(1.3, intensity), 14.0)
+                        if vol > 0.0:
+                            audio_play("place", volume_scale=vol)
+                            cds["land"] = 0.15
+            elif kind == "water_splash":
+                if can_play and intensity >= 0.25 and cds.get("water_splash", 0.0) <= 0.0:
+                    vol = self._spatial_volume_scale(pos, 0.22 * min(1.3, intensity), 18.0)
+                    if vol > 0.0:
+                        audio_play("dash", volume_scale=vol)
+                        cds["water_splash"] = 0.18
+            elif kind == "proj_impact":
+                if can_play and cds.get("proj_impact", 0.0) <= 0.0:
+                    vol = self._spatial_volume_scale(pos, 0.22 * min(1.2, intensity), 18.0)
+                    if vol > 0.0:
+                        audio_play("mine", volume_scale=vol)
+                        cds["proj_impact"] = 0.10
+            elif kind == "rail_spark":
+                if can_play and intensity >= 0.4 and cds.get("rail_spark", 0.0) <= 0.0:
+                    vol = self._spatial_volume_scale(pos, 0.16, 14.0)
+                    if vol > 0.0:
+                        audio_play("mine", volume_scale=vol)
+                        cds["rail_spark"] = 0.20
 
     def _update_camera(self, dt: float, snap: bool = False) -> None:
-        if self.sim is None:
+        sim = getattr(self, "sim", None)
+        if sim is None:
             return
-        p = self.sim.player.pos
+        raw_dt = _strict_finite_float(dt, 0.0)
+        if raw_dt < 0.0:
+            raw_dt = 0.0
+        safe_dt = min(0.1, raw_dt)
+        timer_dt = min(10.0, raw_dt)
+
+        player = getattr(sim, "player", None)
+        p = getattr(player, "pos", None)
+        px = max(-_CAM_WORLD_BOUND, min(_CAM_WORLD_BOUND, _strict_finite_float(getattr(p, "x", 0.0), 0.0)))
+        py = max(-_CAM_WORLD_BOUND, min(_CAM_WORLD_BOUND, _strict_finite_float(getattr(p, "y", 0.0), 0.0)))
+        pz = max(-_CAM_WORLD_BOUND, min(_CAM_WORLD_BOUND, _strict_finite_float(getattr(p, "z", 0.0), 0.0)))
+
+        yaw_target = _normalize_yaw_deg(getattr(self, "cam_yaw_target", 45.0), 45.0)
+        self.cam_yaw_target = yaw_target
+        cur_yaw = _normalize_yaw_deg(getattr(self, "cam_yaw", yaw_target), yaw_target)
+        cam_pitch = max(10.0, min(80.0, _strict_finite_float(getattr(self, "cam_pitch", 38.0), 38.0)))
+        cam_dist = max(5.0, min(120.0, _strict_finite_float(getattr(self, "cam_dist", 42.0), 42.0)))
+
         if snap:
-            self.cam_yaw = self.cam_yaw_target
+            self.cam_yaw = yaw_target
         else:
-            self.cam_yaw = lerp(self.cam_yaw, self.cam_yaw_target, min(1.0, dt * 10.5))
+            a_yaw = 1.0 - math.exp(-safe_dt * 10.5) if safe_dt > 0.0 else 0.0
+            yaw_delta = ((yaw_target - cur_yaw + 180.0) % 360.0) - 180.0
+            self.cam_yaw = _normalize_yaw_deg(cur_yaw + yaw_delta * a_yaw, yaw_target)
 
-        yaw_rad = self.cam_yaw * 3.14159265 / 180.0
-        pitch_rad = self.cam_pitch * 3.14159265 / 180.0
-        horiz = math.cos(pitch_rad) * self.cam_dist
-        vert = math.sin(pitch_rad) * self.cam_dist
+        focus_y_target = max(-_CAM_WORLD_BOUND, min(_CAM_WORLD_BOUND, py + 1.1))
+        prev_fx = _strict_finite_float(getattr(self, "_cam_focus_x", None), float("nan"))
+        prev_fy = _strict_finite_float(getattr(self, "_cam_focus_y", None), float("nan"))
+        prev_fz = _strict_finite_float(getattr(self, "_cam_focus_z", None), float("nan"))
+        focus_valid = (
+            math.isfinite(prev_fx)
+            and math.isfinite(prev_fy)
+            and math.isfinite(prev_fz)
+            and abs(prev_fx) <= _CAM_WORLD_BOUND
+            and abs(prev_fy) <= _CAM_WORLD_BOUND
+            and abs(prev_fz) <= _CAM_WORLD_BOUND
+        )
 
-        sx = sy = 0.0
-        if self._shake_timer > 0.0:
-            self._shake_timer = max(0.0, self._shake_timer - dt)
-            sx = random.uniform(-self._shake_amp, self._shake_amp)
-            sy = random.uniform(-self._shake_amp, self._shake_amp)
+        if snap or not focus_valid:
+            fx, fy, fz = px, focus_y_target, pz
+            lx, lz = 0.0, 0.0
+            dip = 0.0
+            self._cam_dip_impulse = 0.0
+        else:
+            a_follow = 1.0 - math.exp(-safe_dt * _CAM_FOLLOW_RATE) if safe_dt > 0.0 else 0.0
+            fx = max(-_CAM_WORLD_BOUND, min(_CAM_WORLD_BOUND, lerp(prev_fx, px, a_follow)))
+            fy = max(-_CAM_WORLD_BOUND, min(_CAM_WORLD_BOUND, lerp(prev_fy, focus_y_target, a_follow)))
+            fz = max(-_CAM_WORLD_BOUND, min(_CAM_WORLD_BOUND, lerp(prev_fz, pz, a_follow)))
 
-        target = UVec3(p.x, p.y + 1.1, p.z)
+            vel = getattr(player, "vel", None)
+            vx = max(-50.0, min(50.0, _strict_finite_float(getattr(vel, "x", 0.0), 0.0)))
+            vz = max(-50.0, min(50.0, _strict_finite_float(getattr(vel, "z", 0.0), 0.0)))
+            if math.hypot(vx, vz) < 1e-4:
+                vid = getattr(player, "riding_vehicle_id", None)
+                vehs = getattr(sim, "vehicles", None)
+                if isinstance(vid, str) and isinstance(vehs, dict) and vid in vehs:
+                    veh = vehs[vid]
+                    vx = max(-50.0, min(50.0, _strict_finite_float(getattr(veh, "vel_x", 0.0), 0.0)))
+                    vz = max(-50.0, min(50.0, _strict_finite_float(getattr(veh, "vel_z", 0.0), 0.0)))
+            raw_lx = vx * _CAM_VEL_LOOKAHEAD_SCALE
+            raw_lz = vz * _CAM_VEL_LOOKAHEAD_SCALE
+            raw_mag = math.hypot(raw_lx, raw_lz)
+            if raw_mag > _CAM_MAX_LOOKAHEAD and raw_mag > 1e-6:
+                scale_l = _CAM_MAX_LOOKAHEAD / raw_mag
+                raw_lx *= scale_l
+                raw_lz *= scale_l
+
+            prev_lx = max(-_CAM_MAX_LOOKAHEAD, min(_CAM_MAX_LOOKAHEAD, _strict_finite_float(getattr(self, "_cam_look_x", 0.0), 0.0)))
+            prev_lz = max(-_CAM_MAX_LOOKAHEAD, min(_CAM_MAX_LOOKAHEAD, _strict_finite_float(getattr(self, "_cam_look_z", 0.0), 0.0)))
+            a_look = 1.0 - math.exp(-safe_dt * _CAM_LOOKAHEAD_RATE) if safe_dt > 0.0 else 0.0
+            lx = lerp(prev_lx, raw_lx, a_look)
+            lz = lerp(prev_lz, raw_lz, a_look)
+
+            land_imp = max(0.0, min(2.0, _strict_finite_float(getattr(player, "land_impact", 0.0), 0.0)))
+            dip_imp = max(0.0, min(_CAM_DIP_MAX, _strict_finite_float(getattr(self, "_cam_dip_impulse", 0.0), 0.0)))
+            target_dip = -min(_CAM_DIP_MAX, land_imp * _CAM_DIP_LAND_SCALE + dip_imp)
+            cur_dip = max(-_CAM_DIP_MAX, min(0.0, _strict_finite_float(getattr(self, "_cam_dip", 0.0), 0.0)))
+            a_dip = 1.0 - math.exp(-safe_dt * _CAM_DIP_RATE) if safe_dt > 0.0 else 0.0
+            dip = lerp(cur_dip, target_dip, a_dip)
+            dip_imp *= math.exp(-safe_dt * _CAM_DIP_IMPULSE_DECAY)
+            self._cam_dip_impulse = 0.0 if dip_imp < 1e-4 else dip_imp
+
+        self._cam_focus_x = fx
+        self._cam_focus_y = fy
+        self._cam_focus_z = fz
+        self._cam_look_x = lx
+        self._cam_look_z = lz
+        self._cam_dip = dip
+
+        cam_fov_now = _strict_finite_float(getattr(camera, "fov", _CAM_FOV_DEFAULT), _CAM_FOV_DEFAULT)
+        fov_target = max(
+            _CAM_FOV_MIN,
+            min(_CAM_FOV_MAX, _strict_finite_float(getattr(self, "cam_fov_target", None), cam_fov_now)),
+        )
+        self.cam_fov_target = fov_target
+        dash_timer = _strict_finite_float(getattr(player, "dash_timer", 0.0), 0.0)
+        dash_kick = _CAM_DASH_FOV_KICK if (not snap and dash_timer > 0.0) else 0.0
+
+        boss_zoom = 0.0
+        active_boss_fn = getattr(sim, "active_boss", None)
+        if callable(active_boss_fn):
+            try:
+                if active_boss_fn() is not None:
+                    boss_zoom = _CAM_BOSS_FOV_BONUS
+            except Exception:  # noqa: BLE001
+                boss_zoom = 0.0
+
+        fov_kick = max(-2.0, min(0.0, _strict_finite_float(getattr(self, "_fov_kick", 0.0), 0.0)))
+        if snap:
+            self._fov_kick = 0.0
+            camera.fov = max(_CAM_FOV_MIN, min(_CAM_FOV_MAX, fov_target + boss_zoom))
+        else:
+            desired_fov = max(_CAM_FOV_MIN, min(_CAM_FOV_MAX, fov_target + dash_kick + boss_zoom + fov_kick))
+            cur_fov = max(_CAM_FOV_MIN, min(_CAM_FOV_MAX, cam_fov_now))
+            a_fov = 1.0 - math.exp(-safe_dt * _CAM_FOV_RATE) if safe_dt > 0.0 else 0.0
+            camera.fov = max(_CAM_FOV_MIN, min(_CAM_FOV_MAX, lerp(cur_fov, desired_fov, a_fov)))
+            fov_kick *= math.exp(-safe_dt * 14.0)
+            self._fov_kick = 0.0 if abs(fov_kick) < 1e-4 else fov_kick
+
+        st = max(0.0, min(0.6, _strict_finite_float(getattr(self, "_shake_timer", 0.0), 0.0)))
+        sa = max(0.0, min(1.0, _strict_finite_float(getattr(self, "_shake_amp", 0.0), 0.0)))
+        if st <= 0.0 or sa <= 0.0:
+            self._shake_timer = 0.0
+            self._shake_amp = 0.0
+            self._shake_duration = 0.0
+            self._shake_dir = (0.0, 0.0)
+            sx = sy = sz = 0.0
+        elif snap:
+            self._shake_timer = st
+            self._shake_amp = sa
+            sx = sy = sz = 0.0
+        else:
+            dur = max(0.09, min(0.6, _strict_finite_float(getattr(self, "_shake_duration", st), st)), st)
+            self._shake_duration = dur
+            frac = max(0.0, min(1.0, st / dur))
+            scale = sa * (frac * frac)
+            raw_phase = _strict_finite_float(getattr(self, "_shake_phase", 0.0), 0.0)
+            if abs(raw_phase) > _CAM_YAW_MAX_ABS:
+                raw_phase = 0.0
+            phase = (raw_phase + max(safe_dt, 0.016) * 44.0) % (2.0 * math.pi * 100.0)
+            self._shake_phase = phase
+            hx = math.sin(phase) * 0.65 + math.sin(phase * 2.17 + 1.1) * 0.35
+            hy = math.cos(phase * 1.43 + 0.5) * 0.65 + math.sin(phase * 2.71) * 0.35
+            hz = math.cos(phase * 1.19 + 2.0) * 0.55 + math.sin(phase * 2.33) * 0.45
+            raw_dir = getattr(self, "_shake_dir", (0.0, 0.0))
+            if isinstance(raw_dir, (tuple, list)) and len(raw_dir) >= 2:
+                dx = max(-1.0, min(1.0, _strict_finite_float(raw_dir[0], 0.0)))
+                dz = max(-1.0, min(1.0, _strict_finite_float(raw_dir[1], 0.0)))
+            else:
+                dx = dz = 0.0
+            sx = (hx + dx * 0.60) * scale
+            sy = hy * scale * 0.80
+            sz = (hz + dz * 0.60) * scale
+            self._shake_timer = max(0.0, st - timer_dt)
+            if self._shake_timer <= 0.0:
+                self._shake_amp = 0.0
+                self._shake_duration = 0.0
+                self._shake_dir = (0.0, 0.0)
+
+        yaw_rad = math.radians(self.cam_yaw)
+        pitch_rad = math.radians(cam_pitch)
+        horiz = math.cos(pitch_rad) * cam_dist
+        vert = math.sin(pitch_rad) * cam_dist
+
+        target = UVec3(fx + lx, fy + dip, fz + lz)
         camera.position = UVec3(
             target.x - math.sin(yaw_rad) * horiz + sx,
             target.y + vert + sy,
-            target.z - math.cos(yaw_rad) * horiz,
+            target.z - math.cos(yaw_rad) * horiz + sz,
         )
         camera.look_at(target)
 
     def _finish_smoke_run(self) -> None:
         """스모크 검증 종료 시 스크린샷 캡처 및 실패 플래그 설정 후 종료한다."""
-        if self.screenshot_path is not None:
+        shot_path = getattr(self, "screenshot_path", None)
+        if shot_path is not None:
             try:
-                self.screenshot_path.parent.mkdir(parents=True, exist_ok=True)
-                p3d_shot = Filename.fromOsSpecific(str(self.screenshot_path.resolve()))
+                shot_path.parent.mkdir(parents=True, exist_ok=True)
+                p3d_shot = Filename.fromOsSpecific(str(shot_path.resolve()))
                 ok = bool(self.app.win.saveScreenshot(p3d_shot))
                 if ok:
-                    logger.info("스크린샷 저장 완료: %s", self.screenshot_path)
+                    logger.info("스크린샷 저장 완료: %s", shot_path)
                 else:
-                    logger.error("스크린샷 저장 실패(saveScreenshot=False): %s", self.screenshot_path)
+                    logger.error("스크린샷 저장 실패(saveScreenshot=False): %s", shot_path)
                     self._smoke_failed = True
             except Exception as exc:  # noqa: BLE001
                 logger.error("스크린샷 저장 실패: %s", exc)
@@ -803,38 +1324,45 @@ class VoxelFrontierApp:
         application.quit()
 
     def _update(self) -> None:
-        self._frame_count += 1
-        try:
-            dt = float(utime.dt)
-        except (AttributeError, TypeError, ValueError, OverflowError):
-            dt = 0.016
-        if not math.isfinite(dt) or dt < 0.0:
+        self._frame_count = _safe_int(getattr(self, "_frame_count", 0), 0) + 1
+        dt = _strict_finite_float(getattr(utime, "dt", 0.016), 0.016)
+        if dt < 0.0:
             dt = 0.016
 
-        if self.sim is not None and self.mode == GameMode.PLAYING:
-            if not math.isfinite(self._hit_stop) or self._hit_stop < 0.0:
-                self._hit_stop = 0.0
-            if self._hit_stop > 0.0:
-                self._hit_stop = max(0.0, self._hit_stop - dt)
+        sim = getattr(self, "sim", None)
+        mode = getattr(self, "mode", GameMode.TITLE)
+        smoke_frames = max(0, _safe_int(getattr(self, "smoke_frames", 0), 0))
+        hud = getattr(self, "hud", None)
+        edges = getattr(self, "_edges", None)
+        if not isinstance(edges, dict):
+            edges = {}
+            self._edges = edges
+
+        if sim is not None and mode == GameMode.PLAYING:
+            hit_stop = max(0.0, min(_MAX_HIT_STOP, _strict_finite_float(getattr(self, "_hit_stop", 0.0), 0.0)))
+            self._hit_stop = hit_stop
+            if hit_stop > 0.0:
+                self._hit_stop = max(0.0, hit_stop - dt)
                 self._update_camera(dt)
-                if self.smoke_frames > 0 and self._frame_count >= self.smoke_frames:
+                if smoke_frames > 0 and self._frame_count >= smoke_frames:
                     self._finish_smoke_run()
                 return
 
             modal_open = bool(
-                getattr(self.hud, "_milestones_open", False)
-                or getattr(self.hud, "_victory_open", False)
+                getattr(hud, "_milestones_open", False)
+                or getattr(hud, "_victory_open", False)
             )
+            yaw_deg = _normalize_yaw_deg(getattr(self, "cam_yaw_target", 45.0), 45.0)
             if modal_open:
-                self._edges.clear()
+                edges.clear()
                 ax, az, target_block, place_block = 0.0, 0.0, None, None
-                inp = InputState(camera_yaw_deg=self.cam_yaw_target)
+                inp = InputState(camera_yaw_deg=yaw_deg)
             else:
                 ax, az, target_block, place_block = self._compute_mouse_aim_and_target()
                 inp = InputState(
                     move_forward=float(held_keys.get("w", 0)) - float(held_keys.get("s", 0)),
                     move_right=float(held_keys.get("d", 0)) - float(held_keys.get("a", 0)),
-                    camera_yaw_deg=self.cam_yaw_target,
+                    camera_yaw_deg=yaw_deg,
                     jump_pressed=self._edge("space"),
                     jump_held=bool(held_keys.get("space", False)),
                     dash_pressed=self._edge("shift") or self._edge("left shift"),
@@ -856,55 +1384,107 @@ class VoxelFrontierApp:
             # 시뮬레이션 step이 이동/상호작용을 수행하기 전 예비 탭 확보
             pending_station_tab: str | None = None
             if inp.interact_pressed:
-                prompt = self.sim.nearest_interactable()
+                prompt = sim.nearest_interactable()
                 if prompt is not None and prompt.target_kind == "station":
                     pending_station_tab = prompt.station_tab or None
 
-            events = self.sim.step(dt, inp)
-            self.entity_renderer.handle_events(events)
+            events = sim.step(dt, inp)
+            cues = self._drain_sim_physics_cues()
+            er = getattr(self, "entity_renderer", None)
+            er_handle_events = getattr(er, "handle_events", None)
+            if callable(er_handle_events):
+                er_handle_events(events)
+            if cues:
+                er_handle_cues = getattr(er, "handle_physics_cues", None)
+                if callable(er_handle_cues):
+                    er_handle_cues(cues, world=getattr(sim, "world", None))
             self._dispatch_events(events)
+            self._handle_physics_cues(cues, dt)
 
-            if self.sim.mode == GameMode.STORAGE:
+            if sim.mode == GameMode.STORAGE:
                 self.mode = GameMode.STORAGE
-                self._edges.clear()
-                self.hud.show_storage(self.sim)
-            elif self.sim.mode == GameMode.INVENTORY:
+                edges.clear()
+                show_storage = getattr(hud, "show_storage", None)
+                if callable(show_storage):
+                    show_storage(sim)
+            elif sim.mode == GameMode.INVENTORY:
                 self.mode = GameMode.INVENTORY
-                self._edges.clear()
+                edges.clear()
                 matched_tab = _station_tab_from_events(events)
                 station_tab = matched_tab if matched_tab is not None else pending_station_tab
                 if station_tab:
-                    self.hud.open_inventory(initial_category=station_tab, sim=self.sim)
+                    open_inv = getattr(hud, "open_inventory", None)
+                    if callable(open_inv):
+                        open_inv(initial_category=station_tab, sim=sim)
                 else:
-                    self.hud.show_inventory(self.sim)
-            elif self.sim.mode == GameMode.WAYPOINT:
+                    show_inv = getattr(hud, "show_inventory", None)
+                    if callable(show_inv):
+                        show_inv(sim)
+            elif sim.mode == GameMode.WAYPOINT:
                 self.mode = GameMode.WAYPOINT
-                self._edges.clear()
-                self.hud.show_waypoint(self.sim)
-            elif self.sim.mode == GameMode.DEAD:
+                edges.clear()
+                show_wp = getattr(hud, "show_waypoint", None)
+                if callable(show_wp):
+                    show_wp(sim)
+            elif sim.mode == GameMode.DEAD:
                 self.mode = GameMode.DEAD
-                self._edges.clear()
-                self.hud.show_dead(self.sim)
+                edges.clear()
+                show_dead = getattr(hud, "show_dead", None)
+                if callable(show_dead):
+                    show_dead(sim)
 
-            if self.mode == GameMode.PLAYING:
-                self.audio.set_ambient(self.sim.active_ambient_track())
+            if getattr(self, "mode", mode) == GameMode.PLAYING:
+                set_ambient = getattr(getattr(self, "audio", None), "set_ambient", None)
+                if callable(set_ambient):
+                    set_ambient(sim.active_ambient_track())
 
-            self.world_renderer.sync(self.sim)
-            self.entity_renderer.sync(self.sim, dt, target_block, place_block)
+            wr_sync = getattr(getattr(self, "world_renderer", None), "sync", None)
+            if callable(wr_sync):
+                wr_sync(sim)
+            er_sync = getattr(er, "sync", None)
+            if callable(er_sync):
+                er_sync(sim, dt, target_block, place_block)
             self._update_camera(dt)
 
-            if not self.no_save and self.sim.should_autosave():
+            if not getattr(self, "no_save", True) and sim.should_autosave():
                 self.manual_save()
 
-        if self.sim is not None:
-            self.hud.update_hud(self.sim, dt)
+        cur_sim = getattr(self, "sim", None)
+        if cur_sim is not None:
+            update_hud = getattr(hud, "update_hud", None)
+            if callable(update_hud):
+                update_hud(cur_sim, dt)
 
         # 스모크 검증/스크린샷 캡처 옵션
-        if self.smoke_frames > 0 and self._frame_count >= self.smoke_frames:
+        if smoke_frames > 0 and self._frame_count >= smoke_frames:
             self._finish_smoke_run()
 
     def _dispatch_events(self, events) -> None:
-        event_list = list(events)
+        if events is None:
+            return
+        try:
+            event_list = list(events)
+        except TypeError:
+            return
+
+        audio = getattr(self, "audio", None)
+        audio_play_raw = getattr(audio, "play", None)
+
+        def _play_sfx(name: str, volume_scale: float | None = None) -> None:
+            if not callable(audio_play_raw):
+                return
+            if volume_scale is None:
+                audio_play_raw(name)
+            else:
+                audio_play_raw(name, volume_scale=volume_scale)
+
+        hud = getattr(self, "hud", None)
+        hud_toast_raw = getattr(hud, "show_toast", None)
+
+        def _show_toast(msg: str) -> None:
+            if callable(hud_toast_raw):
+                hud_toast_raw(msg)
+
         has_player_dead = any(getattr(e, "kind", None) == EventKind.PLAYER_DEAD for e in event_list)
         for ev in event_list:
             k = getattr(ev, "kind", None)
@@ -914,120 +1494,132 @@ class VoxelFrontierApp:
             if k == EventKind.TOAST:
                 text = pl.get("text")
                 if isinstance(text, str) and text:
-                    self.hud.show_toast(text)
+                    _show_toast(text)
             elif k == EventKind.HIT:
                 hit_pos = pl.get("pos")
                 has_pos, dist = self._resolve_event_dist(hit_pos)
-                self.audio.play("hit", volume_scale=self._spatial_volume_scale(hit_pos, 1.0, 28.0))
+                _play_sfx("hit", volume_scale=self._spatial_volume_scale(hit_pos, 1.0, 28.0))
                 if (not has_pos) or (dist is not None and dist <= 12.0):
-                    hit_stop_val = min(_MAX_HIT_STOP, max(0.0, _safe_finite_float(pl.get("hit_stop", 0.03), 0.0)))
-                    if hit_stop_val > 0.0:
-                        if not math.isfinite(self._hit_stop) or self._hit_stop < 0.0:
-                            self._hit_stop = 0.0
-                        self._hit_stop = max(self._hit_stop, hit_stop_val)
-                    self._shake_timer = 0.09
-                    self._shake_amp = 0.20 if pl.get("is_crit") else 0.12
+                    hit_stop_val = min(_MAX_HIT_STOP, max(0.0, _strict_finite_float(pl.get("hit_stop", 0.03), 0.0)))
+                    cur_hs = max(0.0, min(_MAX_HIT_STOP, _strict_finite_float(getattr(self, "_hit_stop", 0.0), 0.0)))
+                    self._hit_stop = max(cur_hs, hit_stop_val) if hit_stop_val > 0.0 else cur_hs
+                    self._trigger_shake(
+                        0.09,
+                        0.20 if pl.get("is_crit") else 0.12,
+                        self._extract_event_shake_dir(pl),
+                    )
+                    if pl.get("is_crit"):
+                        cur_kick = _strict_finite_float(getattr(self, "_fov_kick", 0.0), 0.0)
+                        self._fov_kick = min(cur_kick, _CAM_CRIT_FOV_PUNCH)
             elif k == EventKind.ATTACK_SWING:
-                self.audio.play("swing")
+                _play_sfx("swing")
             elif k == EventKind.BLOCK_BROKEN:
                 bx, by, bz = pl.get("x"), pl.get("y"), pl.get("z")
                 bpos = (bx, by, bz) if (bx is not None or by is not None or bz is not None) else None
-                self.audio.play("mine", volume_scale=self._spatial_volume_scale(bpos, 1.0, 28.0))
+                _play_sfx("mine", volume_scale=self._spatial_volume_scale(bpos, 1.0, 28.0))
             elif k == EventKind.BLOCK_PLACED:
-                self.audio.play("place")
+                _play_sfx("place")
             elif k == EventKind.DASH:
-                self.audio.play("dash")
+                _play_sfx("dash")
             elif k == EventKind.SKILL_CAST:
-                self.audio.play("skill")
+                _play_sfx("skill")
             elif k == EventKind.PICKUP:
-                self.audio.play("pickup")
+                _play_sfx("pickup")
             elif k == EventKind.LEVEL_UP:
-                self.audio.play("levelup")
+                _play_sfx("levelup")
             elif k == EventKind.PLAYER_HURT:
-                self.audio.play("hurt")
-                self.hud.flash_hurt()
-                self._shake_timer = 0.12
-                self._shake_amp = 0.24
+                _play_sfx("hurt")
+                flash_hurt = getattr(hud, "flash_hurt", None)
+                if callable(flash_hurt):
+                    flash_hurt()
+                self._trigger_shake(0.12, 0.24, self._extract_event_shake_dir(pl))
             elif k == EventKind.PLAYER_DEAD:
-                self.audio.play("dead")
-                self._shake_timer = 0.25
-                self._shake_amp = 0.30
+                _play_sfx("dead")
+                self._trigger_shake(0.25, 0.30)
             elif k == EventKind.TURRET_SHOT:
-                self.audio.play("turret_shot", volume_scale=self._spatial_volume_scale(pl.get("origin"), 0.65, 26.0))
+                _play_sfx("turret_shot", volume_scale=self._spatial_volume_scale(pl.get("origin"), 0.65, 26.0))
             elif k == EventKind.RAID_START:
-                self.audio.play("raid_horn")
+                _play_sfx("raid_horn")
             elif k == EventKind.FISHING_CAST:
-                self.audio.play("ui_click")
+                _play_sfx("ui_click")
             elif k == EventKind.VEHICLE_TOGGLE:
-                self.audio.play("ui_click")
+                _play_sfx("ui_click")
             elif k == EventKind.DOOR_TOGGLE:
-                self.audio.play("ui_click")
+                _play_sfx("ui_click")
             elif k == EventKind.FISHING_BITE:
-                self.audio.play("fishing_bite")
+                _play_sfx("fishing_bite")
             elif k == EventKind.FISHING_CATCH:
-                self.audio.play("pickup")
+                _play_sfx("pickup")
             elif k == EventKind.CROP_HARVEST:
-                self.audio.play("harvest")
+                _play_sfx("harvest")
             elif k == EventKind.TRAP_TRIGGER:
                 tx, ty, tz = pl.get("x"), pl.get("y"), pl.get("z")
                 tpos = (tx, ty, tz) if (tx is not None or ty is not None or tz is not None) else None
-                self.audio.play("hit", volume_scale=self._spatial_volume_scale(tpos, 0.70, 24.0))
+                _play_sfx("hit", volume_scale=self._spatial_volume_scale(tpos, 0.70, 24.0))
             elif k == EventKind.BOSS_SPAWN:
-                self.audio.play("boss_roar")
-                self._shake_timer = 0.22
-                self._shake_amp = 0.32
+                _play_sfx("boss_roar")
+                self._trigger_shake(0.22, 0.32, self._extract_event_shake_dir(pl))
             elif k == EventKind.BOSS_AOE:
                 aoe_pos = pl.get("pos")
                 has_pos, dist = self._resolve_event_dist(aoe_pos)
-                self.audio.play("raid_horn", volume_scale=self._spatial_volume_scale(aoe_pos, 0.85, 34.0))
+                _play_sfx("raid_horn", volume_scale=self._spatial_volume_scale(aoe_pos, 0.85, 34.0))
                 if (not has_pos) or (dist is not None and dist <= 18.0):
-                    self._shake_timer = 0.18
-                    self._shake_amp = 0.30
+                    self._trigger_shake(0.18, 0.30, self._extract_event_shake_dir(pl))
             elif k == EventKind.BOSS_DEFEATED:
-                progress = self.sim.boss_progress() if self.sim is not None else []
+                sim = getattr(self, "sim", None)
+                boss_progress_fn = getattr(sim, "boss_progress", None)
+                progress = boss_progress_fn() if callable(boss_progress_fn) else []
+                player = getattr(sim, "player", None)
+                player_hp = _strict_finite_float(getattr(player, "hp", 0.0), 0.0)
                 player_alive = (
                     not has_player_dead
-                    and self.sim is not None
-                    and self.sim.mode != GameMode.DEAD
-                    and self.sim.player.hp > 0.0
+                    and sim is not None
+                    and getattr(sim, "mode", None) != GameMode.DEAD
+                    and player_hp > 0.0
                 )
-                if progress and all(b.defeated for b in progress) and not self._victory_shown and player_alive:
+                if progress and all(b.defeated for b in progress) and not getattr(self, "_victory_shown", False) and player_alive:
                     self._victory_shown = True
-                    self.audio.play("victory")
-                    self._edges.clear()
+                    _play_sfx("victory")
+                    edges = getattr(self, "_edges", None)
+                    if isinstance(edges, dict):
+                        edges.clear()
+                    else:
+                        self._edges = {}
                     self.mode = GameMode.PAUSED
-                    self.sim.mode = GameMode.PAUSED
-                    self.hud.show_victory_modal(self.sim)
+                    sim.mode = GameMode.PAUSED
+                    show_victory = getattr(hud, "show_victory_modal", None)
+                    if callable(show_victory):
+                        show_victory(sim)
                 else:
-                    self.audio.play("levelup")
+                    _play_sfx("levelup")
             elif k == EventKind.TELEPORT:
-                self.audio.play("waypoint")
+                _play_sfx("waypoint")
             elif k == EventKind.CONSUME:
-                self.audio.play("eat")
+                _play_sfx("eat")
             elif k == EventKind.GRAVESTONE_RECOVERED:
-                self.audio.play("pickup")
+                _play_sfx("pickup")
             elif k == EventKind.STARVATION_WARNING:
-                self.audio.play("error", volume_scale=0.6)
-                self.hud.show_toast("허기가 바닥났습니다! 음식을 섭취하세요.")
+                _play_sfx("error", volume_scale=0.6)
+                _show_toast(tr("toast.starvation_warning"))
             elif k == EventKind.DUSK_WARNING:
-                self.audio.play("raid_horn", volume_scale=0.35)
-                self.hud.show_toast("해가 저뭅니다. 곧 밤이 찾아옵니다!")
+                _play_sfx("raid_horn", volume_scale=0.35)
+                _show_toast(tr("toast.dusk_warning"))
             elif k == EventKind.CRAFT_DONE:
-                self.audio.play("craft")
+                _play_sfx("craft")
             elif k == EventKind.UPGRADE_DONE:
-                self.audio.play("upgrade")
+                _play_sfx("upgrade")
             elif k == EventKind.MILESTONE_COMPLETED:
-                self.audio.play("milestone")
+                _play_sfx("milestone")
             elif k == EventKind.TROPHY_PLACED:
                 placed_count = _safe_int(pl.get("placed_count", 0), 0)
-                self.audio.play("milestone" if placed_count >= 3 else "upgrade")
+                _play_sfx("milestone" if placed_count >= 3 else "upgrade")
             elif k == EventKind.STRUCTURE_DAMAGED:
-                self.audio.play("hit", volume_scale=self._spatial_volume_scale(pl.get("pos"), 0.65, 26.0))
+                _play_sfx("hit", volume_scale=self._spatial_volume_scale(pl.get("pos"), 0.65, 26.0))
             elif k == EventKind.VEHICLE_RECLAIMED:
-                self.audio.play("pickup")
+                _play_sfx("pickup")
                 vtype = pl.get("vehicle_type")
-                vname = tr(ITEMS[vtype].name_key) if isinstance(vtype, str) and vtype in ITEMS else "탈것"
-                self.hud.show_toast(f"{vname} 회수 완료")
+                vname = tr(ITEMS[vtype].name_key) if isinstance(vtype, str) and vtype in ITEMS else tr("label.vehicle_generic")
+                _show_toast(tr("toast.vehicle_reclaimed", name=vname))
 
 
 def _ensure_stdio_streams() -> None:
@@ -1042,9 +1634,14 @@ _LOG_MAX_BYTES = 2_000_000
 _LOG_BACKUP_COUNT = 3
 
 
+def _is_usable_stderr(stream: object) -> bool:
+    return stream is not None and getattr(stream, "name", "") != os.devnull
+
+
 def _configure_logging(project_root: Path, *, enable_stream: bool | None = None) -> Path | None:
     """심볼릭 링크·경계 검사가 적용된 회전 로그 파일과(가능한 경우) 콘솔 핸들러를 구성한다."""
-    use_stream = (sys.stderr is not None) if enable_stream is None else (enable_stream and sys.stderr is not None)
+    stderr_ok = _is_usable_stderr(sys.stderr)
+    use_stream = stderr_ok if enable_stream is None else (enable_stream and stderr_ok)
     handlers: list[logging.Handler] = []
     if use_stream:
         handlers.append(logging.StreamHandler(sys.stderr))
@@ -1086,6 +1683,8 @@ def _configure_logging(project_root: Path, *, enable_stream: bool | None = None)
 
 def _run_self_check(project_root: Path) -> int:
     """창 생성 없이 번들 import·i18n·에셋 생성·시뮬레이션 1틱을 결정론적으로 검증한다."""
+    had_saves = (project_root / "saves").exists()
+
     import panda3d  # noqa: F401
     import PIL  # noqa: F401
     import pyperclip  # noqa: F401
@@ -1111,7 +1710,7 @@ def _run_self_check(project_root: Path) -> int:
     sim = SimulationEngine(meta)
     sim.step(0.016, InputState())
 
-    if (project_root / "saves").exists():
+    if not had_saves and (project_root / "saves").exists():
         raise RuntimeError("self-check 중 예기치 않은 saves/ 디렉터리 생성됨")
 
     logger.info(
@@ -1143,7 +1742,7 @@ def _show_fatal_error_dialog(exc: BaseException, log_path: Path | None) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    has_stderr = sys.stderr is not None
+    has_stderr = _is_usable_stderr(sys.stderr)
     if getattr(sys, "frozen", False):
         _ensure_stdio_streams()
     project_root = resolve_runtime_root()

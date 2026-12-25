@@ -20,6 +20,25 @@ if TYPE_CHECKING:
 
 
 DESTRUCTIBLE_DEFENSE_TYPES: frozenset[str] = frozenset({"wood_door", "wood_wall", "stone_wall"})
+_MAX_STEP_DT: float = 0.25
+
+
+def _is_finite_real(v: object) -> bool:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(v))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _clamp_dt(dt: object) -> float | None:
+    if not _is_finite_real(dt):
+        return None
+    dt_f = float(dt)  # type: ignore[arg-type]
+    if dt_f <= 0.0:
+        return None
+    return min(dt_f, _MAX_STEP_DT)
 
 
 def _segment_hits_cell_xz(
@@ -98,13 +117,17 @@ def has_turret_los(
 
 def update_turrets(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> None:
     """시야선이 확보된 가장 가까운 적에게 포탑 화살(고정 피해 18, 방어 무시)을 발사한다."""
+    safe_dt = _clamp_dt(dt)
+    if safe_dt is None:
+        return
     prune_proj_ignore_cells(sim)
     blocked = sim._blocked_structure_cells()
     for st in sim.structures.values():
         sdef = STRUCTURES.get(st.structure_type)
         if not sdef or not sdef.is_turret:
             continue
-        st.cooldown = max(0.0, st.cooldown - dt)
+        cur_cd = float(st.cooldown) if _is_finite_real(st.cooldown) else 0.0
+        st.cooldown = max(0.0, cur_cd - safe_dt)
         if st.cooldown > 0.0 or not sim.monsters:
             continue
         origin = Vec3(st.x + 0.5, st.y + 1.15, st.z + 0.5)
@@ -135,6 +158,10 @@ def update_turrets(sim: SimulationEngine, dt: float, events: list[GameEvent]) ->
             ttl=1.2,
             color_hex="#38BDF8",
             apply_defense=False,
+            prev_pos=origin.copy(),
+            gravity=0.0,
+            drag=0.0,
+            kind="arrow",
         )
         ignore_map = getattr(sim, "_proj_ignore_cells", None)
         if isinstance(ignore_map, dict):
@@ -145,11 +172,15 @@ def update_turrets(sim: SimulationEngine, dt: float, events: list[GameEvent]) ->
 
 def update_traps(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> None:
     """가시·감속 함정의 발동 범위와 쿨다운을 갱신한다."""
+    safe_dt = _clamp_dt(dt)
+    if safe_dt is None:
+        return
     for st in sim.structures.values():
         sdef = STRUCTURES.get(st.structure_type)
         if not sdef or (sdef.trap_damage <= 0 and sdef.slow_duration <= 0.0):
             continue
-        st.cooldown = max(0.0, st.cooldown - dt)
+        cur_cd = float(st.cooldown) if _is_finite_real(st.cooldown) else 0.0
+        st.cooldown = max(0.0, cur_cd - safe_dt)
         if st.cooldown > 0.0 or not sim.monsters:
             continue
         cx, cy, cz = st.x + 0.5, float(st.y), st.z + 0.5
@@ -161,6 +192,8 @@ def update_traps(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> N
                 triggered = True
                 if sdef.trap_damage > 0:
                     sim._damage_monster(mob, sdef.trap_damage, 1.8, cx, cz, 0.0, False, events)
+                    if mob.hp > 0.0:
+                        mob.vel.y = max(mob.vel.y, 4.2)
                 if sdef.slow_duration > 0.0:
                     mob.slow_timer = max(mob.slow_timer, sdef.slow_duration)
         if triggered:

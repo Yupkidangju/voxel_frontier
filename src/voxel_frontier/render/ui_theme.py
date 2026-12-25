@@ -6,6 +6,7 @@ Spec: designs.md §3 색상 및 타이포그래피 토큰
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 
 from ursina import Text, color
@@ -21,7 +22,14 @@ def hex_color(h: str, alpha: float = 1.0):
 
 def rgba_with_alpha(col, alpha: float):
     """기존 색상의 RGB 채널을 유지한 채 알파만 [0.0, 1.0] 범위로 적용한다."""
-    clamped = max(0.0, min(1.0, float(alpha)))
+    if isinstance(alpha, bool) or not isinstance(alpha, (int, float)):
+        clamped = 0.0
+    else:
+        try:
+            af = float(alpha)
+        except (TypeError, ValueError, OverflowError):
+            af = 0.0
+        clamped = max(0.0, min(1.0, af)) if math.isfinite(af) else 0.0
     return color.rgba(col.r, col.g, col.b, clamped)
 
 
@@ -57,6 +65,11 @@ BG_TOOLTIP = hex_color("#0B1220", 0.95)
 BG_BANNER_RAID = hex_color("#7F1D1D", 0.88)
 BG_DEAD_OVERLAY = color.rgba32(70, 12, 18, 175)
 HURT_FLASH_RGB = (220, 38, 38)
+VIGNETTE_LOW_HP_RGB = (196, 24, 38)
+VIGNETTE_WATER_RGB = (24, 152, 198)
+VIGNETTE_BOSS_RGB = (30, 18, 46)
+VIGNETTE_RAID_RGB = (58, 16, 26)
+VIGNETTE_CALM_RGB = (14, 18, 28)
 HOTBAR_HOVER_RGBA = color.rgba32(255, 255, 255, 25)
 
 # 미니맵 마커 RGBA 팔레트 (단일 정의)

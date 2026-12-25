@@ -21,6 +21,66 @@ from voxel_frontier.world.generator import WorldGenerator
 
 _CANON_INT_RE = re.compile(r"\A-?(?:0|[1-9][0-9]*)\Z")
 _MAX_CANON_INT_LEN = 300
+_MAX_WORLD_COORD = 10_000_000
+WATER_SURFACE_OFFSET: float = 0.84
+
+
+def _parse_canon_ints(raw: object, expected_count: int) -> tuple[int, ...] | None:
+    if not isinstance(raw, str):
+        return None
+    parts = raw.split(",")
+    if len(parts) != expected_count or not all(
+        len(part) <= _MAX_CANON_INT_LEN and _CANON_INT_RE.match(part)
+        for part in parts
+    ):
+        return None
+    try:
+        nums = tuple(int(part) for part in parts)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    if ",".join(str(n) for n in nums) != raw:
+        return None
+    return nums
+
+
+def sanitize_world_deltas(deltas: object) -> dict[str, dict[str, int]]:
+    """월드 델타 딕셔너리에서 비정규 키·범위 밖 좌표·비유효 블록 ID를 제거한다."""
+    if not isinstance(deltas, dict):
+        return {}
+    cleaned: dict[str, dict[str, int]] = {}
+    for ckey, raw_bucket in deltas.items():
+        if not isinstance(raw_bucket, dict):
+            continue
+        parsed_chunk = _parse_canon_ints(ckey, 2)
+        if parsed_chunk is None:
+            continue
+        cx, cz = parsed_chunk
+        if abs(cx) > _MAX_WORLD_COORD or abs(cz) > _MAX_WORLD_COORD:
+            continue
+        clean_bucket: dict[str, int] = {}
+        for pos_str, bid in raw_bucket.items():
+            if not isinstance(bid, int) or isinstance(bid, bool):
+                continue
+            parsed_pos = _parse_canon_ints(pos_str, 3)
+            if parsed_pos is None:
+                continue
+            wx, wy, wz = parsed_pos
+            if not (1 <= wy < WORLD_HEIGHT):
+                continue
+            if abs(wx) > _MAX_WORLD_COORD or abs(wz) > _MAX_WORLD_COORD:
+                continue
+            key_cx, _ = floor_div_mod(wx, CHUNK_SIZE)
+            key_cz, _ = floor_div_mod(wz, CHUNK_SIZE)
+            if key_cx != cx or key_cz != cz:
+                continue
+            try:
+                block_id = BlockId(bid)
+            except (ValueError, TypeError, OverflowError):
+                continue
+            clean_bucket[pos_str] = int(block_id)
+        if clean_bucket:
+            cleaned[ckey] = clean_bucket
+    return cleaned
 
 
 class Chunk:
@@ -54,11 +114,7 @@ class WorldMap:
         self.generator = WorldGenerator(self.seed)
         self.chunks: dict[tuple[int, int], Chunk] = {}
         # "cx,cz" -> {"x,y,z": block_id}
-        self.deltas: dict[str, dict[str, int]] = {
-            str(k): dict(v)
-            for k, v in (deltas.items() if isinstance(deltas, dict) else ())
-            if isinstance(v, dict)
-        }
+        self.deltas: dict[str, dict[str, int]] = sanitize_world_deltas(deltas)
 
     def chunk_key(self, cx: int, cz: int) -> str:
         return f"{cx},{cz}"
@@ -154,17 +210,25 @@ class WorldMap:
         return chunk.get(lx, y, lz)
 
     def set_block(self, x: int, y: int, z: int, block_id: BlockId, record_delta: bool = True) -> None:
-        if y < 1 or y >= WORLD_HEIGHT:
+        if any(isinstance(v, bool) or not isinstance(v, int) for v in (x, y, z)):
+            return
+        if y < 1 or y >= WORLD_HEIGHT or abs(x) > _MAX_WORLD_COORD or abs(z) > _MAX_WORLD_COORD:
+            return
+        if isinstance(block_id, bool) or not isinstance(block_id, int):
+            return
+        try:
+            valid_bid = BlockId(block_id)
+        except (ValueError, TypeError, OverflowError):
             return
         cx, lx = floor_div_mod(x, CHUNK_SIZE)
         cz, lz = floor_div_mod(z, CHUNK_SIZE)
         chunk = self.ensure_chunk(cx, cz)
-        chunk.set(lx, y, lz, block_id)
+        chunk.set(lx, y, lz, valid_bid)
 
         if record_delta:
             ckey = self.chunk_key(cx, cz)
             bucket = self.deltas.setdefault(ckey, {})
-            bucket[f"{x},{y},{z}"] = int(block_id)
+            bucket[f"{x},{y},{z}"] = int(valid_bid)
 
         # 청크 경계 블록 변경 시 인접 청크도 메시 재생성 표시
         if lx == 0 and (cx - 1, cz) in self.chunks:
@@ -181,6 +245,43 @@ class WorldMap:
 
     def is_water(self, x: int, y: int, z: int) -> bool:
         return self.get_block(x, y, z) == BlockId.WATER
+
+    def get_water_surface_y(self, wx: int, wy: int, wz: int) -> float | None:
+        """주어진 복셀 좌표 (wx, wy, wz)의 수면 높이(y + 0.84)를 반환한다.
+
+        - wy가 월드 범위 [0, WORLD_HEIGHT) 밖이면 None 반환.
+        - (wx, wy, wz)가 WATER이면 연속된 WATER 기둥 최상단까지 위로 스캔해 top_y + 0.84 반환.
+        - (wx, wy, wz)가 AIR이면 연속된 AIR를 따라 아래로 스캔하여 첫 비공기 블록이 WATER이면
+          y + 0.84, 그 외(고체/장식 등)이면 None 반환.
+        - 그 외(고체/비물 블록 내부)이면 None 반환.
+        """
+        if any(isinstance(v, bool) or not isinstance(v, int) for v in (wx, wy, wz)):
+            return None
+        if wy < 0 or wy >= WORLD_HEIGHT or abs(wx) > _MAX_WORLD_COORD or abs(wz) > _MAX_WORLD_COORD:
+            return None
+        cx, lx = floor_div_mod(wx, CHUNK_SIZE)
+        cz, lz = floor_div_mod(wz, CHUNK_SIZE)
+        chunk = self.ensure_chunk(cx, cz)
+        start_bid = chunk.get(lx, wy, lz)
+
+        if start_bid == BlockId.WATER:
+            top_y = wy
+            while top_y + 1 < WORLD_HEIGHT and chunk.get(lx, top_y + 1, lz) == BlockId.WATER:
+                top_y += 1
+            return float(top_y) + WATER_SURFACE_OFFSET
+
+        if start_bid == BlockId.AIR:
+            y = wy - 1
+            while y >= 0:
+                bid = chunk.get(lx, y, lz)
+                if bid == BlockId.WATER:
+                    return float(y) + WATER_SURFACE_OFFSET
+                if bid != BlockId.AIR:
+                    return None
+                y -= 1
+            return None
+
+        return None
 
     def get_biome(self, x: int, z: int) -> BiomeId:
         return self.generator.sample_biome(x, z)
@@ -206,4 +307,4 @@ class WorldMap:
         return 16
 
     def export_deltas(self) -> dict[str, dict[str, int]]:
-        return {k: dict(v) for k, v in self.deltas.items() if v}
+        return sanitize_world_deltas(self.deltas)

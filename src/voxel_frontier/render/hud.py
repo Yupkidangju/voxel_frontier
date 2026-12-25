@@ -39,6 +39,7 @@ from voxel_frontier.data.catalog import (
 )
 from voxel_frontier.game.entities import xp_to_next_level
 from voxel_frontier.game.simulation import SimulationEngine
+from voxel_frontier.render.atlas import build_vignette_image
 from voxel_frontier.render.ui_theme import (
     ACCENT_CRAFT,
     ACCENT_DANGER,
@@ -83,6 +84,11 @@ from voxel_frontier.render.ui_theme import (
     TEXT_MUTED,
     TEXT_ON_GOLD,
     TEXT_PRIMARY,
+    VIGNETTE_BOSS_RGB,
+    VIGNETTE_CALM_RGB,
+    VIGNETTE_LOW_HP_RGB,
+    VIGNETTE_RAID_RGB,
+    VIGNETTE_WATER_RGB,
     XP_BAR,
     hex_color,
     rgba_with_alpha,
@@ -101,6 +107,7 @@ _TOAST_BG_BASE_ALPHA = 0.66
 _VOLUME_STEP = 0.25
 
 # camera.ui 깊이 정렬 상수 (작은 z 값이 앞쪽에 렌더링됨, overlay=-99)
+_Z_VIGNETTE = 0.025
 _Z_SCREEN = 0.0
 _Z_PLAY = 0.0
 _Z_MODAL = -0.10
@@ -169,6 +176,36 @@ def _safe_int_value(val: object) -> int | None:
         return int(val)
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _safe_getattr(obj: object, name: str, default: object = None) -> object:
+    """속성·프로퍼티 접근 중 예외가 발생해도 안전하게 기본값을 반환한다."""
+    if obj is None:
+        return default
+    try:
+        return getattr(obj, name, default)
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def _safe_bool(val: object, default: bool = False) -> bool:
+    """엄격한 bool 값만 수용하고 문자열·객체·수치의 진리값 오판을 차단한다."""
+    return val if isinstance(val, bool) else default
+
+
+def _safe_effective_max_hp(sim: object, player: object) -> float:
+    """sim.effective_max_hp() 호출·반환 오염 시 예외 없이 양의 유한 최대 체력을 반환한다."""
+    eff_max_fn = _safe_getattr(sim, "effective_max_hp", None)
+    raw: object = None
+    if callable(eff_max_fn):
+        try:
+            raw = eff_max_fn()
+        except Exception:  # noqa: BLE001
+            raw = _safe_getattr(player, "max_hp", 100.0)
+    else:
+        raw = _safe_getattr(player, "max_hp", 100.0)
+    val = _safe_finite_float(raw, 100.0)
+    return val if val > 0.0 else 100.0
 
 
 def _parse_canonical_chunk_key(ck: object) -> tuple[int, int] | None:
@@ -354,8 +391,31 @@ def _upgrade_delta_label(stat_delta_key: str, val: float) -> str:
     return ""
 
 
-def _clamp_vol(vol: float) -> float:
-    return max(0.0, min(1.0, round(float(vol) * 100.0) / 100.0))
+def _clamp_vol(vol: object) -> float:
+    return max(0.0, min(1.0, round(_safe_finite_float(vol, 1.0) * 100.0) / 100.0))
+
+
+def _pil_to_texture(pil_img: object, *, filtering: str | None = "bilinear") -> Texture | None:
+    """메모리 PIL 이미지를 스텁·실엔진 겸용으로 안전하게 Ursina Texture로 변환한다."""
+    if pil_img is None:
+        return None
+    try:
+        tex = Texture(pil_img)
+    except Exception:  # noqa: BLE001
+        return None
+    if filtering is not None:
+        try:
+            tex.filtering = filtering
+        except Exception:  # noqa: BLE001
+            pass
+    return tex
+
+
+def _normalize_graphics_quality(level: object) -> str:
+    """그래픽 품질 문자열을 'high' 또는 'medium'으로 정규화한다."""
+    if isinstance(level, str) and level.strip().lower() == "medium":
+        return "medium"
+    return "high"
 
 
 class HudController:
@@ -384,6 +444,7 @@ class HudController:
         on_toggle_fullscreen: Callable[[], bool | None] | None = None,
         on_toggle_fps: Callable[[], bool | None] | None = None,
         on_use_skill: Callable[[str], None] | None = None,
+        on_graphics_quality: Callable[[str], None] | None = None,
     ) -> None:
         self.on_start_menu = on_start_menu
         self.on_quit = on_quit
@@ -408,12 +469,15 @@ class HudController:
         self.on_toggle_fullscreen = on_toggle_fullscreen
         self.on_toggle_fps = on_toggle_fps
         self.on_use_skill = on_use_skill
+        self.on_graphics_quality = on_graphics_quality
 
         self._is_muted = False
         self._sfx_volume = 1.0
         self._bgm_volume = 1.0
         self._fullscreen = False
         self._fps_enabled = False
+        self._graphics_quality = "high"
+        self._graphics_quality_btn: Button | None = None
 
         self.root = Entity(parent=camera.ui)
         self.screen_root = Entity(parent=self.root, position=(0, 0, _Z_SCREEN))
@@ -441,7 +505,38 @@ class HudController:
         self._minimap_img = Image.new("RGBA", (32, 32), MINIMAP_BG_RGBA)
         self._minimap_base_img: Image.Image | None = None
         self._minimap_cache_key: tuple[object, ...] | None = None
-        self._minimap_tex = Texture(self._minimap_img)
+        self._minimap_tex = _pil_to_texture(self._minimap_img, filtering=None)
+
+        self._vignette_tex = _pil_to_texture(
+            build_vignette_image(128, rgb=(255, 255, 255)),
+            filtering="bilinear",
+        )
+        self._vignette = Entity(
+            parent=self.root,
+            model="quad",
+            texture=self._vignette_tex,
+            scale=(1.88, 1.08),
+            position=(0, 0, _Z_VIGNETTE),
+            color=color.rgba32(*VIGNETTE_CALM_RGB, 0),
+            enabled=False,
+        )
+        if hasattr(self._vignette, "setTransparency"):
+            try:
+                self._vignette.setTransparency(True)
+            except Exception:  # noqa: BLE001
+                pass
+        if hasattr(self._vignette, "setDepthWrite"):
+            try:
+                self._vignette.setDepthWrite(False)
+            except Exception:  # noqa: BLE001
+                pass
+        self._vignette_alpha = 0.0
+        self._vignette_rgb: tuple[float, float, float] = (
+            float(VIGNETTE_CALM_RGB[0]),
+            float(VIGNETTE_CALM_RGB[1]),
+            float(VIGNETTE_CALM_RGB[2]),
+        )
+        self._vignette_phase = 0.0
 
         self._hurt_flash = Entity(
             parent=self.root,
@@ -454,8 +549,15 @@ class HudController:
 
         self._build_playing_hud()
 
-    def _clear_children(self, parent: Entity) -> None:
-        for child in list(parent.children):
+    def _clear_children(self, parent: Entity | None) -> None:
+        if parent is None:
+            return
+        if parent is getattr(self, "modal_root", None):
+            self._graphics_quality_btn = None
+        children = getattr(parent, "children", None)
+        if children is None:
+            return
+        for child in list(children):
             destroy(child)
 
     def _reset_modal_flags(self) -> None:
@@ -464,15 +566,24 @@ class HudController:
         self._keybinds_open = False
 
     def _rebuild_toasts(self) -> None:
-        self._clear_children(self.toast_root)
+        toast_root = getattr(self, "toast_root", None)
+        if toast_root is None:
+            self._toast_nodes = []
+            return
+        self._clear_children(toast_root)
         self._toast_nodes = []
-        for idx, entry in enumerate(self._toast_queue):
+        toast_q = getattr(self, "_toast_queue", None)
+        if not isinstance(toast_q, list):
+            return
+        for idx, entry in enumerate(toast_q):
+            if not isinstance(entry, (list, tuple)) or len(entry) < 3:
+                continue
             text = str(entry[0])
             remaining = _safe_nonneg_finite(entry[1], 0.0)
             total_dur = max(0.05, _safe_nonneg_finite(entry[2], _TOAST_DEFAULT_DURATION))
             alpha = _toast_alpha(remaining, total_dur)
             node = Text(
-                parent=self.toast_root,
+                parent=toast_root,
                 text=text,
                 position=(0, 0.30 - idx * 0.042),
                 origin=(0, 0),
@@ -500,6 +611,112 @@ class HudController:
             self._toast_queue.pop(0)
         self._rebuild_toasts()
 
+    def _reset_vignette(self) -> None:
+        self._vignette_alpha = 0.0
+        self._vignette_phase = 0.0
+        self._vignette_rgb = (
+            float(VIGNETTE_CALM_RGB[0]),
+            float(VIGNETTE_CALM_RGB[1]),
+            float(VIGNETTE_CALM_RGB[2]),
+        )
+        vignette = getattr(self, "_vignette", None)
+        if vignette is not None:
+            vignette.color = color.rgba32(*VIGNETTE_CALM_RGB, 0)
+            vignette.enabled = False
+
+    def _update_vignette(self, sim: SimulationEngine, dt_f: float, active_boss: object | None) -> None:
+        vignette = _safe_getattr(self, "_vignette", None)
+        if vignette is None:
+            return
+        if _safe_getattr(self, "_vignette_tex", None) is None or _safe_getattr(vignette, "texture", None) is None:
+            self._vignette_alpha = 0.0
+            vignette.color = color.rgba32(*VIGNETTE_CALM_RGB, 0)
+            vignette.enabled = False
+            return
+        dt_v = min(_safe_nonneg_finite(dt_f, 0.0), 0.5)
+        phase = (_safe_nonneg_finite(_safe_getattr(self, "_vignette_phase", 0.0), 0.0) + dt_v) % (2.0 * math.tau)
+        self._vignette_phase = phase
+
+        p = _safe_getattr(sim, "player", None)
+        raw_hp = _safe_finite_float(_safe_getattr(p, "hp", None), float("nan"))
+        safe_max_hp = _safe_effective_max_hp(sim, p)
+        hp_ratio = max(0.0, min(1.0, raw_hp / safe_max_hp)) if math.isfinite(raw_hp) else 1.0
+
+        in_water = _safe_bool(_safe_getattr(p, "in_water", False))
+        submersion = max(0.0, min(1.0, _safe_finite_float(_safe_getattr(p, "swim_submersion", 0.0), 0.0)))
+        clock = _safe_getattr(sim, "clock", None)
+        raid_active = _safe_bool(_safe_getattr(clock, "raid_active", False))
+        has_boss = active_boss is not None
+
+        if hp_ratio < 0.30:
+            low_sev = max(0.0, min(1.0, (0.30 - hp_ratio) / 0.30))
+            pulse = 0.5 + 0.5 * math.sin(phase * 5.2)
+            target_alpha = 0.24 + 0.20 * low_sev + 0.10 * pulse
+            if has_boss or raid_active:
+                target_alpha = min(0.58, target_alpha + 0.04)
+            target_rgb = VIGNETTE_LOW_HP_RGB
+        elif in_water or submersion > 0.02:
+            sub_factor = max(submersion, 0.35 if in_water else 0.0)
+            shimmer = 0.03 * math.sin(phase * 2.4)
+            target_alpha = max(0.14, min(0.50, 0.18 + 0.28 * sub_factor + shimmer))
+            target_rgb = VIGNETTE_WATER_RGB
+        elif has_boss:
+            raw_phase = _safe_int_value(_safe_getattr(active_boss, "boss_phase", 1))
+            boss_phase = max(1, raw_phase) if raw_phase is not None else 1
+            target_alpha = 0.26 if boss_phase >= 2 else 0.22
+            target_rgb = VIGNETTE_BOSS_RGB
+        elif raid_active:
+            target_alpha = 0.20
+            target_rgb = VIGNETTE_RAID_RGB
+        else:
+            target_alpha = 0.0
+            target_rgb = VIGNETTE_CALM_RGB
+
+        blend = 1.0 - math.exp(-10.0 * dt_v) if dt_v > 0.0 else 0.0
+        prev_alpha = min(1.0, _safe_nonneg_finite(_safe_getattr(self, "_vignette_alpha", 0.0), 0.0))
+        prev_rgb = _safe_getattr(self, "_vignette_rgb", None)
+        valid_prev_rgb: tuple[float, float, float] | None = None
+        if isinstance(prev_rgb, (tuple, list)) and len(prev_rgb) == 3:
+            c0 = _safe_finite_float(prev_rgb[0], float("nan"))
+            c1 = _safe_finite_float(prev_rgb[1], float("nan"))
+            c2 = _safe_finite_float(prev_rgb[2], float("nan"))
+            if math.isfinite(c0) and math.isfinite(c1) and math.isfinite(c2):
+                valid_prev_rgb = (
+                    max(0.0, min(255.0, c0)),
+                    max(0.0, min(255.0, c1)),
+                    max(0.0, min(255.0, c2)),
+                )
+        if valid_prev_rgb is None or (prev_alpha < 0.005 and target_alpha > 0.0):
+            cur_rgb = (float(target_rgb[0]), float(target_rgb[1]), float(target_rgb[2]))
+        else:
+            cur_rgb = (
+                max(0.0, min(255.0, valid_prev_rgb[0] + (float(target_rgb[0]) - valid_prev_rgb[0]) * blend)),
+                max(0.0, min(255.0, valid_prev_rgb[1] + (float(target_rgb[1]) - valid_prev_rgb[1]) * blend)),
+                max(0.0, min(255.0, valid_prev_rgb[2] + (float(target_rgb[2]) - valid_prev_rgb[2]) * blend)),
+            )
+
+        cur_alpha = prev_alpha + (target_alpha - prev_alpha) * blend
+        if cur_alpha < 0.004 and target_alpha <= 0.0:
+            cur_alpha = 0.0
+        cur_alpha = max(0.0, min(1.0, cur_alpha))
+        self._vignette_alpha = cur_alpha
+        self._vignette_rgb = cur_rgb
+
+        alpha_32 = int(max(0, min(255, round(cur_alpha * 255.0))))
+        r_i = int(max(0, min(255, round(cur_rgb[0]))))
+        g_i = int(max(0, min(255, round(cur_rgb[1]))))
+        b_i = int(max(0, min(255, round(cur_rgb[2]))))
+        vignette.color = color.rgba32(r_i, g_i, b_i, alpha_32)
+        vignette.enabled = alpha_32 > 0
+
+    def reset_screen_fx(self) -> None:
+        """부활·월드 전환 시 피격 플래시와 화면 가장자리 비네트를 즉시 초기화한다."""
+        self._hurt_flash_timer = 0.0
+        hurt_flash = getattr(self, "_hurt_flash", None)
+        if hurt_flash is not None:
+            hurt_flash.color = color.rgba32(*HURT_FLASH_RGB, 0)
+        self._reset_vignette()
+
     def clear_transient_state(self) -> None:
         """타이틀 복귀 등 화면 전환 시 일시적 UI 상태와 모달·토스트를 초기화한다."""
         self._confirm_delete_slot = None
@@ -509,12 +726,18 @@ class HudController:
         self._waypoint_page = 0
         self._craft_page = 0
         self._craft_category = "all"
-        self._toast_queue.clear()
+        self._graphics_quality_btn = None
+        toast_q = getattr(self, "_toast_queue", None)
+        if isinstance(toast_q, list):
+            toast_q.clear()
         self._toast_nodes = []
-        self._clear_children(self.toast_root)
-        self._clear_children(self.modal_root)
-        self._hurt_flash_timer = 0.0
-        self._hurt_flash.color = color.rgba32(*HURT_FLASH_RGB, 0)
+        toast_root = getattr(self, "toast_root", None)
+        if toast_root is not None:
+            self._clear_children(toast_root)
+        modal_root = getattr(self, "modal_root", None)
+        if modal_root is not None:
+            self._clear_children(modal_root)
+        self.reset_screen_fx()
         self._minimap_timer = 0.0
         self._minimap_cache_key = None
         self._minimap_base_img = None
@@ -846,15 +1069,21 @@ class HudController:
     def show_title(self) -> None:
         self._confirm_delete_slot = None
         self._reset_modal_flags()
-        self.play_root.enabled = False
-        self._clear_children(self.modal_root)
-        self._clear_children(self.screen_root)
+        self._reset_vignette()
+        play_root = getattr(self, "play_root", None)
+        if play_root is not None:
+            play_root.enabled = False
+        self._clear_children(getattr(self, "modal_root", None))
+        screen_root = getattr(self, "screen_root", None)
+        self._clear_children(screen_root)
+        if screen_root is None:
+            return
 
-        _make_panel(self.screen_root, (0.64, 0.50), (0, 0.02))
-        Text(parent=self.screen_root, text=tr("game.title"), position=(0, 0.16), origin=(0, 0), scale=2.2, color=BORDER_GOLD)
-        Text(parent=self.screen_root, text=tr("game.subtitle"), position=(0, 0.07), origin=(0, 0), scale=0.95, color=TEXT_MUTED)
-        Button(parent=self.screen_root, text=tr("btn.start"), scale=(0.30, 0.075), position=(0, -0.05), color=ACCENT_CRAFT, text_color=TEXT_PRIMARY, on_click=self.on_start_menu)
-        Button(parent=self.screen_root, text=tr("btn.quit"), scale=(0.30, 0.07), position=(0, -0.145), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, on_click=self.on_quit)
+        _make_panel(screen_root, (0.64, 0.50), (0, 0.02))
+        Text(parent=screen_root, text=tr("game.title"), position=(0, 0.16), origin=(0, 0), scale=2.2, color=BORDER_GOLD)
+        Text(parent=screen_root, text=tr("game.subtitle"), position=(0, 0.07), origin=(0, 0), scale=0.95, color=TEXT_MUTED)
+        Button(parent=screen_root, text=tr("btn.start"), scale=(0.30, 0.075), position=(0, -0.05), color=ACCENT_CRAFT, text_color=TEXT_PRIMARY, on_click=getattr(self, "on_start_menu", None))
+        Button(parent=screen_root, text=tr("btn.quit"), scale=(0.30, 0.07), position=(0, -0.145), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, on_click=getattr(self, "on_quit", None))
 
     def show_world_select(self, slots: list[WorldMeta]) -> None:
         self._reset_modal_flags()
@@ -1013,19 +1242,24 @@ class HudController:
     def show_playing(self) -> None:
         self._confirm_delete_slot = None
         self._reset_modal_flags()
-        self._clear_children(self.screen_root)
-        self._clear_children(self.modal_root)
-        self.play_root.enabled = True
+        self._clear_children(getattr(self, "screen_root", None))
+        self._clear_children(getattr(self, "modal_root", None))
+        play_root = getattr(self, "play_root", None)
+        if play_root is not None:
+            play_root.enabled = True
 
     def _show_keybinds_overlay(self) -> None:
         self._reset_modal_flags()
         self._keybinds_open = True
-        self._clear_children(self.modal_root)
-        _make_panel(self.modal_root, (0.74, 0.54), (0, 0.02))
-        Text(parent=self.modal_root, text=tr("label.keybinds_title"), position=(0, 0.22), origin=(0, 0), scale=1.25, color=BORDER_GOLD)
-        Text(parent=self.modal_root, text=tr("label.keybinds_body"), position=(0, 0.03), origin=(0, 0), scale=0.78, color=TEXT_PRIMARY)
+        modal_root = getattr(self, "modal_root", None)
+        if modal_root is None:
+            return
+        self._clear_children(modal_root)
+        _make_panel(modal_root, (0.74, 0.54), (0, 0.02))
+        Text(parent=modal_root, text=tr("label.keybinds_title"), position=(0, 0.22), origin=(0, 0), scale=1.25, color=BORDER_GOLD)
+        Text(parent=modal_root, text=tr("label.keybinds_body"), position=(0, 0.03), origin=(0, 0), scale=0.78, color=TEXT_PRIMARY)
         Button(
-            parent=self.modal_root,
+            parent=modal_root,
             text=tr("btn.back"),
             scale=(0.22, 0.060),
             position=(0, -0.175),
@@ -1034,27 +1268,55 @@ class HudController:
             on_click=self.show_paused,
         )
 
+    def _graphics_quality_button_text(self) -> str:
+        q = _normalize_graphics_quality(getattr(self, "_graphics_quality", "high"))
+        lvl_label = tr("label.graphics_medium") if q == "medium" else tr("label.graphics_high")
+        return tr("btn.graphics_quality", level=lvl_label)
+
+    def set_graphics_quality_label(self, level: str) -> None:
+        """그래픽 품질 상태와 열려 있는 일시정지 버튼 라벨을 동기화한다."""
+        self._graphics_quality = _normalize_graphics_quality(level)
+        btn = getattr(self, "_graphics_quality_btn", None)
+        if btn is not None and not getattr(btn, "destroyed", False):
+            btn.text = self._graphics_quality_button_text()
+
     def show_paused(self) -> None:
         self._reset_modal_flags()
-        self._clear_children(self.modal_root)
-        _make_panel(self.modal_root, (0.50, 0.68), (0, 0.02))
-        Text(parent=self.modal_root, text=tr("label.paused"), position=(0, 0.295), origin=(0, 0), scale=1.45, color=BORDER_GOLD)
-        Button(parent=self.modal_root, text=tr("btn.resume"), scale=(0.34, 0.056), position=(0, 0.205), color=ACCENT_CRAFT, text_color=TEXT_PRIMARY, on_click=self.on_resume)
-        Button(parent=self.modal_root, text=tr("btn.save_now"), scale=(0.34, 0.056), position=(0, 0.140), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, on_click=self.on_save_now)
+        modal_root = getattr(self, "modal_root", None)
+        if modal_root is None:
+            return
+        self._clear_children(modal_root)
+        is_muted = _safe_bool(getattr(self, "_is_muted", False))
+        sfx_vol = _clamp_vol(getattr(self, "_sfx_volume", 1.0))
+        bgm_vol = _clamp_vol(getattr(self, "_bgm_volume", 1.0))
+        fullscreen = _safe_bool(getattr(self, "_fullscreen", False))
+        fps_enabled = _safe_bool(getattr(self, "_fps_enabled", False))
+        self._is_muted = is_muted
+        self._sfx_volume = sfx_vol
+        self._bgm_volume = bgm_vol
+        self._fullscreen = fullscreen
+        self._fps_enabled = fps_enabled
+
+        _make_panel(modal_root, (0.50, 0.74), (0, 0.02))
+        Text(parent=modal_root, text=tr("label.paused"), position=(0, 0.325), origin=(0, 0), scale=1.42, color=BORDER_GOLD)
+        Button(parent=modal_root, text=tr("btn.resume"), scale=(0.34, 0.052), position=(0, 0.240), color=ACCENT_CRAFT, text_color=TEXT_PRIMARY, on_click=getattr(self, "on_resume", None))
+        Button(parent=modal_root, text=tr("btn.save_now"), scale=(0.34, 0.052), position=(0, 0.180), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, on_click=getattr(self, "on_save_now", None))
 
         def _toggle_mute() -> None:
-            if self.on_toggle_mute is not None:
-                res = self.on_toggle_mute()
-                self._is_muted = bool(res) if isinstance(res, bool) else (not self._is_muted)
+            cur_muted = _safe_bool(getattr(self, "_is_muted", False))
+            cb = getattr(self, "on_toggle_mute", None)
+            if callable(cb):
+                res = cb()
+                self._is_muted = res if isinstance(res, bool) else (not cur_muted)
             else:
-                self._is_muted = not self._is_muted
+                self._is_muted = not cur_muted
             self.show_paused()
 
         Button(
-            parent=self.modal_root,
-            text=tr("btn.mute_on") if self._is_muted else tr("btn.mute_off"),
-            scale=(0.34, 0.054),
-            position=(0, 0.078),
+            parent=modal_root,
+            text=tr("btn.mute_on") if is_muted else tr("btn.mute_off"),
+            scale=(0.34, 0.050),
+            position=(0, 0.120),
             color=BTN_DEFAULT,
             text_color=TEXT_PRIMARY,
             on_click=_toggle_mute,
@@ -1062,80 +1324,114 @@ class HudController:
 
         # 효과음 / 배경음 볼륨 조절 (25% 단위)
         def _adj_sfx(delta: float) -> None:
-            self._sfx_volume = _clamp_vol(self._sfx_volume + delta)
-            if self.on_sfx_volume is not None:
-                self.on_sfx_volume(self._sfx_volume)
+            self._sfx_volume = _clamp_vol(_clamp_vol(getattr(self, "_sfx_volume", 1.0)) + delta)
+            cb = getattr(self, "on_sfx_volume", None)
+            if callable(cb):
+                cb(self._sfx_volume)
             self.show_paused()
 
         def _adj_bgm(delta: float) -> None:
-            self._bgm_volume = _clamp_vol(self._bgm_volume + delta)
-            if self.on_bgm_volume is not None:
-                self.on_bgm_volume(self._bgm_volume)
+            self._bgm_volume = _clamp_vol(_clamp_vol(getattr(self, "_bgm_volume", 1.0)) + delta)
+            cb = getattr(self, "on_bgm_volume", None)
+            if callable(cb):
+                cb(self._bgm_volume)
             self.show_paused()
 
-        Button(parent=self.modal_root, text="-", scale=(0.06, 0.048), position=(-0.14, 0.015), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, on_click=lambda: _adj_sfx(-_VOLUME_STEP))
-        Text(parent=self.modal_root, text=tr("label.sfx_volume", pct=int(round(self._sfx_volume * 100))), position=(0, 0.015), origin=(0, 0), scale=0.78, color=TEXT_PRIMARY)
-        Button(parent=self.modal_root, text="+", scale=(0.06, 0.048), position=(0.14, 0.015), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, on_click=lambda: _adj_sfx(_VOLUME_STEP))
+        Button(parent=modal_root, text="-", scale=(0.06, 0.046), position=(-0.14, 0.062), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, on_click=lambda: _adj_sfx(-_VOLUME_STEP))
+        Text(parent=modal_root, text=tr("label.sfx_volume", pct=int(round(sfx_vol * 100))), position=(0, 0.062), origin=(0, 0), scale=0.78, color=TEXT_PRIMARY)
+        Button(parent=modal_root, text="+", scale=(0.06, 0.046), position=(0.14, 0.062), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, on_click=lambda: _adj_sfx(_VOLUME_STEP))
 
-        Button(parent=self.modal_root, text="-", scale=(0.06, 0.048), position=(-0.14, -0.042), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, on_click=lambda: _adj_bgm(-_VOLUME_STEP))
-        Text(parent=self.modal_root, text=tr("label.bgm_volume", pct=int(round(self._bgm_volume * 100))), position=(0, -0.042), origin=(0, 0), scale=0.78, color=TEXT_PRIMARY)
-        Button(parent=self.modal_root, text="+", scale=(0.06, 0.048), position=(0.14, -0.042), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, on_click=lambda: _adj_bgm(_VOLUME_STEP))
+        Button(parent=modal_root, text="-", scale=(0.06, 0.046), position=(-0.14, 0.008), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, on_click=lambda: _adj_bgm(-_VOLUME_STEP))
+        Text(parent=modal_root, text=tr("label.bgm_volume", pct=int(round(bgm_vol * 100))), position=(0, 0.008), origin=(0, 0), scale=0.78, color=TEXT_PRIMARY)
+        Button(parent=modal_root, text="+", scale=(0.06, 0.046), position=(0.14, 0.008), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, on_click=lambda: _adj_bgm(_VOLUME_STEP))
+
+        def _toggle_quality() -> None:
+            cur = _normalize_graphics_quality(getattr(self, "_graphics_quality", "high"))
+            nxt = "medium" if cur == "high" else "high"
+            self._graphics_quality = nxt
+            cb = getattr(self, "on_graphics_quality", None)
+            if callable(cb):
+                try:
+                    res = cb(nxt)
+                except Exception:  # noqa: BLE001
+                    res = None
+                if isinstance(res, str) and res.strip().lower() in ("high", "medium"):
+                    self._graphics_quality = res.strip().lower()
+            self.show_paused()
+
+        self._graphics_quality_btn = Button(
+            parent=modal_root,
+            text=self._graphics_quality_button_text(),
+            scale=(0.34, 0.048),
+            position=(0, -0.050),
+            color=BTN_DEFAULT,
+            text_color=TEXT_PRIMARY,
+            on_click=_toggle_quality,
+        )
 
         def _toggle_fs() -> None:
-            if self.on_toggle_fullscreen is not None:
-                res = self.on_toggle_fullscreen()
-                self._fullscreen = bool(res) if isinstance(res, bool) else (not self._fullscreen)
+            cur_fs = _safe_bool(getattr(self, "_fullscreen", False))
+            cb = getattr(self, "on_toggle_fullscreen", None)
+            if callable(cb):
+                res = cb()
+                self._fullscreen = res if isinstance(res, bool) else (not cur_fs)
             else:
-                self._fullscreen = not self._fullscreen
+                self._fullscreen = not cur_fs
             self.show_paused()
 
         def _toggle_fps() -> None:
-            if self.on_toggle_fps is not None:
-                res = self.on_toggle_fps()
-                self._fps_enabled = bool(res) if isinstance(res, bool) else (not self._fps_enabled)
+            cur_fps = _safe_bool(getattr(self, "_fps_enabled", False))
+            cb = getattr(self, "on_toggle_fps", None)
+            if callable(cb):
+                res = cb()
+                self._fps_enabled = res if isinstance(res, bool) else (not cur_fps)
             else:
-                self._fps_enabled = not self._fps_enabled
+                self._fps_enabled = not cur_fps
             self.show_paused()
 
         Button(
-            parent=self.modal_root,
-            text=tr("btn.fullscreen_on") if self._fullscreen else tr("btn.fullscreen_off"),
-            scale=(0.34, 0.050),
-            position=(0, -0.102),
+            parent=modal_root,
+            text=tr("btn.fullscreen_on") if fullscreen else tr("btn.fullscreen_off"),
+            scale=(0.34, 0.048),
+            position=(0, -0.106),
             color=BTN_DEFAULT,
             text_color=TEXT_PRIMARY,
             on_click=_toggle_fs,
         )
         Button(
-            parent=self.modal_root,
-            text=tr("btn.fps_on") if self._fps_enabled else tr("btn.fps_off"),
-            scale=(0.34, 0.050),
-            position=(0, -0.158),
+            parent=modal_root,
+            text=tr("btn.fps_on") if fps_enabled else tr("btn.fps_off"),
+            scale=(0.34, 0.048),
+            position=(0, -0.162),
             color=BTN_DEFAULT,
             text_color=TEXT_PRIMARY,
             on_click=_toggle_fps,
         )
         Button(
-            parent=self.modal_root,
+            parent=modal_root,
             text=tr("btn.keybinds"),
-            scale=(0.34, 0.050),
-            position=(0, -0.214),
+            scale=(0.34, 0.048),
+            position=(0, -0.218),
             color=BTN_DEFAULT,
             text_color=TEXT_PRIMARY,
             on_click=self._show_keybinds_overlay,
         )
-        Button(parent=self.modal_root, text=tr("btn.to_title"), scale=(0.34, 0.052), position=(0, -0.274), color=ACCENT_DANGER, text_color=TEXT_PRIMARY, on_click=self.on_to_title)
+        Button(parent=modal_root, text=tr("btn.to_title"), scale=(0.34, 0.052), position=(0, -0.280), color=ACCENT_DANGER, text_color=TEXT_PRIMARY, on_click=getattr(self, "on_to_title", None))
 
     def show_dead(self, sim: SimulationEngine) -> None:
         self._last_sim = sim
         self._reset_modal_flags()
-        self._clear_children(self.modal_root)
-        Entity(parent=self.modal_root, model="quad", scale=(2.0, 1.2), position=(0, 0, 0.03), color=BG_DEAD_OVERLAY)
-        _make_panel(self.modal_root, (0.68, 0.36), (0, 0.02), border=ACCENT_DANGER)
-        Text(parent=self.modal_root, text=tr("label.dead_title"), position=(0, 0.12), origin=(0, 0), scale=1.6, color=HP_BAR)
-        if sim.gravestones:
-            latest = sim.gravestones[-1]
-            gpos = _extract_valid_pos(getattr(latest, "pos", None))
+        modal_root = getattr(self, "modal_root", None)
+        if modal_root is None:
+            return
+        self._clear_children(modal_root)
+        Entity(parent=modal_root, model="quad", scale=(2.0, 1.2), position=(0, 0, 0.03), color=BG_DEAD_OVERLAY)
+        _make_panel(modal_root, (0.68, 0.36), (0, 0.02), border=ACCENT_DANGER)
+        Text(parent=modal_root, text=tr("label.dead_title"), position=(0, 0.12), origin=(0, 0), scale=1.6, color=HP_BAR)
+        gravestones = _safe_getattr(sim, "gravestones", None)
+        if isinstance(gravestones, (list, tuple)) and gravestones:
+            latest = gravestones[-1]
+            gpos = _extract_valid_pos(_safe_getattr(latest, "pos", None))
             if gpos is not None:
                 gx, gz = int(gpos[0]), int(gpos[2])
                 desc_txt = tr("label.dead_desc", x=gx, z=gz)
@@ -1143,8 +1439,8 @@ class HudController:
                 desc_txt = tr("label.dead_no_gravestone")
         else:
             desc_txt = tr("label.dead_no_gravestone")
-        Text(parent=self.modal_root, text=desc_txt, position=(0, 0.02), origin=(0, 0), scale=0.72, color=TEXT_PRIMARY)
-        Button(parent=self.modal_root, text=tr("btn.respawn"), scale=(0.26, 0.068), position=(0, -0.09), color=ACCENT_CRAFT, text_color=TEXT_PRIMARY, on_click=self.on_respawn)
+        Text(parent=modal_root, text=desc_txt, position=(0, 0.02), origin=(0, 0), scale=0.72, color=TEXT_PRIMARY)
+        Button(parent=modal_root, text=tr("btn.respawn"), scale=(0.26, 0.068), position=(0, -0.09), color=ACCENT_CRAFT, text_color=TEXT_PRIMARY, on_click=getattr(self, "on_respawn", None))
 
     def _render_item_tooltip(self, item_id: str | None) -> None:
         _make_panel(self.modal_root, (0.62, 0.118), (0.35, -0.275), bg=BG_TOOLTIP, border=BORDER_PANEL, nested=True)
@@ -1580,16 +1876,18 @@ class HudController:
         dt_f = _safe_nonneg_finite(dt, 0.0)
 
         # 토스트 큐 타이머 갱신 및 알파 페이드 아웃
-        if self._toast_queue:
+        toast_q = _safe_getattr(self, "_toast_queue", None)
+        toast_nodes = _safe_getattr(self, "_toast_nodes", None)
+        if not isinstance(toast_nodes, list):
+            toast_nodes = []
+        if isinstance(toast_q, list) and toast_q:
             expired = False
-            for idx, entry in enumerate(self._toast_queue):
-                try:
-                    rem_prev = float(entry[1])
-                    total_prev = float(entry[2])
-                except (TypeError, ValueError, OverflowError):
-                    entry[1] = 0.0
+            for idx, entry in enumerate(toast_q):
+                if not isinstance(entry, list) or len(entry) < 3:
                     expired = True
                     continue
+                rem_prev = _safe_finite_float(entry[1], float("nan"))
+                total_prev = _safe_finite_float(entry[2], float("nan"))
                 if not math.isfinite(rem_prev) or not math.isfinite(total_prev):
                     entry[1] = 0.0
                     expired = True
@@ -1599,44 +1897,70 @@ class HudController:
                 total_dur = max(0.05, total_prev)
                 if remaining <= 0.0:
                     expired = True
-                elif idx < len(self._toast_nodes):
-                    _apply_toast_alpha(self._toast_nodes[idx], _toast_alpha(remaining, total_dur))
+                elif idx < len(toast_nodes):
+                    _apply_toast_alpha(toast_nodes[idx], _toast_alpha(remaining, total_dur))
             if expired:
                 kept: list[list[object]] = []
-                for entry in self._toast_queue:
-                    try:
-                        rem_val = float(entry[1])
-                    except (TypeError, ValueError, OverflowError):
+                for entry in toast_q:
+                    if not isinstance(entry, list) or len(entry) < 3:
                         continue
+                    rem_val = _safe_finite_float(entry[1], float("nan"))
                     if math.isfinite(rem_val) and rem_val > 0.0:
                         kept.append(entry)
                 self._toast_queue = kept
                 self._rebuild_toasts()
 
-        if not math.isfinite(self._hurt_flash_timer) or self._hurt_flash_timer <= 0.0:
+        hurt_timer = _safe_finite_float(_safe_getattr(self, "_hurt_flash_timer", 0.0), 0.0)
+        hurt_flash = _safe_getattr(self, "_hurt_flash", None)
+        if hurt_timer <= 0.0:
             self._hurt_flash_timer = 0.0
-            self._hurt_flash.color = color.rgba32(*HURT_FLASH_RGB, 0)
+            if hurt_flash is not None:
+                hurt_flash.color = color.rgba32(*HURT_FLASH_RGB, 0)
         else:
-            self._hurt_flash_timer = max(0.0, self._hurt_flash_timer - dt_f)
+            self._hurt_flash_timer = max(0.0, hurt_timer - dt_f)
             ratio = max(0.0, min(1.0, self._hurt_flash_timer / 0.25))
             alpha_32 = max(0, min(255, int(115 * ratio)))
-            self._hurt_flash.color = color.rgba32(*HURT_FLASH_RGB, alpha_32)
+            if hurt_flash is not None:
+                hurt_flash.color = color.rgba32(*HURT_FLASH_RGB, alpha_32)
 
-        if sim.mode != GameMode.PLAYING:
+        if sim is None or _safe_getattr(sim, "mode", None) != GameMode.PLAYING:
             return
 
-        p = sim.player
-        self._lv_txt.text = tr("label.level", lv=p.level)
+        p = _safe_getattr(sim, "player", None)
+        if p is None:
+            return
+
+        # 비유한/초대형/bool/문자열/결측 좌표는 거리 계산(simulation.py) 진입 전 차단해 오류 방지
+        player_pos = _extract_valid_pos(_safe_getattr(p, "pos", None))
+        pos_valid = player_pos is not None
+
+        active_boss = None
+        if pos_valid:
+            ab_fn = _safe_getattr(sim, "active_boss", None)
+            if callable(ab_fn):
+                try:
+                    active_boss = ab_fn()
+                except Exception:  # noqa: BLE001
+                    active_boss = None
+
+        if _safe_getattr(self, "_lv_txt", None) is None:
+            if _safe_getattr(self, "_vignette", None) is not None:
+                self._update_vignette(sim, dt_f, active_boss)
+            return
+
+        raw_lv = _safe_int_value(_safe_getattr(p, "level", 1))
+        safe_lv = max(1, raw_lv) if raw_lv is not None else 1
+        self._lv_txt.text = tr("label.level", lv=safe_lv)
         eq_def = sim.effective_armor_defense()
         w_atk, _, _, _, _ = sim.effective_weapon()
-        atk_timer = _safe_nonneg_finite(p.buff_attack_timer, 0.0)
-        spd_timer = _safe_nonneg_finite(p.buff_speed_timer, 0.0)
-        raw_atk_mult = _safe_finite_float(p.buff_attack_mult, 1.0)
+        atk_timer = _safe_nonneg_finite(_safe_getattr(p, "buff_attack_timer", 0.0), 0.0)
+        spd_timer = _safe_nonneg_finite(_safe_getattr(p, "buff_speed_timer", 0.0), 0.0)
+        raw_atk_mult = _safe_finite_float(_safe_getattr(p, "buff_attack_mult", 1.0), 1.0)
         atk_mult_valid = raw_atk_mult if raw_atk_mult > 0.0 else 1.0
-        raw_spd_mult = _safe_finite_float(p.buff_speed_mult, 1.0)
+        raw_spd_mult = _safe_finite_float(_safe_getattr(p, "buff_speed_mult", 1.0), 1.0)
         spd_mult_valid = raw_spd_mult if raw_spd_mult > 0.0 else 1.0
 
-        base_plus_w = p.base_attack + w_atk
+        base_plus_w = _safe_finite_float(_safe_getattr(p, "base_attack", 0.0), 0.0) + _safe_finite_float(w_atk, 0.0)
         atk_mult = atk_mult_valid if atk_timer > 0.0 else 1.0
         has_atk_buff = atk_timer > 0.0
         try:
@@ -1690,51 +2014,70 @@ class HudController:
             _set_bg_text(self._buff_spd_txt, "")
 
         # 채굴 진행 게이지
-        if p.mining_target is not None and p.mining_needed > 0.0:
+        mining_needed = _safe_finite_float(_safe_getattr(p, "mining_needed", 0.0), 0.0)
+        mining_progress = _safe_nonneg_finite(_safe_getattr(p, "mining_progress", 0.0), 0.0)
+        if _safe_getattr(p, "mining_target", None) is not None and mining_needed > 0.0:
             self._mine_root.enabled = True
-            self._mine_fill.scale_x = 0.24 * max(0.0, min(1.0, p.mining_progress / p.mining_needed))
+            self._mine_fill.scale_x = 0.24 * max(0.0, min(1.0, mining_progress / mining_needed))
         else:
             self._mine_root.enabled = False
 
-        # 비유한/초대형/bool/문자열/결측 좌표는 거리 계산(simulation.py) 진입 전 차단해 오류 방지
-        player_pos = _extract_valid_pos(getattr(p, "pos", None))
-        pos_valid = player_pos is not None
-
         # 상단 중앙 보스 HP 바 (SimulationEngine 단일 쿼리 사용)
-        active_boss = sim.active_boss() if pos_valid else None
-        bdef = ENEMIES.get(active_boss.enemy_id) if active_boss is not None else None
+        boss_eid = _safe_getattr(active_boss, "enemy_id", None)
+        bdef = ENEMIES.get(boss_eid) if isinstance(boss_eid, str) else None
         if active_boss is not None and bdef is not None:
+            boss_hp = _safe_nonneg_finite(_safe_getattr(active_boss, "hp", 0.0), 0.0)
+            raw_boss_max = _safe_finite_float(_safe_getattr(active_boss, "max_hp", 1.0), 1.0)
+            boss_max_hp = raw_boss_max if raw_boss_max > 0.0 else 1.0
+            raw_bphase = _safe_int_value(_safe_getattr(active_boss, "boss_phase", 1))
+            boss_phase = max(1, min(99, raw_bphase)) if raw_bphase is not None else 1
             self._boss_root.enabled = True
-            self._boss_name_txt.text = f"{tr(bdef.name_key)} [P{active_boss.boss_phase}]  {int(active_boss.hp)}/{int(active_boss.max_hp)}"
-            self._boss_hp_fill.scale_x = 0.52 * max(0.0, min(1.0, active_boss.hp / max(1.0, active_boss.max_hp)))
-            self._boss_hp_fill.color = BOSS_BAR_P2 if active_boss.boss_phase >= 2 else BOSS_BAR_P1
+            self._boss_name_txt.text = f"{tr(bdef.name_key)} [P{boss_phase}]  {int(boss_hp)}/{int(boss_max_hp)}"
+            self._boss_hp_fill.scale_x = 0.52 * max(0.0, min(1.0, boss_hp / max(1.0, boss_max_hp)))
+            self._boss_hp_fill.color = BOSS_BAR_P2 if boss_phase >= 2 else BOSS_BAR_P1
         else:
             self._boss_root.enabled = False
 
+        # 화면 가장자리 방사형 비네트 갱신 (저체력·수중·보스·습격)
+        self._update_vignette(sim, dt_f, active_boss)
+
         # 야간 습격 지속 배너 (남은 적 수 + 무피격 여부)
-        if sim.clock.raid_active:
-            remaining = sum(
-                1
-                for m in sim.monsters
-                if m.is_raider and (edef := ENEMIES.get(m.enemy_id)) is not None and not edef.is_boss
-            )
-            state_txt = tr("label.raid_flawless") if sim.clock.raid_damage_taken == 0.0 else tr("label.raid_damaged")
+        clock = _safe_getattr(sim, "clock", None)
+        raid_active = _safe_bool(_safe_getattr(clock, "raid_active", False))
+        if raid_active:
+            monsters = _safe_getattr(sim, "monsters", None)
+            if isinstance(monsters, (list, tuple, set, frozenset)):
+                remaining = 0
+                for m in monsters:
+                    if not _safe_bool(_safe_getattr(m, "is_raider", False)):
+                        continue
+                    meid = _safe_getattr(m, "enemy_id", None)
+                    edef = ENEMIES.get(meid) if isinstance(meid, str) else None
+                    if edef is not None and not edef.is_boss:
+                        remaining += 1
+            else:
+                remaining = 0
+            raid_dmg = _safe_nonneg_finite(_safe_getattr(clock, "raid_damage_taken", 0.0), 0.0)
+            state_txt = tr("label.raid_flawless") if raid_dmg == 0.0 else tr("label.raid_damaged")
             self._raid_root.enabled = True
             self._raid_txt.text = tr("label.raid_banner", count=remaining, state=state_txt)
         else:
             self._raid_root.enabled = False
 
         # 낚시 / 탈것 상태 배지
-        if sim.fishing.active:
+        fishing = _safe_getattr(sim, "fishing", None)
+        vehicles = _safe_getattr(sim, "vehicles", None)
+        riding_vid = _safe_getattr(p, "riding_vehicle_id", None)
+        if _safe_bool(_safe_getattr(fishing, "active", False)):
             self._status_badge.enabled = True
-            if sim.fishing.phase == "bite":
+            if _safe_getattr(fishing, "phase", None) == "bite":
                 _set_bg_text(self._status_badge, tr("label.fishing_bite"))
                 self._status_badge.color = BORDER_GOLD
             else:
                 _set_bg_text(self._status_badge, tr("label.fishing_wait"))
                 self._status_badge.color = XP_BAR
-        elif p.riding_vehicle_id is not None and p.riding_vehicle_id in sim.vehicles:
-            veh = sim.vehicles[p.riding_vehicle_id]
+        elif isinstance(riding_vid, str) and isinstance(vehicles, dict) and riding_vid in vehicles:
+            veh = vehicles[riding_vid]
             self._status_badge.enabled = True
             _set_bg_text(self._status_badge, tr(f"label.riding_{veh.kind}"))
             self._status_badge.color = STAMINA_BAR
@@ -1743,41 +2086,81 @@ class HudController:
             _set_bg_text(self._status_badge, "")
 
         # 컨텍스트 [F] 상호작용 프롬프트
-        prompt = sim.nearest_interactable() if pos_valid else None
+        prompt = None
+        if pos_valid:
+            ni_fn = _safe_getattr(sim, "nearest_interactable", None)
+            if callable(ni_fn):
+                try:
+                    prompt = ni_fn()
+                except Exception:  # noqa: BLE001
+                    prompt = None
         if prompt is not None:
             self._interact_txt.enabled = True
-            _set_bg_text(self._interact_txt, tr("label.interact_prompt", hotkey=prompt.action_key, label=prompt.label))
+            if getattr(prompt, "target_kind", None) == "vehicle":
+                prompt_text = tr("label.interact_prompt_vehicle", hotkey=prompt.action_key, label=prompt.label)
+            else:
+                prompt_text = tr("label.interact_prompt", hotkey=prompt.action_key, label=prompt.label)
+            _set_bg_text(self._interact_txt, prompt_text)
         else:
             self._interact_txt.enabled = False
             _set_bg_text(self._interact_txt, "")
 
         # 체력(증표 제단 가호 포함 effective_max_hp), 스태미나, 허기, 경험치
-        max_hp = sim.effective_max_hp()
-        self._hp_fill.scale_x = 0.20 * max(0.0, min(1.0, p.hp / max(1.0, max_hp)))
-        self._hp_txt.text = f"{tr('label.hp')} {int(p.hp)}/{int(max_hp)}"
-        self._st_fill.scale_x = 0.20 * max(0.0, min(1.0, p.stamina / max(1.0, p.max_stamina)))
-        self._st_txt.text = f"{tr('label.stamina')} {int(p.stamina)}"
-        self._hg_fill.scale_x = 0.20 * max(0.0, min(1.0, p.hunger / max(1.0, p.max_hunger)))
-        self._hg_txt.text = f"{tr('label.hunger')} {int(p.hunger)}"
-        req_xp = xp_to_next_level(p.level)
-        self._xp_fill.scale_x = 0.20 * max(0.0, min(1.0, p.xp / max(1, req_xp)))
-        self._xp_txt.text = f"XP {p.xp}/{req_xp}"
+        max_hp = _safe_effective_max_hp(sim, p)
+        raw_hp = _safe_finite_float(_safe_getattr(p, "hp", None), float("nan"))
+        cur_hp = max(0.0, raw_hp) if math.isfinite(raw_hp) else max_hp
+        self._hp_fill.scale_x = 0.20 * max(0.0, min(1.0, cur_hp / max(1.0, max_hp)))
+        self._hp_txt.text = f"{tr('label.hp')} {int(cur_hp)}/{int(max_hp)}"
 
-        phase_str = tr(f"phase.{sim.clock.phase.value}")
-        self._day_txt.text = tr("label.day_phase", day=sim.clock.day_number, phase=phase_str)
+        raw_max_st = _safe_finite_float(_safe_getattr(p, "max_stamina", 100.0), 100.0)
+        max_st = raw_max_st if raw_max_st > 0.0 else 100.0
+        cur_st = _safe_nonneg_finite(_safe_getattr(p, "stamina", 0.0), 0.0)
+        self._st_fill.scale_x = 0.20 * max(0.0, min(1.0, cur_st / max(1.0, max_st)))
+        self._st_txt.text = f"{tr('label.stamina')} {int(cur_st)}"
+
+        raw_max_hg = _safe_finite_float(_safe_getattr(p, "max_hunger", 100.0), 100.0)
+        max_hg = raw_max_hg if raw_max_hg > 0.0 else 100.0
+        cur_hg = _safe_nonneg_finite(_safe_getattr(p, "hunger", 0.0), 0.0)
+        self._hg_fill.scale_x = 0.20 * max(0.0, min(1.0, cur_hg / max(1.0, max_hg)))
+        self._hg_txt.text = f"{tr('label.hunger')} {int(cur_hg)}"
+
+        req_xp = max(1, xp_to_next_level(safe_lv))
+        raw_xp = _safe_int_value(_safe_getattr(p, "xp", 0))
+        cur_xp = max(0, raw_xp) if raw_xp is not None else 0
+        self._xp_fill.scale_x = 0.20 * max(0.0, min(1.0, cur_xp / max(1, req_xp)))
+        self._xp_txt.text = f"XP {cur_xp}/{req_xp}"
+
+        raw_phase = _safe_getattr(_safe_getattr(clock, "phase", None), "value", "day")
+        phase_val = raw_phase if raw_phase in ("day", "dusk", "night", "dawn") else "day"
+        phase_str = tr(f"phase.{phase_val}")
+        raw_day = _safe_int_value(_safe_getattr(clock, "day_number", 1))
+        day_num = raw_day if raw_day is not None and raw_day >= 1 else 1
+        self._day_txt.text = tr("label.day_phase", day=day_num, phase=phase_str)
         px_i, py_i, pz_i = (int(player_pos[0]), int(player_pos[1]), int(player_pos[2])) if player_pos is not None else (0, 0, 0)
-        biome = sim.world.get_biome(px_i, pz_i)
+        world = _safe_getattr(sim, "world", None)
+        get_biome = _safe_getattr(world, "get_biome", None)
+        if callable(get_biome):
+            try:
+                biome = get_biome(px_i, pz_i)
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                biome = BiomeId.MEADOW_RIVER
+        else:
+            biome = BiomeId.MEADOW_RIVER
+        if biome not in BIOMES:
+            biome = BiomeId.MEADOW_RIVER
         self._biome_txt.text = tr(BIOMES[biome].name_key)
         self._coord_txt.text = f"X {px_i}  Y {py_i}  Z {pz_i}"
 
-        self._build_badge.text = tr("label.build_on") if p.build_mode else tr("label.build_off")
-        self._build_badge.color = BORDER_GOLD if p.build_mode else TEXT_MUTED
+        build_mode = _safe_bool(_safe_getattr(p, "build_mode", False))
+        self._build_badge.text = tr("label.build_on") if build_mode else tr("label.build_off")
+        self._build_badge.color = BORDER_GOLD if build_mode else TEXT_MUTED
 
         # 스킬 쿨타임 및 스태미나 소모 상태 표시
+        skill_cds = _safe_getattr(p, "skill_cooldowns", None)
         for sid, key_lbl, btn in self._skill_btns:
             sdef = SKILLS[sid]
-            cd = p.skill_cooldowns.get(sid, 0.0)
-            low_stamina = p.stamina < sdef.stamina_cost
+            cd = _safe_nonneg_finite(skill_cds.get(sid, 0.0), 0.0) if isinstance(skill_cds, dict) else 0.0
+            low_stamina = cur_st < sdef.stamina_cost
             ready = cd <= 0.0 and not low_stamina
             btn.color = SKILL_READY_BG if ready else SKILL_CD_BG
             btn.text_color = TEXT_PRIMARY if ready else TEXT_DISABLED
@@ -1814,8 +2197,11 @@ class HudController:
             self._refresh_minimap(sim)
 
     def _refresh_minimap(self, sim: SimulationEngine) -> None:
-        player_pos = _extract_valid_pos(getattr(getattr(sim, "player", None), "pos", None))
+        player_pos = _extract_valid_pos(_safe_getattr(_safe_getattr(sim, "player", None), "pos", None))
         if player_pos is None:
+            return
+        world = _safe_getattr(sim, "world", None)
+        if world is None or _safe_getattr(world, "generator", None) is None:
             return
         cx, cz = int(player_pos[0]), int(player_pos[2])
         min_ccx, max_ccx = (cx - 50) // CHUNK_SIZE, (cx + 50) // CHUNK_SIZE
@@ -1929,47 +2315,66 @@ class HudController:
                         px[mx + dx, my + dy] = rgba
 
         # 구조물: 유적 보물 상자, 플레이어 보관함, 제작 시설, 증표 제단, 모닥불, 웨이포인트
-        for st in sim.structures.values():
-            sdef = STRUCTURES.get(st.structure_type)
-            if st.struct_id.startswith("loot_"):
-                _plot(st.x, st.z, MINIMAP_RUIN_LOOT_RGBA, 2)
-            elif st.structure_type == "chest":
-                _plot(st.x, st.z, MINIMAP_CHEST_RGBA, 1)
-            elif st.structure_type == "campfire":
-                _plot(st.x, st.z, MINIMAP_CAMPFIRE_RGBA, 2)
-            elif st.structure_type == "waypoint_obelisk":
-                _plot(st.x, st.z, MINIMAP_WAYPOINT_RGBA, 2)
-            elif sdef is not None and sdef.is_station:
-                _plot(st.x, st.z, MINIMAP_STATION_RGBA, 2)
-            elif st.structure_type.endswith("_pedestal"):
-                _plot(st.x, st.z, MINIMAP_PEDESTAL_RGBA, 2)
+        structures = _safe_getattr(sim, "structures", None)
+        if isinstance(structures, dict):
+            for st in structures.values():
+                stype = _safe_getattr(st, "structure_type", None)
+                sid = _safe_getattr(st, "struct_id", "")
+                sdef = STRUCTURES.get(stype) if isinstance(stype, str) else None
+                if isinstance(sid, str) and sid.startswith("loot_"):
+                    _plot(st.x, st.z, MINIMAP_RUIN_LOOT_RGBA, 2)
+                elif stype == "chest":
+                    _plot(st.x, st.z, MINIMAP_CHEST_RGBA, 1)
+                elif stype == "campfire":
+                    _plot(st.x, st.z, MINIMAP_CAMPFIRE_RGBA, 2)
+                elif stype == "waypoint_obelisk":
+                    _plot(st.x, st.z, MINIMAP_WAYPOINT_RGBA, 2)
+                elif sdef is not None and sdef.is_station:
+                    _plot(st.x, st.z, MINIMAP_STATION_RGBA, 2)
+                elif isinstance(stype, str) and stype.endswith("_pedestal"):
+                    _plot(st.x, st.z, MINIMAP_PEDESTAL_RGBA, 2)
 
         # 탑승물 & 활성 부활 앵커 (모닥불과 구분되는 밝은 연두색)
-        for veh in sim.vehicles.values():
-            _plot(veh.pos.x, veh.pos.z, MINIMAP_VEHICLE_RGBA, 2)
-        anchor = getattr(sim.player, "respawn_anchor", None)
+        vehicles = _safe_getattr(sim, "vehicles", None)
+        if isinstance(vehicles, dict):
+            for veh in vehicles.values():
+                vpos = _safe_getattr(veh, "pos", None)
+                if vpos is not None:
+                    _plot(vpos.x, vpos.z, MINIMAP_VEHICLE_RGBA, 2)
+        anchor = _safe_getattr(_safe_getattr(sim, "player", None), "respawn_anchor", None)
         if anchor is not None:
             _plot(anchor.x, anchor.z, MINIMAP_ANCHOR_RGBA, 2)
 
         # 묘비, 몬스터, 보스
-        for g in sim.gravestones:
-            _plot(g.pos.x, g.pos.z, MINIMAP_GRAVESTONE_RGBA, 2)
-        for mob in sim.monsters:
-            edef = ENEMIES.get(mob.enemy_id)
-            if edef is None:
-                continue
-            if edef.is_boss:
-                _plot(mob.pos.x, mob.pos.z, MINIMAP_BOSS_RGBA, 2)
-            else:
-                _plot(mob.pos.x, mob.pos.z, MINIMAP_ENEMY_RGBA, 1)
+        gravestones = _safe_getattr(sim, "gravestones", None)
+        if isinstance(gravestones, (list, tuple)):
+            for g in gravestones:
+                gpos = _safe_getattr(g, "pos", None)
+                if gpos is not None:
+                    _plot(gpos.x, gpos.z, MINIMAP_GRAVESTONE_RGBA, 2)
+        monsters = _safe_getattr(sim, "monsters", None)
+        if isinstance(monsters, (list, tuple, set, frozenset)):
+            for mob in monsters:
+                meid = _safe_getattr(mob, "enemy_id", None)
+                edef = ENEMIES.get(meid) if isinstance(meid, str) else None
+                if edef is None:
+                    continue
+                mpos = _safe_getattr(mob, "pos", None)
+                if mpos is None:
+                    continue
+                if edef.is_boss:
+                    _plot(mpos.x, mpos.z, MINIMAP_BOSS_RGBA, 2)
+                else:
+                    _plot(mpos.x, mpos.z, MINIMAP_ENEMY_RGBA, 1)
 
         # 중앙 플레이어 마커
         for dy in (-1, 0, 1):
             for dx in (-1, 0, 1):
                 px[16 + dx, 16 + dy] = MINIMAP_PLAYER_RGBA
 
-        self._minimap_tex._cached_image = img
-        self._minimap_tex.apply()
+        if getattr(self, "_minimap_tex", None) is not None:
+            self._minimap_tex._cached_image = img
+            self._minimap_tex.apply()
 
         # 고대 수정지대 방향 안내 (해당 바이옴 외부일 때만 표시)
         crystal_dir = sim.nearest_biome_direction(BiomeId.ANCIENT_CRYSTAL)

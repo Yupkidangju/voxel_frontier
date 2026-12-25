@@ -84,6 +84,17 @@ class PlayerState:
     # 부활 기준점
     respawn_anchor: Vec3 = field(default_factory=lambda: Vec3(0.5, 18.0, 0.5))
 
+    # 일시적(비직렬화) 물리·운동학 상태
+    impulse_x: float = 0.0
+    impulse_z: float = 0.0
+    jump_buffer_timer: float = 0.0
+    was_on_ground: bool = True
+    air_time: float = 0.0
+    last_land_speed: float = 0.0
+    land_impact: float = 0.0
+    swim_submersion: float = 0.0
+    step_distance: float = 0.0
+
     @property
     def buff_timer(self) -> float:
         """공격·이동 버프 타이머 중 더 긴 잔여 시간을 반환한다(기존 코드 호환)."""
@@ -140,6 +151,15 @@ class MonsterEntity:
     facing_x: float = 0.0
     facing_z: float = 1.0
 
+    # 일시적(비직렬화) 물리·넉백·예고 상태
+    kb_vel_x: float = 0.0
+    kb_vel_z: float = 0.0
+    hover_offset: float = 0.0
+    hop_timer: float = 0.0
+    attack_windup: float = 0.0
+    telegraph_timer: float = 0.0
+    telegraph_radius: float = 0.0
+
 
 @dataclass(slots=True)
 class CropState:
@@ -156,7 +176,7 @@ class CropState:
             "x": self.x,
             "y": self.y,
             "z": self.z,
-            "growth": round(self.growth, 2),
+            "growth": round(max(0.0, min(100.0, _finite_float(self.growth, 0.0))), 2),
             "stage": self.stage,
         }
 
@@ -204,6 +224,27 @@ class FishingState:
     bobber_pos: Vec3 | None = None
     wait_timer: float = 0.0
     bite_timer: float = 0.0
+    # 일시적(비직렬화) 투척 포물선·찌 스프링 상태
+    cast_origin: Vec3 | None = None
+    cast_target: Vec3 | None = None
+    cast_progress: float = 1.0
+    bobber_dip: float = 0.0
+    bobber_vel_y: float = 0.0
+    line_tension: float = 0.0
+
+    def reset(self) -> None:
+        """낚시 상태와 일시적 투척·찌 물리 상태를 초기화한다."""
+        self.active = False
+        self.phase = "idle"
+        self.bobber_pos = None
+        self.wait_timer = 0.0
+        self.bite_timer = 0.0
+        self.cast_origin = None
+        self.cast_target = None
+        self.cast_progress = 1.0
+        self.bobber_dip = 0.0
+        self.bobber_vel_y = 0.0
+        self.line_tension = 0.0
 
 
 @dataclass(slots=True)
@@ -212,9 +253,13 @@ class VehicleEntity:
     kind: str                 # "minecart" | "rowboat"
     pos: Vec3
     yaw: float = 0.0
-    # 탈것 관성/가속 연출 확장을 위한 예약 속도 필드
+    # 일시적(비직렬화) 탈것 관성·기울기·부력 상태
     vel_x: float = 0.0
     vel_z: float = 0.0
+    pitch_deg: float = 0.0
+    roll_deg: float = 0.0
+    bob_offset: float = 0.0
+    speed: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -261,6 +306,12 @@ class ProjectileEntity:
     color_hex: str = "#FDE047"
     raw_damage: float | None = None
     apply_defense: bool = False
+    # 일시적(비직렬화) 탄도학 상태
+    prev_pos: Vec3 | None = None
+    gravity: float = 0.0
+    drag: float = 0.0
+    age: float = 0.0
+    kind: str = "bolt"
 
 
 @dataclass(slots=True)
@@ -271,6 +322,11 @@ class DropEntity:
     pos: Vec3
     bob_phase: float = 0.0
     ttl: float = 180.0
+    # 일시적(비직렬화) 드랍 물리 상태
+    vel: Vec3 = field(default_factory=lambda: Vec3(0.0, 0.0, 0.0))
+    on_ground: bool = False
+    in_water: bool = False
+    bounce_count: int = 0
 
 
 @dataclass(slots=True)
@@ -282,7 +338,11 @@ class GravestoneEntity:
     def to_dict(self) -> dict[str, Any]:
         return {
             "stone_id": self.stone_id,
-            "pos": self.pos.to_list(),
+            "pos": [
+                round(_finite_float(self.pos.x, 0.0), 4),
+                round(_finite_float(self.pos.y, 0.0), 4),
+                round(_finite_float(self.pos.z, 0.0), 4),
+            ],
             "items": [it.to_dict() for it in self.items],
         }
 

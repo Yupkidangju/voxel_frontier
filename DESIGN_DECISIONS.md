@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 설계 의사결정 기록 (`DESIGN_DECISIONS.md`)
 
-> 문서 버전: `0.5.0` | 기준 문서: `spec.md`
+> 문서 버전: `0.5.0` (`[Unreleased]` 그래픽 및 물리 표현 업그레이드 반영) | 기준 문서: `spec.md`
 
 ---
 
@@ -73,7 +73,7 @@
 - **검토한 대안 및 기각 사유**: `--onefile`+`UPX`(추출 지연 및 백신 오탐 증가로 기각), `tkinter` 오류 다이얼로그(번들 용량 증가 및 `spec` 제외 충돌로 기각), `windows-latest`에서 OpenGL 창 생성 의존 스모크만 단독 강제(GDI Generic OpenGL 1.1 불안정으로 기각 → 결정론적 `--self-check` 필수 게이트 + Linux `xvfb-run` 실렌더 스모크 이원화).
 - **결과**: 태그-버전 불일치·기동 불능 바이너리·평면 ZIP·로그 무제한 증가·가변 Action 태그 리스크를 구조적으로 차단하며, 실기기 GPU/OpenAL/`malgun.ttf` 체감 및 SmartScreen 코드 서명은 잔여 리스크(`audit_report_3.md` §8)로 관리한다.
 
-## ADR-011: 유기적 연결성·모듈화 아키텍처 개편 (`[Unreleased]`)
+## ADR-011: 유기적 연결성·모듈화 아키텍처 개편 (`v0.5.0`)
 - **맥락**: Phase 1~4 구현 완료 후 기능 간 단절(제작/강화/이벤트/오디오/HUD 불일치), `simulation.py` 비대화(`1,761` LOC), 중복 상수, 증표 용도 부재, 일부 익스플로잇(`bridge_plank` 복사, `crop.stage` 미도달, 야간 리로드)이 확인되었다.
 - **결정**:
   1. `game/simulation.py`를 비순환 DAG 헤드리스 서브모듈 7종(`persistence.py`, `landmarks.py`, `lifestyle.py`, `defense.py`, `transport.py`, `bosses.py`, `milestones.py`)으로 분해해 `888` LOC(`-49.6%`) 얇은 코디네이터로 유지하고, 읽기 전용 프레젠테이션 쿼리/액션 헬퍼 13종 및 frozen 데이터클래스 4종(`UpgradeInfo`, `InteractPrompt`, `BossStatus`, `MilestoneStatus`)을 노출한다.
@@ -81,5 +81,20 @@
   3. `data/catalog.py` 단일 진실 원천을 강화한다(`UPGRADE_COSTS`, `MAX_UPGRADE_LEVEL`, `StructureDef.is_station`/`craft_category`, 구리 티어 장비 2종, 증표 제단 3종 가호/챔피언 보너스, 개척 마일스톤 8종). `core/types.py`에 `CURRENT_SCHEMA_VERSION=3`, `MAX_DAY_NUMBER=1_000_000`을 중앙화한다.
   4. `audio/synth.py`(`SYNTH_VERSION=2`, `29` WAV: 앰비언트 `6` + SFX `23`)와 `render/atlas.py`(`ATLAS_VERSION=2`, `256×256` 자체 검증 캐시)를 버전 마커 기반으로 관리하며, `AudioPlayer`는 불변 `_base_volumes`로 볼륨 드리프트를 차단하고 `SFX`/`BGM` 채널을 분리한다.
   5. `WorldSnapshot` v3에 하위 호환 선택 필드(`day_night_state`, `drops`, `active_boss`, `riding_vehicle_id`)를 추가하고, `SaveStore`는 3파일 사전 심볼릭 링크 검사 + `allow_nan=False` 사전 직렬화 + `.tmp` `fsync` 후 `os.replace` 커밋으로 원자성을 강화한다.
-  6. `pyproject.toml`은 PEP 639 `license = "Apache-2.0"` 및 `[build-system].requires = ["setuptools>=77.0"]`를 함께 채택하고, 패키지 버전은 `0.4.0`을 유지한 채 변경분을 `[Unreleased]`에 기록한다.
+  6. `pyproject.toml`은 PEP 639 `license = "Apache-2.0"` 및 `[build-system].requires = ["setuptools>=77.0"]`를 함께 채택하고, Turn 3 보완과 함께 `v0.5.0`으로 릴리스한다.
 - **결과**: 핵심 게임 루프(채집→제작→강화→생활→방어→유적→웨이포인트→3대 보스→제단→마일스톤)가 단일 계약으로 연결되었고, `tests/e2e/` AST 보안·무결성·스텁 스위트와 결합해 회귀를 조기에 차단한다.
+
+## ADR-012: 순수 절차적 그래픽·셰이더·물리 표현 업그레이드 아키텍처 (`[Unreleased]`)
+- **맥락**: `v0.5.0` 기준으로 기능·구조 연결성은 완성되었으나, 스칼라 `scene.fog_density`로 인한 안개 워시아웃, 단조로운 16×16 텍스처·단순 블록형 캐릭터/몬스터/보스, 즉각 정지·직선 탄도·무관성 탈것 등 그래픽과 물리 연출 표현력에 한계가 존재했다. 동시에 외부 에셋·`numpy` 금지, 헤드리스 AST 격리, `EventKind` 34종·`synth.py` 29트랙·`256×256` 아틀라스·`CURRENT_SCHEMA_VERSION=3`·5개 렌더 스텁 로더 호환, Linux `xvfb-run` Mesa `llvmpipe` 안정성을 무손상으로 유지해야 했다.
+- **결정**:
+  1. **인라인 GLSL 130 셰이더 & `llvmpipe` 안전 그림자 정책**: `DirectionalLight(shadows=True)` 및 `lit_with_shadows_shader`는 Mesa `llvmpipe`에서 세그폴트(exit `139`)를 유발하므로 영구 금지한다. 대신 `render/shaders.py`에 인라인 GLSL 130 지형/수면 셰이더(`default_input={}`, 구형 드라이버/스텁 자동 폴백)를 두고, `world/mesher.py` 컬럼 하늘/수관 그림자 베이킹 + `render/atlas.py` 순수 PIL 방사형 접지 그림자(`build_radial_shadow_image`) + 선형 안개 범위 튜플 `(56.0, 118.0)` + 2차 감쇠 점광원 `(1.0, 0.08, 0.028)`을 조합한다.
+  2. **고밀도 `ATLAS_VERSION=3` (`32×32×2` = `256×256` RGBA) & 순수 PIL 마스크**: 기존 `256×256` RGBA 출력 계약을 유지하면서 네이티브 타일 해상도를 4배(`32×32`)로 높이고, 접지 그림자·화면 비네트도 `PIL.Image`/`PIL.ImageDraw` 인메모리 이미지로 생성해 추가 PyInstaller `datas`나 `numpy` 의존성을 만들지 않는다.
+  3. **`PhysicsCue` 제로-엔진-import 이벤트 버스 & 비직렬화 운동학 필드**: `EventKind`(34종), `synth.py`(29트랙), `CURRENT_SCHEMA_VERSION=3` 직렬화 계약을 보존하기 위해, 물리 미세 연출(10종)은 `core/types.py:PhysicsCue`와 `SimulationEngine.consume_physics_cues()`(틱당 `64` 상한, fail-closed)로 분리하고 모든 신규 물리·운동학 필드는 비직렬화(transient)로 설계한다.
+  4. **CPU↔GPU 수면 파동 단일 진실 원천 (`WATER_WAVE_PARAMS`)**: `world/physics.py:sample_water_wave()`와 `render/shaders.py` 수면 버텍스 셰이더가 동일한 이중 사인 파동 계수와 주기 래핑(`SHADER_TIME_PERIOD`)을 공유한다.
+  5. **제로-파괴 계약·스텁 격리 아키텍처**: `shaders.py`/`mesh_builders.py`/`vfx.py`는 최상위 엔진 import를 금지(지연 import)하고 `app.py`/`hud.py`에서 직접 import하지 않아 5개 테스트 스텁 로더와 `object.__new__` 부분 픽스처, `world_renderer.sync`(2인자)/`entity_renderer.sync`(4인자), 첫 틱 이동 `2.0x` 버프 비율, `arrow_turret` 고정 `18` 피해, `BLOCK_BROKEN`/`SKILL_CAST`/`BOSS_AOE`/`range_ring` 계약을 100% 보존한다. 일시정지 메뉴 `그래픽 품질`(`높음`/`보통`) 토글로 중·저사양 환경 대응을 제공한다.
+- **검토한 대안 및 기각 사유**:
+  - Panda3D 섀도우 맵(`shadows=True` / `lit_with_shadows_shader`): Mesa `llvmpipe` 세그폴트(exit `139`)로 CI 오프스크린 스모크와 소프트웨어 OpenGL 환경이 파손되어 기각.
+  - `512×512` 아틀라스 또는 `EventKind` 35+ 확장 / 30번째 WAV 추가: 기존 E2E·스텁·오디오 계약을 불필요하게 파손하므로 기각.
+  - 외부 `.glsl`/`.png` 번들 파일: PyInstaller `datas`·한글 경로 로딩 복잡도와 실패 표면을 늘리므로 인라인 문자열·순수 PIL 인메모리 생성으로 대체.
+  - 고정 가속 클램프 기반 이동 관성: `dt=0.01` 첫 틱 `buff_speed_mult=2.0` 속도 비율(`2.0x`) 계약을 깨뜨리므로 목표 속도 비례 지수 감쇠 + 해제 시 표면 마찰 감속 모델로 대체.
+- **결과**: 외부 에셋과 `numpy` 없이 3D 조명·안개·수면·그림자·다관절 모델·물리 VFX·카메라·비네트 표현력을 대폭 끌어올리면서도, 헤드리스 AST 격리, `v1–v3` 세이브 호환, PyInstaller `--onedir` 배포, Mesa `llvmpipe` 오프스크린 스모크(`STDERR=0`)를 모두 유지한다.

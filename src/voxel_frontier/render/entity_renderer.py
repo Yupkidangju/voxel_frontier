@@ -1,30 +1,54 @@
-"""복셀 캐릭터·몬스터·무기 실루엣·방어구·탑승/낚싯줄·범위 링·이벤트 FX 렌더러.
+"""다관절 복셀 캐릭터·몬스터·보스·탈것·투사체·접지 그림자·물리 VFX 렌더러.
 
-Spec: designs.md §5 타격 피드백·모션, PROJECT.md §3 F16
+Spec: designs.md §5 타격 피드백·모션, PROJECT.md §3 F13-F14, §5.7
 """
 
 from __future__ import annotations
 
 import math
 import random
-from typing import Any
+from typing import Any, Sequence
 
 from ursina import Entity, Text, Vec3 as UVec3, color, destroy
 
 from voxel_frontier.core.events import EventKind, GameEvent
-from voxel_frontier.core.types import BlockId
+from voxel_frontier.core.types import BlockId, PhysicsCue
 from voxel_frontier.data.catalog import BLOCKS, ENEMIES, ITEMS, STRUCTURES, tr
 from voxel_frontier.game.entities import MonsterEntity
 from voxel_frontier.game.simulation import STATION_RADIUS, SimulationEngine
+from voxel_frontier.render import vfx
+from voxel_frontier.render.atlas import build_radial_shadow_image
+from voxel_frontier.render.mesh_builders import (
+    build_contact_shadow_entity,
+    build_drop_model,
+    build_hero_arms,
+    build_monster_model,
+    build_projectile_model,
+    build_ring_mesh,
+    build_vehicle_model,
+    pil_to_texture,
+)
+from voxel_frontier.render.shaders import (
+    apply_additive_blend,
+    apply_alpha_transparency,
+    apply_depth_write,
+)
 
 
 MAX_PARTICLES = 120
 MAX_FLOAT_TEXTS = 24
 _DEFAULT_WEAPON_HEX = "#E2E8F0"
 _DEFAULT_ARMOR_HEX = "#2563EB"
+_FISHING_SEGMENTS = 6
+_WORLD_BOUND = 1e6
+
+# 기존 테스트 호환용 별칭
+_Particle = vfx.Particle
 
 
 def _hex_to_rgb255(hex_col: str) -> tuple[int, int, int]:
+    if not isinstance(hex_col, str):
+        return (248, 250, 252)
     h = hex_col.lstrip("#")
     if len(h) != 6:
         return (248, 250, 252)
@@ -41,8 +65,8 @@ def _rgb_to_hex(rgb: tuple[int, int, int]) -> str:
     return f"#{r:02X}{g:02X}{b:02X}"
 
 
-def _clamp_byte(val: float) -> int:
-    if isinstance(val, bool):
+def _clamp_byte(val: Any) -> int:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
         return 0
     try:
         fv = float(val)
@@ -54,7 +78,7 @@ def _clamp_byte(val: float) -> int:
 
 
 def _safe_float(val: Any, fallback: float, lo: float = -1e6, hi: float = 1e6) -> float:
-    if isinstance(val, bool):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
         return fallback
     try:
         v = float(val)
@@ -65,8 +89,20 @@ def _safe_float(val: Any, fallback: float, lo: float = -1e6, hi: float = 1e6) ->
     return max(lo, min(hi, v))
 
 
+def _safe_int(val: Any, fallback: int, lo: int = -1_000_000, hi: int = 1_000_000) -> int:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return fallback
+    if isinstance(val, float) and not math.isfinite(val):
+        return fallback
+    try:
+        iv = int(val)
+    except (TypeError, ValueError, OverflowError):
+        return fallback
+    return max(lo, min(hi, iv))
+
+
 def _finite_opt(val: Any) -> float | None:
-    if isinstance(val, bool):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
         return None
     try:
         v = float(val)
@@ -80,6 +116,30 @@ def _finite_or(val: Any, fallback: float = 0.0) -> float:
     return v if v is not None else fallback
 
 
+def _world_coord_opt(val: Any) -> float | None:
+    v = _finite_opt(val)
+    if v is None or abs(v) > _WORLD_BOUND:
+        return None
+    return v
+
+
+def _world_coord_or(val: Any, fallback: float = 0.0) -> float:
+    v = _world_coord_opt(val)
+    return v if v is not None else fallback
+
+
+def _safe_angle_deg(val: Any, fallback: float = 0.0) -> float:
+    """float32 안전 경계(|v| <= _WORLD_BOUND) 내 각도를 [-360, 360] 범위로 살균한다."""
+    v = _world_coord_opt(val)
+    if v is None:
+        v = _world_coord_opt(fallback)
+        if v is None:
+            return 0.0
+    if abs(v) > 360.0:
+        v = math.fmod(v, 360.0)
+    return v
+
+
 def _safe_dt(dt: Any) -> float:
     v = _finite_opt(dt)
     if v is None:
@@ -91,7 +151,7 @@ def _safe_time(val: Any) -> float:
     v = _finite_opt(val)
     if v is None:
         return 0.0
-    # 2.5·3.0·8.0·10.0·12.0 계수가 모두 4π(2τ) 주기에 정렬되어 연속성과 수치 안정성을 유지한다
+    # 2.5·3.0·8.0·10.0·12.0·14.0 계수가 4π(2τ) 주기에 정렬되어 연속성과 수치 안정성을 유지한다
     return v % (2.0 * math.tau)
 
 
@@ -100,9 +160,9 @@ def _is_finite_vec3(vec: Any) -> bool:
         return False
     try:
         return (
-            _finite_opt(vec.x) is not None
-            and _finite_opt(vec.y) is not None
-            and _finite_opt(vec.z) is not None
+            _world_coord_opt(vec.x) is not None
+            and _world_coord_opt(vec.y) is not None
+            and _world_coord_opt(vec.z) is not None
         )
     except AttributeError:
         return False
@@ -111,11 +171,42 @@ def _is_finite_vec3(vec: Any) -> bool:
 def _safe_pos(val: Any, fallback: tuple[float, float, float]) -> tuple[float, float, float]:
     if isinstance(val, (list, tuple)) and len(val) >= 3:
         return (
-            _safe_float(val[0], fallback[0]),
-            _safe_float(val[1], fallback[1]),
-            _safe_float(val[2], fallback[2]),
+            _world_coord_or(val[0], fallback[0]),
+            _world_coord_or(val[1], fallback[1]),
+            _world_coord_or(val[2], fallback[2]),
         )
     return fallback
+
+
+def _safe_int_triple(val: Any) -> tuple[int, int, int] | None:
+    if not isinstance(val, (tuple, list)) or len(val) != 3:
+        return None
+    out: list[int] = []
+    for item in val:
+        if isinstance(item, bool) or not isinstance(item, int):
+            return None
+        if abs(item) > 1_000_000:
+            return None
+        out.append(item)
+    return (out[0], out[1], out[2])
+
+
+def _safe_list(val: Any) -> list[Any]:
+    if val is None or isinstance(val, (str, bytes, bytearray, dict)):
+        return []
+    try:
+        return [item for item in val if item is not None]
+    except TypeError:
+        return []
+
+
+def _safe_destroy(ent: Any) -> None:
+    if ent is None:
+        return
+    try:
+        destroy(ent)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _item_label(item_id: Any) -> str:
@@ -127,46 +218,102 @@ def _item_label(item_id: Any) -> str:
     return tr(idef.name_key)
 
 
-class _Particle:
-    __slots__ = ("ent", "vx", "vy", "vz", "ttl", "max_ttl", "kind", "base_rgb", "target_radius", "extra_bars")
+def _find_ground_y_below(world: Any, x: float, y: float, z: float, max_drop: int = 12) -> float:
+    """엔티티 하단의 가장 가까운 고체 지면(또는 수면) 높이를 안전하게 탐색한다."""
+    wx = _world_coord_opt(x)
+    wy = _world_coord_opt(y)
+    wz = _world_coord_opt(z)
+    if wx is None or wy is None or wz is None:
+        return 0.0
+    md = _safe_int(max_drop, 12, 0, 128)
+    if world is None:
+        return wy
+    is_solid = getattr(world, "is_solid", None)
+    if not callable(is_solid):
+        return wy
+    bx = math.floor(wx)
+    bz = math.floor(wz)
+    start_y = math.floor(wy + 0.15)
+    min_y = max(-64, start_y - md)
+    for by in range(start_y, min_y - 1, -1):
+        try:
+            if is_solid(bx, by, bz):
+                return float(by + 1)
+        except Exception:  # noqa: BLE001
+            break
+    get_water = getattr(world, "get_water_surface_y", None)
+    if callable(get_water):
+        try:
+            water_y = _world_coord_opt(get_water(bx, start_y, bz))
+            if water_y is not None:
+                return water_y
+        except Exception:  # noqa: BLE001
+            pass
+    return wy - float(md)
 
-    def __init__(
-        self,
-        ent: Entity,
-        vx: float,
-        vy: float,
-        vz: float,
-        ttl: float,
-        base_rgb: tuple[int, int, int],
-        kind: str = "spark",
-        target_radius: float = 1.0,
-        extra_bars: tuple[Entity, ...] = (),
-    ) -> None:
-        self.ent = ent
-        self.vx = vx
-        self.vy = vy
-        self.vz = vz
-        self.ttl = ttl
-        self.max_ttl = max(0.05, ttl)
-        self.base_rgb = base_rgb
-        self.kind = kind
-        self.target_radius = target_radius
-        self.extra_bars = extra_bars
+
+def _update_world_shadow(
+    shadow: Any,
+    x: float,
+    entity_y: float,
+    z: float,
+    ground_y: float,
+    base_radius: float,
+    base_alpha: int = 175,
+) -> None:
+    """루트 직속 접지 그림자의 지면 위치·높이 비례 크기 및 알파를 갱신한다."""
+    if shadow is None:
+        return
+    sx = _world_coord_opt(x)
+    sey = _world_coord_opt(entity_y)
+    sz = _world_coord_opt(z)
+    sgy = _world_coord_opt(ground_y)
+    if sx is None or sey is None or sz is None or sgy is None:
+        shadow.enabled = False
+        return
+    height = max(0.0, sey - sgy)
+    if height > 10.0:
+        shadow.enabled = False
+        return
+    shadow.enabled = True
+    r_base = _safe_float(base_radius, 0.5, 0.05, 20.0)
+    a_base = _clamp_byte(base_alpha)
+    scale_f = max(0.32, 1.0 - height * 0.14)
+    alpha_f = max(0.10, 1.0 - height * 0.22)
+    diam = max(0.16, r_base * 2.0 * scale_f)
+    shadow.position = (sx, sgy + 0.026, sz)
+    shadow.scale = (diam, diam, 1.0)
+    shadow.color = color.rgba32(12, 16, 26, _clamp_byte(a_base * alpha_f))
 
 
 class _FloatingText:
-    __slots__ = ("ent", "ttl", "max_ttl", "vy", "base_rgb")
+    __slots__ = ("ent", "ttl", "max_ttl", "vy", "base_rgb", "px", "py", "pz")
 
-    def __init__(self, ent: Text, ttl: float, base_rgb: tuple[int, int, int], vy: float = 1.6) -> None:
+    def __init__(
+        self,
+        ent: Text,
+        ttl: float,
+        base_rgb: tuple[int, int, int],
+        vy: float = 1.6,
+        pos: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> None:
         self.ent = ent
         self.ttl = ttl
         self.max_ttl = max(0.05, ttl)
         self.vy = vy
         self.base_rgb = base_rgb
+        self.px = float(pos[0])
+        self.py = float(pos[1])
+        self.pz = float(pos[2])
 
 
-def _build_square_ring(parent: Entity, rgb: tuple[int, int, int], alpha: int = 190, thickness: float = 0.08) -> tuple[Entity, tuple[Entity, ...]]:
-    """중앙이 비어 있는 정사각 테두리 링 엔티티를 생성한다(스텁/실엔진 공용)."""
+def _build_square_ring(
+    parent: Entity,
+    rgb: tuple[int, int, int],
+    alpha: int = 190,
+    thickness: float = 0.08,
+) -> tuple[Entity, tuple[Entity, ...]]:
+    """중앙이 비어 있는 정사각 테두리 링 엔티티를 생성한다(건축 범위 프리뷰 계약 유지)."""
     ring_root = Entity(parent=parent, enabled=True)
     bar_col = color.rgba32(rgb[0], rgb[1], rgb[2], alpha)
     n_bar = Entity(parent=ring_root, model="cube", color=bar_col, scale=(2.0, thickness, thickness), position=(0, 0, 1.0), unlit=True)
@@ -174,26 +321,74 @@ def _build_square_ring(parent: Entity, rgb: tuple[int, int, int], alpha: int = 1
     e_bar = Entity(parent=ring_root, model="cube", color=bar_col, scale=(thickness, thickness, 2.0), position=(1.0, 0, 0), unlit=True)
     w_bar = Entity(parent=ring_root, model="cube", color=bar_col, scale=(thickness, thickness, 2.0), position=(-1.0, 0, 0), unlit=True)
     for bar in (n_bar, s_bar, e_bar, w_bar):
-        bar.setTransparency(True)
+        apply_alpha_transparency(bar)
     return ring_root, (n_bar, s_bar, e_bar, w_bar)
 
 
 class EntityRenderer:
-    """용사·몬스터·탈것·투사체·드랍·보조 프리뷰·이벤트 FX 렌더러."""
+    """다관절 용사·몬스터·보스·탈것·투사체·드랍·접지 그림자·예고 링·균열·물리 VFX 렌더러."""
+
+    MAX_PARTICLES = MAX_PARTICLES
+    MAX_FLOAT_TEXTS = MAX_FLOAT_TEXTS
 
     def __init__(self) -> None:
         self.root = Entity(name="entity_root")
+        self._quality: str = "high"
+        self._shadow_tex: Any | None = pil_to_texture(build_radial_shadow_image(64), filtering="bilinear")
+
         self.hero = self._build_hero()
         self.hero.enabled = False
+        self._hero_shadow = build_contact_shadow_entity(
+            self.root,
+            self._shadow_tex,
+            radius=0.52,
+            alpha=175,
+            name="hero_contact_shadow",
+        )
+        self._hero_shadow.enabled = False
+
         self.mob_nodes: dict[str, Entity] = {}
         self.vehicle_nodes: dict[str, Entity] = {}
         self.proj_nodes: dict[str, Entity] = {}
         self.drop_nodes: dict[str, Entity] = {}
-        self.particles: list[_Particle] = []
+        self.particles: list[vfx.Particle] = []
         self.float_texts: list[_FloatingText] = []
 
-        self.bobber = Entity(parent=self.root, model="cube", color=color.hex("#EF4444"), scale=(0.22, 0.28, 0.22), enabled=False, unlit=True)
-        self.fishing_line = Entity(parent=self.root, model="cube", color=color.hex("#E0F2FE"), scale=(0.025, 0.025, 1.0), enabled=False, unlit=True)
+        self._mob_shadows: dict[str, Entity] = {}
+        self._vehicle_shadows: dict[str, Entity] = {}
+        self._telegraph_nodes: dict[str, tuple[Entity, Entity, bool]] = {}
+        self._proj_trail_timers: dict[str, float] = {}
+
+        # 낚시 찌 + 기존 계약용 fishing_line + 6세그먼트 카테너리 낚싯줄
+        self.bobber = Entity(
+            parent=self.root,
+            model="cube",
+            color=color.rgb32(239, 68, 68),
+            scale=(0.22, 0.28, 0.22),
+            enabled=False,
+            unlit=True,
+        )
+        self.fishing_line = Entity(
+            parent=self.root,
+            model=None,
+            color=color.rgba32(224, 242, 254, 0),
+            scale=(0.025, 0.025, 1.0),
+            enabled=False,
+            unlit=True,
+        )
+        self._fishing_segments: list[Entity] = []
+        for idx in range(_FISHING_SEGMENTS):
+            seg = Entity(
+                parent=self.root,
+                name=f"fishing_catenary_{idx}",
+                model="cube",
+                color=color.rgba32(224, 242, 254, 215),
+                scale=(0.020, 0.020, 0.20),
+                enabled=False,
+                unlit=True,
+            )
+            apply_alpha_transparency(seg)
+            self._fishing_segments.append(seg)
 
         self.ghost_box = Entity(
             parent=self.root,
@@ -202,7 +397,7 @@ class EntityRenderer:
             scale=(1.02, 1.02, 1.02),
             enabled=False,
         )
-        self.ghost_box.setTransparency(True)
+        apply_alpha_transparency(self.ghost_box)
 
         self._range_ring_thickness = 0.06
         self.range_ring, self._range_ring_bars = _build_square_ring(
@@ -220,17 +415,86 @@ class EntityRenderer:
             scale=(1.03, 1.03, 1.03),
             enabled=False,
         )
-        self.target_outline.setTransparency(True)
+        apply_alpha_transparency(self.target_outline)
+
+        # 진행도 비례 채굴 균열 오버레이(비활성 시 루트·자식 모두 enabled=False 유지)
+        self._mining_crack_root = Entity(parent=self.root, name="mining_crack_root", enabled=False)
+        self._mining_crack_shell = Entity(
+            parent=self._mining_crack_root,
+            name="mining_crack_shell",
+            model="cube",
+            color=color.rgba32(15, 23, 42, 48),
+            scale=(1.036, 1.036, 1.036),
+            unlit=True,
+            enabled=False,
+        )
+        apply_alpha_transparency(self._mining_crack_shell)
+        apply_depth_write(self._mining_crack_shell, False)
+        self._mining_crack_bars: list[Entity] = []
+        bar_specs = (
+            ((0.0, 0.04, 0.522), (0.35, 0.07, 0.02), 34.0),
+            ((0.0, -0.04, -0.522), (0.35, 0.07, 0.02), -34.0),
+            ((0.522, 0.02, 0.0), (0.02, 0.07, 0.35), 0.0),
+            ((-0.522, -0.02, 0.0), (0.02, 0.07, 0.35), 0.0),
+        )
+        for idx, (bpos, bscale, brot_z) in enumerate(bar_specs):
+            bar = Entity(
+                parent=self._mining_crack_root,
+                name=f"mining_crack_bar_{idx}",
+                model="cube",
+                color=color.rgba32(10, 14, 24, 150),
+                position=bpos,
+                scale=bscale,
+                rotation_z=brot_z,
+                unlit=True,
+                enabled=False,
+            )
+            apply_alpha_transparency(bar)
+            apply_depth_write(bar, False)
+            self._mining_crack_bars.append(bar)
 
         self._swing_timer = 0.0
         self._swing_duration = 0.18
         self._swing_heavy = False
         self._swing_dir = 1.0
         self._walk_phase = 0.0
+        self._dash_afterimage_cd = 0.0
+        self._bobber_ripple_cd = 0.0
+        self._last_weapon_id: str | None = None
+        self._last_world: Any | None = None
+        self._initialized: bool = True
+
+    def set_quality(self, level: str) -> None:
+        """그래픽 품질 등급('high' | 'medium')을 설정한다(부분 인스턴스 안전)."""
+        if not isinstance(level, str):
+            return
+        norm = level.strip().lower()
+        if norm in ("high", "medium"):
+            self._quality = norm
+
+    def handle_physics_cues(self, cues: Sequence[PhysicsCue], world: Any | None = None) -> None:
+        """헤드리스 물리 큐 목록을 3D 물리 VFX로 변환한다(부분 인스턴스·호스타일 입력 안전)."""
+        if not cues:
+            return
+        root = getattr(self, "root", None)
+        particles = getattr(self, "particles", None)
+        if root is None or not isinstance(particles, list):
+            return
+        if world is not None:
+            self._last_world = world
+        quality = getattr(self, "_quality", "high")
+        vfx.dispatch_physics_cues(
+            root,
+            particles,
+            cues,
+            world=world,
+            quality=quality,
+            max_particles=MAX_PARTICLES,
+        )
 
     def _build_hero(self) -> Entity:
         root = Entity(parent=self.root)
-        # 발 원점 기준 복셀 용사
+        # 발 원점 기준 다관절 복셀 용사
         self._hero_leg_l = Entity(parent=root, model="cube", color=color.hex("#334155"), scale=(0.22, 0.56, 0.22), position=(-0.14, 0.28, 0))
         self._hero_leg_r = Entity(parent=root, model="cube", color=color.hex("#334155"), scale=(0.22, 0.56, 0.22), position=(0.14, 0.28, 0))
         self._hero_torso = Entity(parent=root, model="cube", color=color.hex(_DEFAULT_ARMOR_HEX), scale=(0.56, 0.62, 0.34), position=(0, 0.86, 0))
@@ -239,11 +503,17 @@ class EntityRenderer:
         Entity(parent=root, model="cube", color=color.hex("#EAB308"), scale=(0.60, 0.12, 0.38), position=(0, 0.62, 0))
         # 배낭
         Entity(parent=root, model="cube", color=color.hex("#92400E"), scale=(0.44, 0.46, 0.22), position=(0, 0.90, -0.24))
-        # 머리 / 눈
+        # 머리 / 머리카락 / 눈
         Entity(parent=root, model="cube", color=color.hex("#FDE68A"), scale=(0.50, 0.50, 0.50), position=(0, 1.42, 0))
         Entity(parent=root, model="cube", color=color.hex("#1E293B"), scale=(0.52, 0.18, 0.52), position=(0, 1.62, 0))
         Entity(parent=root, model="cube", color=color.hex("#0F172A"), scale=(0.08, 0.08, 0.05), position=(-0.11, 1.42, 0.25))
         Entity(parent=root, model="cube", color=color.hex("#0F172A"), scale=(0.08, 0.08, 0.05), position=(0.11, 1.42, 0.25))
+        # 다관절 좌·우 어깨 팔 피벗(+10 하위 파트 -> 총 28개 하위 파트)
+        arms = build_hero_arms(root, _DEFAULT_ARMOR_HEX)
+        self._hero_arm_l = arms["arm_l"]
+        self._hero_arm_r = arms["arm_r"]
+        self._hero_sleeve_l = arms["sleeve_l"]
+        self._hero_sleeve_r = arms["sleeve_r"]
         # 무기/도구 피벗 및 실루엣 파츠
         self._weapon_pivot = Entity(parent=root, position=(0.34, 0.96, 0.12))
         self._weapon_blade = Entity(parent=self._weapon_pivot, model="cube", color=color.hex(_DEFAULT_WEAPON_HEX), scale=(0.12, 0.14, 1.05), position=(0, 0, 0.52))
@@ -255,73 +525,78 @@ class EntityRenderer:
         return root
 
     def _build_monster_entity(self, mob: MonsterEntity) -> Entity:
-        edef = ENEMIES[mob.enemy_id]
-        init_pos = (float(mob.pos.x), float(mob.pos.y), float(mob.pos.z)) if _is_finite_vec3(mob.pos) else (0.0, 0.0, 0.0)
-        root = Entity(parent=self.root, position=init_pos)
-        sx, sy, sz = edef.size
-        base_rgb = _hex_to_rgb255(edef.body_color)
-        base_col = color.hex(edef.body_color)
-        body = Entity(parent=root, model="cube", color=base_col, scale=(sx, sy, sz), position=(0, sy * 0.5, 0))
-        # 눈 포인트
-        eye_c = color.hex("#FACC15") if edef.is_boss else (color.hex("#F43F5E") if mob.is_raider else color.hex("#0F172A"))
-        Entity(parent=root, model="cube", color=eye_c, scale=(0.14 if edef.is_boss else 0.12, 0.14 if edef.is_boss else 0.12, 0.06), position=(-sx * 0.2, sy * 0.68, sz * 0.5 + 0.02))
-        Entity(parent=root, model="cube", color=eye_c, scale=(0.14 if edef.is_boss else 0.12, 0.14 if edef.is_boss else 0.12, 0.06), position=(sx * 0.2, sy * 0.68, sz * 0.5 + 0.02))
-        if edef.is_boss:
-            crown = Entity(parent=root, model="cube", color=color.hex("#FACC15"), scale=(sx * 0.65, 0.26, sz * 0.65), position=(0, sy + 0.16, 0), unlit=True)
-            aura = Entity(parent=root, model="cube", color=color.rgba32(244, 63, 94, 72), scale=(sx * 1.18, sy * 1.08, sz * 1.18), position=(0, sy * 0.54, 0), unlit=True, enabled=False)
-            aura.setTransparency(True)
-            root._hp_bar = None  # type: ignore[attr-defined]
-            root._crown = crown  # type: ignore[attr-defined]
-            root._p2_aura = aura  # type: ignore[attr-defined]
-        else:
-            hp_root = Entity(parent=root, position=(0, sy + 0.35, 0), billboard=True, enabled=False)
-            Entity(parent=hp_root, model="quad", color=color.hex("#0F172A"), scale=(0.92, 0.12), position=(0, 0, 0.01), unlit=True)
-            hp_fill = Entity(parent=hp_root, model="quad", color=color.hex("#EF4444"), scale=(0.86, 0.08), position=(-0.43, 0, 0.0), origin=(-0.5, 0), unlit=True)
-            root._hp_bar = (hp_root, hp_fill)  # type: ignore[attr-defined]
-            root._crown = None  # type: ignore[attr-defined]
-            root._p2_aura = None  # type: ignore[attr-defined]
-        root._body = body  # type: ignore[attr-defined]
-        root._base_color = base_col  # type: ignore[attr-defined]
-        root._base_rgb = base_rgb  # type: ignore[attr-defined]
-        root._is_boss = edef.is_boss  # type: ignore[attr-defined]
-        return root
+        m_pos = getattr(mob, "pos", None)
+        init_pos = (float(m_pos.x), float(m_pos.y), float(m_pos.z)) if _is_finite_vec3(m_pos) else (0.0, 0.0, 0.0)
+        return build_monster_model(self.root, mob, init_pos=init_pos)
 
     def _build_vehicle_entity(self, kind: str) -> Entity:
-        root = Entity(parent=self.root)
-        if kind == "minecart":
-            Entity(parent=root, model="cube", color=color.hex("#475569"), scale=(0.95, 0.58, 1.25), position=(0, 0.36, 0))
-            Entity(parent=root, model="cube", color=color.hex("#1E293B"), scale=(0.76, 0.32, 1.02), position=(0, 0.52, 0))
-        else:
-            Entity(parent=root, model="cube", color=color.hex("#92400E"), scale=(1.15, 0.36, 1.95), position=(0, 0.18, 0))
-            Entity(parent=root, model="cube", color=color.hex("#B47B44"), scale=(0.95, 0.14, 0.36), position=(0, 0.40, 0))
-        return root
+        return build_vehicle_model(self.root, kind)
+
+    def _hide_fishing_segments(self) -> None:
+        for seg in getattr(self, "_fishing_segments", ()):
+            seg.enabled = False
+
+    def _hide_mining_cracks(self) -> None:
+        root = getattr(self, "_mining_crack_root", None)
+        if root is not None:
+            root.enabled = False
+        shell = getattr(self, "_mining_crack_shell", None)
+        if shell is not None:
+            shell.enabled = False
+        for bar in getattr(self, "_mining_crack_bars", ()):
+            bar.enabled = False
 
     def clear(self) -> None:
-        """모든 동적 엔티티, 프리뷰, 파티클 및 플로팅 텍스트를 정리한다."""
-        self.hero.enabled = False
-        self.bobber.enabled = False
-        self.fishing_line.enabled = False
-        self.ghost_box.enabled = False
-        self.range_ring.enabled = False
-        self.target_outline.enabled = False
+        """모든 동적 엔티티, 접지 그림자, 예고 링, 균열, 파티클 및 플로팅 텍스트를 정리한다."""
+        for attr in ("hero", "_hero_shadow", "bobber", "fishing_line", "ghost_box", "range_ring", "target_outline"):
+            ent = getattr(self, attr, None)
+            if ent is not None:
+                ent.enabled = False
+        self._hide_fishing_segments()
+        self._hide_mining_cracks()
+
         self._swing_timer = 0.0
         self._swing_heavy = False
         self._walk_phase = 0.0
-        for d in (self.mob_nodes, self.vehicle_nodes, self.proj_nodes, self.drop_nodes):
-            for ent in d.values():
-                destroy(ent)
-            d.clear()
-        for pt in self.particles:
-            destroy(pt.ent)
-        self.particles.clear()
-        for ft in self.float_texts:
-            destroy(ft.ent)
-        self.float_texts.clear()
+        self._dash_afterimage_cd = 0.0
+        self._bobber_ripple_cd = 0.0
+        self._last_weapon_id = None
+        self._last_world = None
+
+        for d_name in ("mob_nodes", "vehicle_nodes", "proj_nodes", "drop_nodes", "_mob_shadows", "_vehicle_shadows"):
+            d = getattr(self, d_name, None)
+            if isinstance(d, dict):
+                for ent in d.values():
+                    _safe_destroy(ent)
+                d.clear()
+
+        tels = getattr(self, "_telegraph_nodes", None)
+        if isinstance(tels, dict):
+            for outer, inner, _ in tels.values():
+                outer.enabled = False
+                inner.enabled = False
+                _safe_destroy(outer)
+                _safe_destroy(inner)
+            tels.clear()
+
+        trails = getattr(self, "_proj_trail_timers", None)
+        if isinstance(trails, dict):
+            trails.clear()
+
+        particles = getattr(self, "particles", None)
+        if isinstance(particles, list):
+            for pt in particles:
+                _safe_destroy(getattr(pt, "ent", None))
+            particles.clear()
+
+        ftexts = getattr(self, "float_texts", None)
+        if isinstance(ftexts, list):
+            for ft in ftexts:
+                _safe_destroy(getattr(ft, "ent", None))
+            ftexts.clear()
 
     def _evict_particle_if_needed(self, incoming: int = 1) -> None:
-        while len(self.particles) + incoming > MAX_PARTICLES and self.particles:
-            old = self.particles.pop(0)
-            destroy(old.ent)
+        vfx.evict_particles(self.particles, incoming, MAX_PARTICLES)
 
     def _resolve_block_broken_hex(self, payload: dict[str, Any]) -> str:
         bid = payload.get("block_id", 0)
@@ -352,70 +627,167 @@ class EntityRenderer:
         if payload.get("crop"):
             return "#84CC16"
         veh = payload.get("vehicle")
-        if veh == "minecart":
-            return "#94A3B8"
-        if veh == "rowboat":
-            return "#B47B44"
+        if isinstance(veh, str):
+            if veh == "minecart":
+                return "#94A3B8"
+            if veh == "rowboat":
+                return "#B47B44"
         return "#D6C5B3"
 
     def handle_events(self, events: list[GameEvent]) -> None:
-        """시뮬레이션 이벤트를 3D 파티클, 범위 링, 트레이서, 플로팅 텍스트로 변환한다."""
-        hero_pos = (self.hero.x, self.hero.y, self.hero.z)
-        for ev in events:
-            k = ev.kind
-            pl = ev.payload or {}
+        """시뮬레이션 이벤트를 3D 베기 아크·파편·충격파·트레이서·플로팅 텍스트로 변환한다."""
+        if not events:
+            return
+        root = getattr(self, "root", None)
+        particles = getattr(self, "particles", None)
+        float_texts = getattr(self, "float_texts", None)
+        if root is None or not isinstance(particles, list) or not isinstance(float_texts, list):
+            return
+        try:
+            ev_iter = iter(events)
+        except TypeError:
+            return
+
+        hero = getattr(self, "hero", None)
+        hero_pos = (
+            _world_coord_or(getattr(hero, "x", 0.0), 0.0) if hero is not None else 0.0,
+            _world_coord_or(getattr(hero, "y", 0.0), 0.0) if hero is not None else 0.0,
+            _world_coord_or(getattr(hero, "z", 0.0), 0.0) if hero is not None else 0.0,
+        )
+        hero_yaw = _safe_angle_deg(getattr(hero, "rotation_y", 0.0), 0.0) if hero is not None else 0.0
+        quality = getattr(self, "_quality", "high")
+
+        for ev in ev_iter:
+            if ev is None:
+                continue
+            k = getattr(ev, "kind", None)
+            raw_pl = getattr(ev, "payload", None)
+            pl = raw_pl if isinstance(raw_pl, dict) else {}
             if k == EventKind.ATTACK_SWING:
                 is_heavy = bool(pl.get("is_heavy", False))
                 self._swing_duration = 0.24 if is_heavy else 0.18
                 self._swing_timer = self._swing_duration
                 self._swing_heavy = is_heavy
-                combo = int(_safe_float(pl.get("combo_step"), 0.0, 0.0, 10.0))
+                combo = _safe_int(pl.get("combo_step"), 0, 0, 10)
                 self._swing_dir = -1.0 if (combo % 2 == 1) else 1.0
-                if pl.get("weapon_kind") in ("weapon_staff", "weapon_bow"):
-                    self._spawn_burst(hero_pos[0], hero_pos[1] + 1.0, hero_pos[2], "#A78BFA" if pl.get("weapon_kind") == "weapon_staff" else "#FDE68A", 4)
+                raw_wkind = pl.get("weapon_kind", "")
+                wkind = raw_wkind if isinstance(raw_wkind, str) else ""
+                if wkind in ("weapon_staff", "weapon_bow"):
+                    self._spawn_burst(
+                        hero_pos[0],
+                        hero_pos[1] + 1.0,
+                        hero_pos[2],
+                        "#A78BFA" if wkind == "weapon_staff" else "#FDE68A",
+                        vfx.scale_count(4, quality),
+                    )
+                else:
+                    raw_wid = pl.get("weapon_id")
+                    wid = raw_wid if isinstance(raw_wid, str) and raw_wid else getattr(self, "_last_weapon_id", None)
+                    vfx.spawn_slash_arc(
+                        self.root,
+                        self.particles,
+                        hero_pos[0],
+                        hero_pos[1] + 1.02,
+                        hero_pos[2],
+                        hero_yaw,
+                        weapon_id=wid,
+                        weapon_kind=wkind,
+                        is_heavy=is_heavy,
+                        combo_step=combo,
+                        swing_dir=self._swing_dir,
+                        max_particles=MAX_PARTICLES,
+                    )
             elif k == EventKind.HIT:
                 pos = _safe_pos(pl.get("pos"), hero_pos)
                 dmg = pl.get("damage", 0)
                 is_crit = bool(pl.get("is_crit", False))
-                self._spawn_burst(pos[0], pos[1] + 0.8, pos[2], "#FDE047" if is_crit else "#F8FAFC", 7)
+                kb_dir = pl.get("knockback_dir")
+                cnt = vfx.scale_count(8 if is_crit else 6, quality)
+                if isinstance(kb_dir, (list, tuple)) and len(kb_dir) >= 2:
+                    kx = _safe_float(kb_dir[0], 0.0, -10.0, 10.0)
+                    kz = _safe_float(kb_dir[1], 0.0, -10.0, 10.0)
+                    vfx.spawn_directional_sparks(
+                        self.root,
+                        self.particles,
+                        pos[0],
+                        pos[1] + 0.8,
+                        pos[2],
+                        (kx, 0.65, kz),
+                        (kx * 2.0, 1.5, kz * 2.0),
+                        "#FDE047" if is_crit else "#F8FAFC",
+                        cnt,
+                        speed=4.2 if is_crit else 3.2,
+                        max_particles=MAX_PARTICLES,
+                    )
+                else:
+                    self._spawn_burst(pos[0], pos[1] + 0.8, pos[2], "#FDE047" if is_crit else "#F8FAFC", cnt)
                 self._spawn_float_text(pos[0], pos[1] + 1.4, pos[2], str(dmg), "#FACC15" if is_crit else "#F8FAFC", scale=12 if is_crit else 9, ttl=0.65)
             elif k == EventKind.BLOCK_BROKEN:
-                x = _safe_float(pl.get("x"), hero_pos[0])
-                y = _safe_float(pl.get("y"), hero_pos[1])
-                z = _safe_float(pl.get("z"), hero_pos[2])
+                x = _world_coord_or(pl.get("x"), hero_pos[0])
+                y = _world_coord_or(pl.get("y"), hero_pos[1])
+                z = _world_coord_or(pl.get("z"), hero_pos[2])
                 col_hex = self._resolve_block_broken_hex(pl)
-                self._spawn_burst(x + 0.5, y + 0.5, z + 0.5, col_hex, 6)
+                # 1차 주색 3D 회전·바운스 파편을 마지막에 추가해 er.particles[-1].ent.color 계약을 엄격히 보존
+                vfx.spawn_debris_burst(
+                    self.root,
+                    self.particles,
+                    x + 0.5,
+                    y + 0.5,
+                    z + 0.5,
+                    col_hex,
+                    vfx.scale_count(7, quality, min_count=3),
+                    max_particles=MAX_PARTICLES,
+                    exact_last_color=True,
+                )
             elif k == EventKind.BLOCK_PLACED:
-                x = _safe_float(pl.get("x"), hero_pos[0])
-                y = _safe_float(pl.get("y"), hero_pos[1])
-                z = _safe_float(pl.get("z"), hero_pos[2])
+                x = _world_coord_or(pl.get("x"), hero_pos[0])
+                y = _world_coord_or(pl.get("y"), hero_pos[1])
+                z = _world_coord_or(pl.get("z"), hero_pos[2])
                 col_hex = self._resolve_block_placed_hex(pl)
-                self._spawn_burst(x + 0.5, y + 0.5, z + 0.5, col_hex, 6)
+                self._spawn_burst(x + 0.5, y + 0.5, z + 0.5, col_hex, vfx.scale_count(6, quality))
             elif k == EventKind.DASH:
                 pos = _safe_pos(pl.get("pos"), hero_pos)
-                self._spawn_burst(pos[0], pos[1] + 0.4, pos[2], "#60A5FA", 6)
+                self._spawn_burst(pos[0], pos[1] + 0.4, pos[2], "#60A5FA", vfx.scale_count(6, quality))
+                vfx.spawn_afterimage(self.root, self.particles, pos[0], pos[1], pos[2], hero_yaw, max_particles=MAX_PARTICLES)
             elif k == EventKind.SKILL_CAST:
                 pos = _safe_pos(pl.get("pos"), hero_pos)
-                sid = pl.get("skill_id", "")
+                raw_sid = pl.get("skill_id", "")
+                sid = raw_sid if isinstance(raw_sid, str) else ""
                 radius = _safe_float(pl.get("radius"), 3.0, 0.5, 20.0)
                 col = "#38BDF8" if sid == "whirlwind" else ("#F97316" if sid == "ground_slam" else "#4ADE80")
-                self._spawn_burst(pos[0], pos[1] + 0.5, pos[2], col, 12)
+                self._spawn_burst(pos[0], pos[1] + 0.5, pos[2], col, vfx.scale_count(12, quality))
+                # 정확히 1개의 kind=="ring" (target_radius == radius) 계약 유지
                 self._spawn_ring(pos[0], pos[1] + 0.14, pos[2], col, radius, ttl=0.42)
+                if sid in ("whirlwind", "ground_slam"):
+                    vfx.spawn_ring_vfx(
+                        self.root,
+                        self.particles,
+                        pos[0],
+                        pos[1] + 0.10,
+                        pos[2],
+                        "#FEF08A" if sid == "ground_slam" else "#BAE6FD",
+                        max(0.6, radius * 0.72),
+                        ttl=0.30,
+                        kind="shockwave",
+                        alpha=165,
+                        inner_r=0.70,
+                        max_particles=MAX_PARTICLES,
+                    )
             elif k == EventKind.LEVEL_UP:
                 lv = pl.get("level", 1)
-                self._spawn_burst(hero_pos[0], hero_pos[1] + 1.0, hero_pos[2], "#FACC15", 16)
+                self._spawn_burst(hero_pos[0], hero_pos[1] + 1.0, hero_pos[2], "#FACC15", vfx.scale_count(16, quality))
                 self._spawn_ring(hero_pos[0], hero_pos[1] + 0.18, hero_pos[2], "#FACC15", 2.8, ttl=0.52)
                 self._spawn_float_text(hero_pos[0], hero_pos[1] + 2.1, hero_pos[2], f"Lv.{lv}!", "#FACC15", scale=12, ttl=1.15)
             elif k == EventKind.PLAYER_HURT:
                 pos = _safe_pos(pl.get("pos"), hero_pos)
                 dmg = pl.get("damage", 0)
-                self._spawn_burst(pos[0], pos[1] + 0.9, pos[2], "#EF4444", 6)
+                self._spawn_burst(pos[0], pos[1] + 0.9, pos[2], "#EF4444", vfx.scale_count(6, quality))
                 self._spawn_float_text(pos[0], pos[1] + 1.65, pos[2], f"-{dmg}", "#EF4444", scale=11, ttl=0.80)
             elif k == EventKind.PLAYER_DEAD:
                 gpos = _safe_pos(pl.get("gravestone_pos"), hero_pos)
-                self._spawn_burst(gpos[0], gpos[1] + 0.8, gpos[2], "#F43F5E", 18)
+                self._spawn_burst(gpos[0], gpos[1] + 0.8, gpos[2], "#F43F5E", vfx.scale_count(18, quality))
                 self._spawn_ring(gpos[0], gpos[1] + 0.18, gpos[2], "#F43F5E", 3.5, ttl=0.65)
-                self._spawn_float_text(gpos[0], gpos[1] + 2.0, gpos[2], "전투 불능", "#F43F5E", scale=12, ttl=1.40)
+                self._spawn_float_text(gpos[0], gpos[1] + 2.0, gpos[2], tr("label.float_dead"), "#F43F5E", scale=12, ttl=1.40)
             elif k == EventKind.PICKUP:
                 iid = pl.get("item_id")
                 qty = pl.get("qty", 1)
@@ -427,111 +799,129 @@ class EntityRenderer:
                 idef = ITEMS.get(iid) if isinstance(iid, str) else None
                 col_hex = idef.color_hex if idef is not None else "#4ADE80"
                 label = _item_label(iid) if isinstance(iid, str) else ""
-                self._spawn_burst(hero_pos[0], hero_pos[1] + 0.9, hero_pos[2], col_hex, 8)
+                self._spawn_burst(hero_pos[0], hero_pos[1] + 0.9, hero_pos[2], col_hex, vfx.scale_count(8, quality))
                 if label:
                     self._spawn_float_text(hero_pos[0], hero_pos[1] + 1.9, hero_pos[2], label, col_hex, scale=9, ttl=0.80)
             elif k == EventKind.MILESTONE_COMPLETED:
-                title = str(pl.get("title", "")).strip() or "목표 달성"
-                self._spawn_burst(hero_pos[0], hero_pos[1] + 1.2, hero_pos[2], "#38E0F0", 16)
+                raw_title = pl.get("title", "")
+                title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else tr("label.float_milestone")
+                self._spawn_burst(hero_pos[0], hero_pos[1] + 1.2, hero_pos[2], "#38E0F0", vfx.scale_count(16, quality))
                 self._spawn_ring(hero_pos[0], hero_pos[1] + 0.22, hero_pos[2], "#FACC15", 3.6, ttl=0.65)
                 self._spawn_float_text(hero_pos[0], hero_pos[1] + 2.25, hero_pos[2], f"★ {title}", "#FACC15", scale=11, ttl=1.35)
             elif k == EventKind.TURRET_SHOT:
                 origin = _safe_pos(pl.get("origin"), hero_pos)
                 target = _safe_pos(pl.get("target"), (origin[0], origin[1], origin[2] + 3.0))
-                self._spawn_burst(origin[0], origin[1], origin[2], "#38BDF8", 4)
+                self._spawn_burst(origin[0], origin[1], origin[2], "#38BDF8", vfx.scale_count(4, quality))
                 self._spawn_tracer(origin, target, "#7DD3FC", ttl=0.20)
             elif k == EventKind.FISHING_CAST:
                 pos = _safe_pos(pl.get("pos"), hero_pos)
-                self._spawn_burst(pos[0], pos[1] + 0.15, pos[2], "#7DD3FC", 6)
+                self._spawn_burst(pos[0], pos[1] + 0.15, pos[2], "#7DD3FC", vfx.scale_count(6, quality))
+                vfx.spawn_water_ripple(self.root, self.particles, pos[0], pos[1] + 0.04, pos[2], 1.25, max_particles=MAX_PARTICLES)
             elif k in (EventKind.FISHING_BITE, EventKind.FISHING_CATCH):
                 pos = _safe_pos(pl.get("pos"), hero_pos)
-                self._spawn_burst(pos[0], pos[1] + 0.2, pos[2], "#38BDF8", 10)
+                self._spawn_burst(pos[0], pos[1] + 0.2, pos[2], "#38BDF8", vfx.scale_count(10, quality))
+                vfx.spawn_water_ripple(self.root, self.particles, pos[0], pos[1] + 0.04, pos[2], 1.65, max_particles=MAX_PARTICLES)
                 if k == EventKind.FISHING_CATCH:
                     iid = pl.get("item_id")
                     label = _item_label(iid) if isinstance(iid, str) else ""
                     if label:
                         self._spawn_float_text(pos[0], pos[1] + 0.8, pos[2], f"+{label}", "#38BDF8", scale=9, ttl=0.9)
             elif k == EventKind.CROP_HARVEST:
-                x = _safe_float(pl.get("x"), hero_pos[0])
-                y = _safe_float(pl.get("y"), hero_pos[1])
-                z = _safe_float(pl.get("z"), hero_pos[2])
-                self._spawn_burst(x + 0.5, y + 0.4, z + 0.5, "#FACC15", 10)
+                x = _world_coord_or(pl.get("x"), hero_pos[0])
+                y = _world_coord_or(pl.get("y"), hero_pos[1])
+                z = _world_coord_or(pl.get("z"), hero_pos[2])
+                self._spawn_burst(x + 0.5, y + 0.4, z + 0.5, "#FACC15", vfx.scale_count(10, quality))
             elif k == EventKind.TRAP_TRIGGER:
-                x = _safe_float(pl.get("x"), hero_pos[0])
-                y = _safe_float(pl.get("y"), hero_pos[1])
-                z = _safe_float(pl.get("z"), hero_pos[2])
-                col = "#22C55E" if pl.get("kind") == "slow_trap" else "#EF4444"
-                self._spawn_burst(x + 0.5, y + 0.2, z + 0.5, col, 6)
+                x = _world_coord_or(pl.get("x"), hero_pos[0])
+                y = _world_coord_or(pl.get("y"), hero_pos[1])
+                z = _world_coord_or(pl.get("z"), hero_pos[2])
+                tkind = pl.get("kind")
+                col = "#22C55E" if isinstance(tkind, str) and tkind == "slow_trap" else "#EF4444"
+                self._spawn_burst(x + 0.5, y + 0.2, z + 0.5, col, vfx.scale_count(6, quality))
             elif k == EventKind.BOSS_AOE:
                 pos = _safe_pos(pl.get("pos"), hero_pos)
                 radius = _safe_float(pl.get("radius"), 4.5, 0.5, 24.0)
-                self._spawn_burst(pos[0], pos[1] + 0.8, pos[2], "#F43F5E", 16)
+                self._spawn_burst(pos[0], pos[1] + 0.8, pos[2], "#F43F5E", vfx.scale_count(16, quality))
+                # 정확히 1개의 kind=="ring" (target_radius == radius) 계약 유지
                 self._spawn_ring(pos[0], pos[1] + 0.16, pos[2], "#F43F5E", radius, ttl=0.52)
+                vfx.spawn_ring_vfx(
+                    self.root,
+                    self.particles,
+                    pos[0],
+                    pos[1] + 0.12,
+                    pos[2],
+                    "#FDBA74",
+                    max(0.8, radius * 0.72),
+                    ttl=0.38,
+                    kind="shockwave",
+                    alpha=175,
+                    inner_r=0.72,
+                    max_particles=MAX_PARTICLES,
+                )
             elif k in (EventKind.BOSS_SPAWN, EventKind.BOSS_DEFEATED):
                 pos = _safe_pos(pl.get("pos"), hero_pos)
                 col = "#A855F7" if k == EventKind.BOSS_SPAWN else "#FACC15"
-                self._spawn_burst(pos[0], pos[1] + 0.8, pos[2], col, 18)
+                self._spawn_burst(pos[0], pos[1] + 0.8, pos[2], col, vfx.scale_count(18, quality))
                 self._spawn_ring(pos[0], pos[1] + 0.2, pos[2], col, 4.8 if k == EventKind.BOSS_SPAWN else 5.5, ttl=0.68)
             elif k == EventKind.TELEPORT:
                 pos = _safe_pos(pl.get("target"), hero_pos)
-                self._spawn_burst(pos[0], pos[1] + 0.8, pos[2], "#38E0F0", 14)
+                self._spawn_burst(pos[0], pos[1] + 0.8, pos[2], "#38E0F0", vfx.scale_count(14, quality))
                 self._spawn_ring(pos[0], pos[1] + 0.18, pos[2], "#38E0F0", 2.6, ttl=0.45)
             elif k == EventKind.GRAVESTONE_RECOVERED:
                 pos = _safe_pos(pl.get("pos"), hero_pos)
                 cnt = pl.get("count", 0)
-                self._spawn_burst(pos[0], pos[1] + 0.7, pos[2], "#67E8F9", 14)
+                self._spawn_burst(pos[0], pos[1] + 0.7, pos[2], "#67E8F9", vfx.scale_count(14, quality))
                 self._spawn_float_text(pos[0], pos[1] + 1.8, pos[2], f"+{cnt}", "#67E8F9", scale=10, ttl=1.0)
             elif k == EventKind.TROPHY_PLACED:
                 ped_id = pl.get("pedestal_id")
                 sdef = STRUCTURES.get(ped_id) if isinstance(ped_id, str) else None
                 col_hex = sdef.color_hex if sdef is not None else "#FACC15"
-                self._spawn_burst(hero_pos[0], hero_pos[1] + 1.0, hero_pos[2], col_hex, 14)
+                self._spawn_burst(hero_pos[0], hero_pos[1] + 1.0, hero_pos[2], col_hex, vfx.scale_count(14, quality))
                 self._spawn_ring(hero_pos[0], hero_pos[1] + 0.2, hero_pos[2], col_hex, 3.8, ttl=0.6)
             elif k == EventKind.STRUCTURE_DAMAGED:
                 spos = _safe_pos(pl.get("pos"), hero_pos)
                 st_type = pl.get("structure_type")
                 col_hex = STRUCTURES[st_type].color_hex if isinstance(st_type, str) and st_type in STRUCTURES else "#94A3B8"
-                self._spawn_burst(spos[0] + 0.5, spos[1] + 0.6, spos[2] + 0.5, col_hex, 5)
+                self._spawn_burst(spos[0] + 0.5, spos[1] + 0.6, spos[2] + 0.5, col_hex, vfx.scale_count(5, quality))
             elif k == EventKind.VEHICLE_RECLAIMED:
                 vpos = _safe_pos(pl.get("pos"), hero_pos)
-                self._spawn_burst(vpos[0], vpos[1] + 0.4, vpos[2], "#CBD5E1", 8)
+                self._spawn_burst(vpos[0], vpos[1] + 0.4, vpos[2], "#CBD5E1", vfx.scale_count(8, quality))
             elif k == EventKind.VEHICLE_TOGGLE:
-                self._spawn_burst(hero_pos[0], hero_pos[1] + 0.25, hero_pos[2], "#CBD5E1", 5)
+                self._spawn_burst(hero_pos[0], hero_pos[1] + 0.25, hero_pos[2], "#CBD5E1", vfx.scale_count(5, quality))
             elif k == EventKind.DOOR_TOGGLE:
-                x = _safe_float(pl.get("x"), hero_pos[0])
-                y = _safe_float(pl.get("y"), hero_pos[1])
-                z = _safe_float(pl.get("z"), hero_pos[2])
-                self._spawn_burst(x + 0.5, y + 0.7, z + 0.5, "#B07D4F", 4)
+                x = _world_coord_or(pl.get("x"), hero_pos[0])
+                y = _world_coord_or(pl.get("y"), hero_pos[1])
+                z = _world_coord_or(pl.get("z"), hero_pos[2])
+                self._spawn_burst(x + 0.5, y + 0.7, z + 0.5, "#B07D4F", vfx.scale_count(4, quality))
             elif k == EventKind.CRAFT_DONE:
-                self._spawn_burst(hero_pos[0], hero_pos[1] + 1.0, hero_pos[2], "#38BDF8", 8)
+                self._spawn_burst(hero_pos[0], hero_pos[1] + 1.0, hero_pos[2], "#38BDF8", vfx.scale_count(8, quality))
             elif k == EventKind.UPGRADE_DONE:
-                self._spawn_burst(hero_pos[0], hero_pos[1] + 1.0, hero_pos[2], "#FACC15", 12)
+                self._spawn_burst(hero_pos[0], hero_pos[1] + 1.0, hero_pos[2], "#FACC15", vfx.scale_count(12, quality))
             elif k == EventKind.RAID_START:
                 self._spawn_ring(hero_pos[0], hero_pos[1] + 0.2, hero_pos[2], "#EF4444", 5.5, ttl=0.65)
             elif k == EventKind.DUSK_WARNING:
-                self._spawn_burst(hero_pos[0], hero_pos[1] + 1.2, hero_pos[2], "#FB923C", 6)
+                self._spawn_burst(hero_pos[0], hero_pos[1] + 1.2, hero_pos[2], "#FB923C", vfx.scale_count(6, quality))
             elif k == EventKind.STARVATION_WARNING:
-                self._spawn_burst(hero_pos[0], hero_pos[1] + 1.0, hero_pos[2], "#F87171", 5)
+                self._spawn_burst(hero_pos[0], hero_pos[1] + 1.0, hero_pos[2], "#F87171", vfx.scale_count(5, quality))
 
     def _spawn_burst(self, x: float, y: float, z: float, hex_col: str, count: int) -> None:
-        rgb = _hex_to_rgb255(hex_col)
-        c = color.rgba32(rgb[0], rgb[1], rgb[2], 255)
-        self._evict_particle_if_needed(count)
-        for _ in range(count):
-            ent = Entity(parent=self.root, model="cube", color=c, scale=0.14, position=(x, y, z), unlit=True)
-            ang = random.uniform(0.0, math.tau)
-            spd = random.uniform(1.8, 4.6)
-            ttl = random.uniform(0.24, 0.48)
-            self.particles.append(_Particle(ent, math.cos(ang) * spd, random.uniform(2.0, 4.8), math.sin(ang) * spd, ttl, rgb, kind="spark"))
+        vfx.spawn_burst(self.root, self.particles, x, y, z, hex_col, count, max_particles=MAX_PARTICLES)
 
     def _spawn_ring(self, x: float, y: float, z: float, hex_col: str, radius: float, ttl: float = 0.45) -> None:
-        rgb = _hex_to_rgb255(hex_col)
-        self._evict_particle_if_needed(1)
-        root, bars = _build_square_ring(self.root, rgb, alpha=210, thickness=0.07)
-        root.position = (x, y, z)
-        start_r = max(0.25, radius * 0.25)
-        root.scale = (start_r, 1.0, start_r)
-        self.particles.append(_Particle(root, 0.0, 0.0, 0.0, ttl, rgb, kind="ring", target_radius=max(0.5, radius), extra_bars=bars))
+        vfx.spawn_ring_vfx(
+            self.root,
+            self.particles,
+            x,
+            y,
+            z,
+            hex_col,
+            radius,
+            ttl=ttl,
+            kind="ring",
+            alpha=215,
+            inner_r=0.78,
+            max_particles=MAX_PARTICLES,
+        )
 
     def _spawn_tracer(
         self,
@@ -540,27 +930,7 @@ class EntityRenderer:
         hex_col: str,
         ttl: float = 0.20,
     ) -> None:
-        if not (all(_finite_opt(v) is not None for v in origin) and all(_finite_opt(v) is not None for v in target)):
-            return
-        dist = math.hypot(target[0] - origin[0], target[1] - origin[1], target[2] - origin[2])
-        if not math.isfinite(dist) or dist <= 0.05:
-            return
-        rgb = _hex_to_rgb255(hex_col)
-        self._evict_particle_if_needed(1)
-        mx = (origin[0] + target[0]) * 0.5
-        my = (origin[1] + target[1]) * 0.5
-        mz = (origin[2] + target[2]) * 0.5
-        beam = Entity(
-            parent=self.root,
-            model="cube",
-            color=color.rgba32(rgb[0], rgb[1], rgb[2], 230),
-            scale=(0.06, 0.06, max(0.2, dist)),
-            position=(mx, my, mz),
-            unlit=True,
-        )
-        beam.setTransparency(True)
-        beam.look_at(UVec3(target[0], target[1], target[2]))
-        self.particles.append(_Particle(beam, 0.0, 0.0, 0.0, ttl, rgb, kind="tracer"))
+        vfx.spawn_tracer(self.root, self.particles, origin, target, hex_col, ttl=ttl, max_particles=MAX_PARTICLES)
 
     def _spawn_float_text(
         self,
@@ -574,18 +944,23 @@ class EntityRenderer:
     ) -> None:
         if len(self.float_texts) >= MAX_FLOAT_TEXTS:
             old = self.float_texts.pop(0)
-            destroy(old.ent)
+            _safe_destroy(old.ent)
         rgb = _hex_to_rgb255(hex_col)
+        fx = _world_coord_or(x, 0.0) + random.uniform(-0.18, 0.18)
+        fy = _world_coord_or(y, 0.0)
+        fz = _world_coord_or(z, 0.0) + random.uniform(-0.18, 0.18)
+        safe_scale = _safe_int(scale, 9, 1, 64)
+        safe_ttl = _safe_float(ttl, 0.80, 0.05, 10.0)
         t = Text(
             text=txt,
             parent=self.root,
-            position=(x + random.uniform(-0.18, 0.18), y, z + random.uniform(-0.18, 0.18)),
-            scale=scale,
+            position=(fx, fy, fz),
+            scale=safe_scale,
             color=color.rgba32(rgb[0], rgb[1], rgb[2], 255),
             billboard=True,
             unlit=True,
         )
-        self.float_texts.append(_FloatingText(t, ttl, rgb))
+        self.float_texts.append(_FloatingText(t, safe_ttl, rgb, pos=(fx, fy, fz)))
 
     def _hide_weapon_parts(self) -> None:
         self._weapon_guard.enabled = False
@@ -596,15 +971,29 @@ class EntityRenderer:
 
     def _update_hero_weapon(self, sim: SimulationEngine) -> None:
         """활성 핫바 아이템 또는 유효 장착 무기 기준으로 실루엣과 색상을 갱신한다."""
-        active = sim.active_item_stack()
+        active_fn = getattr(sim, "active_item_stack", None)
+        active = None
+        if callable(active_fn):
+            try:
+                active = active_fn()
+            except (TypeError, AttributeError, ValueError):
+                active = None
         display_id: str | None = None
-        if active is not None and active.item_id in ITEMS:
-            display_id = active.item_id
+        active_iid = getattr(active, "item_id", None) if active is not None else None
+        if isinstance(active_iid, str) and active_iid in ITEMS:
+            display_id = active_iid
         else:
-            eff_wid = sim.effective_weapon_id()
-            if eff_wid is not None and eff_wid in ITEMS:
+            eff_fn = getattr(sim, "effective_weapon_id", None)
+            eff_wid = None
+            if callable(eff_fn):
+                try:
+                    eff_wid = eff_fn()
+                except (TypeError, AttributeError, ValueError):
+                    eff_wid = None
+            if isinstance(eff_wid, str) and eff_wid in ITEMS:
                 display_id = eff_wid
 
+        self._last_weapon_id = display_id
         self._hide_weapon_parts()
         if display_id is None:
             self._weapon_blade.enabled = False
@@ -674,26 +1063,41 @@ class EntityRenderer:
             self._weapon_blade.position = (0, 0, 0.34)
 
     def _update_hero_armor(self, sim: SimulationEngine) -> None:
-        """장착 중인 방어구(sim.inventory.equipment['armor']) 색상을 몸통/어깨 패드에 반영한다."""
-        armor_stack = sim.inventory.equipment.get("armor")
-        if armor_stack is not None and armor_stack.item_id in ITEMS:
-            acol = color.hex(ITEMS[armor_stack.item_id].color_hex)
+        """장착 중인 방어구 색상을 몸통·어깨 패드·팔 소매에 반영한다."""
+        inv = getattr(sim, "inventory", None)
+        eq = getattr(inv, "equipment", None) if inv is not None else None
+        armor_stack = eq.get("armor") if isinstance(eq, dict) else None
+        armor_iid = getattr(armor_stack, "item_id", None) if armor_stack is not None else None
+        if isinstance(armor_iid, str) and armor_iid in ITEMS:
+            acol = color.hex(ITEMS[armor_iid].color_hex)
             self._hero_torso.color = acol
             self._hero_shoulder_l.enabled = True
             self._hero_shoulder_r.enabled = True
             self._hero_shoulder_l.color = acol
             self._hero_shoulder_r.color = acol
+            self._hero_sleeve_l.color = acol
+            self._hero_sleeve_r.color = acol
         else:
-            self._hero_torso.color = color.hex(_DEFAULT_ARMOR_HEX)
+            base = color.hex(_DEFAULT_ARMOR_HEX)
+            self._hero_torso.color = base
             self._hero_shoulder_l.enabled = False
             self._hero_shoulder_r.enabled = False
+            self._hero_sleeve_l.color = base
+            self._hero_sleeve_r.color = base
 
     def _preview_range_spec(self, sim: SimulationEngine) -> tuple[float, tuple[int, int, int]] | None:
         """건축 고스트 프리뷰 시 표시할 포탑·함정·모닥불 효과 반경을 반환한다."""
-        active = sim.active_item_stack()
-        if active is None or active.item_id not in ITEMS:
+        active_fn = getattr(sim, "active_item_stack", None)
+        active = None
+        if callable(active_fn):
+            try:
+                active = active_fn()
+            except (TypeError, AttributeError, ValueError):
+                active = None
+        active_iid = getattr(active, "item_id", None) if active is not None else None
+        if not isinstance(active_iid, str) or active_iid not in ITEMS:
             return None
-        stype = ITEMS[active.item_id].place_structure
+        stype = ITEMS[active_iid].place_structure
         if stype == "arrow_turret":
             return (STRUCTURES["arrow_turret"].turret_range, (56, 189, 248))
         if stype == "spike_trap":
@@ -705,7 +1109,7 @@ class EntityRenderer:
         return None
 
     def _layout_range_ring(self, radius: float) -> None:
-        """반경 변화와 무관하게 일정한 두께로 4개 테두리 막대를 배치한다."""
+        """반경 변화와 무관하게 일정한 두께(0.06)로 4개 테두리 막대를 배치한다."""
         r = _safe_float(radius, 0.5, 0.05, 100.0)
         t = self._range_ring_thickness
         span = r * 2.0 + t
@@ -719,6 +1123,204 @@ class EntityRenderer:
         w_bar.position = (-r, 0.0, 0.0)
         w_bar.scale = (t, t, span)
 
+    def _sync_mining_crack_overlay(self, p: Any) -> None:
+        """채굴 대상 블록 위에 진행도 비례 균열 오버레이를 갱신한다."""
+        mt = _safe_int_triple(getattr(p, "mining_target", None))
+        needed = _safe_float(getattr(p, "mining_needed", 0.0), 0.0, 0.0, 1e5)
+        prog = _safe_float(getattr(p, "mining_progress", 0.0), 0.0, 0.0, 1e5)
+        if mt is None or needed <= 1e-4 or prog <= 0.0:
+            self._hide_mining_cracks()
+            return
+
+        ratio = max(0.0, min(1.0, prog / needed))
+        mx, my, mz = mt
+        self._mining_crack_root.enabled = True
+        self._mining_crack_root.position = (mx + 0.5, my + 0.5, mz + 0.5)
+
+        self._mining_crack_shell.enabled = True
+        shell_alpha = _clamp_byte(42.0 + 135.0 * ratio)
+        shell_scale = 1.034 + 0.014 * ratio
+        self._mining_crack_shell.scale = (shell_scale, shell_scale, shell_scale)
+        self._mining_crack_shell.color = color.rgba32(15, 23, 42, shell_alpha)
+
+        bar_len = 0.28 + 0.70 * ratio
+        bar_thick = 0.055 + 0.045 * ratio
+        bar_alpha = _clamp_byte(120.0 + 130.0 * ratio)
+        bar_col = color.rgba32(8, 12, 22, bar_alpha)
+        for idx, bar in enumerate(self._mining_crack_bars):
+            active = ratio >= idx * 0.22
+            bar.enabled = active
+            if not active:
+                continue
+            bar.color = bar_col
+            if idx < 2:
+                bar.scale = (bar_len, bar_thick, 0.022)
+            else:
+                bar.scale = (0.022, bar_thick, bar_len)
+
+    def _animate_monster_parts(self, ent: Entity, mob: MonsterEntity, play_t: float) -> None:
+        """몬스터·보스 원형별 다관절(슬라임 젤·고블린/골렘 사지·늑대 질주/꼬리·수정 공전) 모션을 갱신한다."""
+        parts = getattr(ent, "_anim_parts", None)
+        if not isinstance(parts, dict):
+            return
+        style = parts.get("style", "")
+        mob_vel = getattr(mob, "vel", None)
+        vx = _safe_float(getattr(mob_vel, "x", 0.0), 0.0, -1e4, 1e4) if mob_vel is not None else 0.0
+        vy = _safe_float(getattr(mob_vel, "y", 0.0), 0.0, -1e4, 1e4) if mob_vel is not None else 0.0
+        vz = _safe_float(getattr(mob_vel, "z", 0.0), 0.0, -1e4, 1e4) if mob_vel is not None else 0.0
+        hspd = math.hypot(vx, vz)
+        if not math.isfinite(hspd):
+            hspd = 0.0
+        windup = _safe_float(getattr(mob, "attack_windup", 0.0), 0.0, 0.0, 1.0)
+        raw_eid = getattr(mob, "entity_id", "")
+        phase_off = (hash(raw_eid) & 255) * 0.05 if isinstance(raw_eid, str) else 0.0
+
+        if style == "slime":
+            body = getattr(ent, "_body", None)
+            if body is not None:
+                stretch = max(-0.18, min(0.24, vy * 0.045)) + 0.05 * math.sin(play_t * 5.0 + phase_off)
+                sy = max(0.50, 0.68 * (1.0 + stretch))
+                sxz = 0.86 / math.sqrt(max(0.55, sy / 0.68))
+                body.scale = (sxz, sy, sxz)
+            nuc = parts.get("nucleus")
+            if nuc is not None:
+                nuc.position = (0.0, 0.32 + 0.06 * math.sin(play_t * 6.0 + phase_off), 0.0)
+                nuc.rotation_y = (play_t * 65.0) % 360.0
+
+        elif style == "biped":
+            amp = min(38.0, hspd * 9.5) if hspd > 0.2 else 4.0
+            sw = math.sin(play_t * 10.0 + phase_off) * amp
+            leg_l = parts.get("leg_l")
+            leg_r = parts.get("leg_r")
+            arm_l = parts.get("arm_l")
+            arm_r = parts.get("arm_r")
+            if leg_l is not None:
+                leg_l.rotation_x = sw
+            if leg_r is not None:
+                leg_r.rotation_x = -sw
+            if arm_l is not None:
+                arm_l.rotation_x = -sw * 0.85
+            if arm_r is not None:
+                arm_r.rotation_x = (-85.0 * windup) if windup > 0.05 else (sw * 0.85)
+
+        elif style == "quadruped":
+            legs = parts.get("legs_4")
+            amp = min(42.0, hspd * 8.5) if hspd > 0.2 else 3.0
+            sw = math.sin(play_t * 12.0 + phase_off) * amp
+            if isinstance(legs, tuple) and len(legs) == 4:
+                legs[0].rotation_x = sw
+                legs[1].rotation_x = -sw
+                legs[2].rotation_x = -sw
+                legs[3].rotation_x = sw
+            tail = parts.get("tail")
+            if tail is not None:
+                tail.rotation_y = math.sin(play_t * (11.0 if hspd > 0.3 else 5.0) + phase_off) * 26.0
+
+        elif style in ("heavy", "boss_heavy"):
+            amp = min(26.0, hspd * 7.5) if hspd > 0.15 else 2.0
+            sw = math.sin(play_t * 5.5 + phase_off) * amp
+            leg_l = parts.get("leg_l")
+            leg_r = parts.get("leg_r")
+            arm_l = parts.get("arm_l")
+            arm_r = parts.get("arm_r")
+            if leg_l is not None:
+                leg_l.rotation_x = sw
+            if leg_r is not None:
+                leg_r.rotation_x = -sw
+            if windup > 0.05:
+                raise_ang = -105.0 * windup
+                if arm_l is not None:
+                    arm_l.rotation_x = raise_ang
+                if arm_r is not None:
+                    arm_r.rotation_x = raise_ang
+            else:
+                if arm_l is not None:
+                    arm_l.rotation_x = -sw * 0.8
+                if arm_r is not None:
+                    arm_r.rotation_x = sw * 0.8
+
+        elif style in ("wisp", "boss_hover"):
+            orbit_root = parts.get("orbit_root")
+            if orbit_root is not None:
+                boss_phase = _safe_int(getattr(mob, "boss_phase", 1), 1, 0, 10)
+                speed = 135.0 if (style == "boss_hover" and boss_phase >= 2) else 95.0
+                orbit_root.rotation_y = (play_t * speed + phase_off * 40.0) % 360.0
+            halo = parts.get("halo")
+            if halo is not None:
+                halo.rotation_y = (-play_t * 55.0) % 360.0
+
+    def _sync_boss_telegraph(
+        self,
+        mob: MonsterEntity,
+        mx: float,
+        ground_y: float,
+        mz: float,
+        play_t: float,
+        *,
+        pos_valid: bool = True,
+    ) -> None:
+        """보스 AoE 예고 타이머 활성 시 지면 펄스 예고 링을 표시·갱신하고 종료 시 해제한다."""
+        mob_eid = getattr(mob, "entity_id", None)
+        if not isinstance(mob_eid, str) or not mob_eid:
+            return
+        tel_t = _safe_float(getattr(mob, "telegraph_timer", 0.0), 0.0, 0.0, 30.0)
+        tel_r = _safe_float(getattr(mob, "telegraph_radius", 0.0), 0.0, 0.0, 24.0)
+        entry = self._telegraph_nodes.get(mob_eid)
+
+        if pos_valid and tel_t > 0.0 and tel_r > 0.1:
+            if entry is None:
+                outer_mesh = build_ring_mesh(16, inner_r=0.80, outer_r=1.0)
+                inner_mesh = build_ring_mesh(16, inner_r=0.08, outer_r=1.0)
+                is_quad = outer_mesh == "quad"
+                outer = Entity(
+                    parent=self.root,
+                    name=f"boss_telegraph_outer_{mob_eid}",
+                    model=outer_mesh,
+                    rotation_x=90.0 if is_quad else 0.0,
+                    color=color.rgba32(244, 63, 94, 210),
+                    unlit=True,
+                    double_sided=True,
+                )
+                apply_additive_blend(outer)
+                inner = Entity(
+                    parent=self.root,
+                    name=f"boss_telegraph_inner_{mob_eid}",
+                    model=inner_mesh,
+                    rotation_x=90.0 if is_quad else 0.0,
+                    color=color.rgba32(251, 146, 60, 120),
+                    unlit=True,
+                    double_sided=True,
+                )
+                apply_additive_blend(inner)
+                entry = (outer, inner, is_quad)
+                self._telegraph_nodes[mob_eid] = entry
+
+            outer, inner, is_quad = entry
+            outer.enabled = True
+            inner.enabled = True
+            gy = ground_y + 0.045
+            outer.position = (mx, gy, mz)
+            inner.position = (mx, gy + 0.008, mz)
+
+            pulse = 0.5 + 0.5 * math.sin(play_t * 14.0)
+            windup = _safe_float(getattr(mob, "attack_windup", 0.0), 0.0, 0.0, 1.0)
+            fill_frac = max(0.20, min(1.0, windup if windup > 0.05 else (0.35 + 0.55 * pulse)))
+            inner_r = tel_r * fill_frac
+
+            if is_quad:
+                outer.scale = (tel_r, tel_r, 1.0)
+                inner.scale = (inner_r, inner_r, 1.0)
+            else:
+                outer.scale = (tel_r, 1.0, tel_r)
+                inner.scale = (inner_r, 1.0, inner_r)
+
+            outer.color = color.rgba32(244, 63, 94, _clamp_byte(165.0 + 75.0 * pulse))
+            inner.color = color.rgba32(251, 113, 133, _clamp_byte(70.0 + 75.0 * fill_frac))
+        elif entry is not None:
+            outer, inner, _ = entry
+            outer.enabled = False
+            inner.enabled = False
+
     def sync(
         self,
         sim: SimulationEngine,
@@ -726,32 +1328,76 @@ class EntityRenderer:
         target_block: tuple[int, int, int] | None,
         place_block: tuple[int, int, int] | None,
     ) -> None:
-        """용사·몬스터·탈것·낚싯줄·고스트 프리뷰·범위 링·파티클을 갱신한다."""
+        """용사·몬스터·보스·탈것·투사체·드랍·접지 그림자·낚싯줄·균열·파티클을 갱신한다."""
+        if sim is None or not getattr(self, "_initialized", False):
+            return
+        p = getattr(sim, "player", None)
+        if p is None:
+            return
+
         safe_dt = _safe_dt(dt)
-        play_t = _safe_time(sim.play_seconds)
-        p = sim.player
+        phys_dt = min(safe_dt, 0.25)
+        play_t = _safe_time(getattr(sim, "play_seconds", 0.0))
+        world = getattr(sim, "world", None)
+        self._last_world = world
+
+        raw_vehicles = getattr(sim, "vehicles", None)
+        vehicles = raw_vehicles if isinstance(raw_vehicles, dict) else {}
+        monsters = _safe_list(getattr(sim, "monsters", None))
+        projectiles = _safe_list(getattr(sim, "projectiles", None))
+        drops = _safe_list(getattr(sim, "drops", None))
+        fishing = getattr(sim, "fishing", None)
+
         self.hero.enabled = True
-        riding_veh = sim.vehicles.get(p.riding_vehicle_id) if p.riding_vehicle_id else None
+        riding_vid = getattr(p, "riding_vehicle_id", None)
+        riding_veh = vehicles.get(riding_vid) if isinstance(riding_vid, str) and riding_vid else None
         hero_y_offset = -0.06 if riding_veh is not None else 0.0
-        px = _finite_or(p.pos.x, _finite_or(self.hero.x, 0.0))
-        py = _finite_or(p.pos.y, _finite_or(self.hero.y, 0.0))
-        pz = _finite_or(p.pos.z, _finite_or(self.hero.z, 0.0))
+        p_pos = getattr(p, "pos", None)
+        prev_hx = _world_coord_or(getattr(self.hero, "x", 0.0), 0.0)
+        prev_hy = _world_coord_or(getattr(self.hero, "y", 0.0), 0.0)
+        prev_hz = _world_coord_or(getattr(self.hero, "z", 0.0), 0.0)
+        px = _world_coord_or(getattr(p_pos, "x", None), prev_hx)
+        py = _world_coord_or(getattr(p_pos, "y", None), prev_hy)
+        pz = _world_coord_or(getattr(p_pos, "z", None), prev_hz)
         self.hero.position = (px, py + hero_y_offset, pz)
-        fx = _finite_opt(p.facing_x)
-        fz = _finite_opt(p.facing_z)
+
+        fx = _finite_opt(getattr(p, "facing_x", None))
+        fz = _finite_opt(getattr(p, "facing_z", None))
         if fx is not None and fz is not None:
             yaw = math.degrees(math.atan2(fx, fz))
         else:
-            yaw = _finite_or(self.hero.rotation_y, 0.0)
+            yaw = _safe_angle_deg(getattr(self.hero, "rotation_y", 0.0), 0.0)
+        yaw = _safe_angle_deg(yaw, 0.0)
         self.hero.rotation_y = yaw
 
-        # 탑승 좌석 자세 / 걷기 다리 스윙
+        # 방어구 외형 및 무기/도구 실루엣
+        self._update_hero_armor(sim)
+        self._update_hero_weapon(sim)
+
+        swing_prog = 0.0
+        if self._swing_timer > 0.0:
+            self._swing_timer = max(0.0, self._swing_timer - safe_dt)
+            swing_prog = 1.0 - self._swing_timer / max(0.05, self._swing_duration)
+            arc = 165.0 if self._swing_heavy else 135.0
+            start = -80.0 if self._swing_heavy else -65.0
+            self._weapon_pivot.rotation_y = self._swing_dir * (start + swing_prog * arc)
+        else:
+            self._weapon_pivot.rotation_y = 0.0
+
+        # 탑승 좌석 자세(다리 -80.0 계약 보존) vs 다관절 운동학 애니메이션
         if riding_veh is not None:
             self._hero_leg_l.rotation_x = -80.0
             self._hero_leg_r.rotation_x = -80.0
+            self._hero_torso.rotation_x = 0.0
+            self._hero_torso.scale = (0.56, 0.62, 0.34)
+            self.hero.scale = (1.0, 1.0, 1.0)
+            self._hero_arm_l.rotation_x = -34.0
+            self._hero_arm_r.rotation_x = -34.0
+            self._dash_afterimage_cd = 0.0
         else:
-            vx = _finite_or(p.vel.x, 0.0)
-            vz = _finite_or(p.vel.z, 0.0)
+            p_vel = getattr(p, "vel", None)
+            vx = _safe_float(getattr(p_vel, "x", 0.0), 0.0, -1e4, 1e4) if p_vel is not None else 0.0
+            vz = _safe_float(getattr(p_vel, "z", 0.0), 0.0, -1e4, 1e4) if p_vel is not None else 0.0
             spd = math.hypot(vx, vz)
             if math.isfinite(spd) and spd > 0.3:
                 step = safe_dt * spd * 2.2
@@ -762,32 +1408,80 @@ class EntityRenderer:
                 swing = math.sin(self._walk_phase) * 30.0
             else:
                 swing = 0.0
-            self._hero_leg_l.rotation_x = swing
-            self._hero_leg_r.rotation_x = -swing
 
-        # 방어구 외형 및 무기/도구 실루엣
-        self._update_hero_armor(sim)
-        self._update_hero_weapon(sim)
-        if self._swing_timer > 0.0:
-            self._swing_timer = max(0.0, self._swing_timer - safe_dt)
-            prog = 1.0 - self._swing_timer / max(0.05, self._swing_duration)
-            arc = 165.0 if self._swing_heavy else 135.0
-            start = -80.0 if self._swing_heavy else -65.0
-            self._weapon_pivot.rotation_y = self._swing_dir * (start + prog * arc)
+            # 점프 신장 / 착지 스쿼시 (부피 보존)
+            land_imp = _safe_float(getattr(p, "land_impact", 0.0), 0.0, 0.0, 2.0)
+            if land_imp > 0.01:
+                sy_hero = max(0.76, 1.0 - land_imp * 0.22)
+            elif not getattr(p, "on_ground", True) and not getattr(p, "in_water", False):
+                vy_clamped = _safe_float(getattr(p_vel, "y", 0.0), 0.0, -14.0, 14.0) if p_vel is not None else 0.0
+                sy_hero = 1.0 + max(-0.08, min(0.14, vy_clamped * 0.018))
+            else:
+                sy_hero = 1.0
+            sxz_hero = 1.0 / math.sqrt(max(0.5, sy_hero))
+            self.hero.scale = (sxz_hero, sy_hero, sxz_hero)
+
+            # 대기 호흡 + 달리기/대시 전경 + 대시 잔상
+            breath = 1.0 + 0.025 * math.sin(play_t * 2.8)
+            self._hero_torso.scale = (0.56, 0.62 * breath, 0.34)
+            dash_t = _safe_float(getattr(p, "dash_timer", 0.0), 0.0, 0.0, 5.0)
+            if dash_t > 0.0:
+                self._hero_torso.rotation_x = 18.0
+                self._dash_afterimage_cd -= phys_dt
+                if self._dash_afterimage_cd <= 0.0 and safe_dt > 0.0:
+                    vfx.spawn_afterimage(self.root, self.particles, px, py, pz, yaw, max_particles=MAX_PARTICLES)
+                    self._dash_afterimage_cd = 0.045 if self._quality == "high" else 0.085
+            else:
+                self._dash_afterimage_cd = 0.0
+                self._hero_torso.rotation_x = min(10.0, spd * 1.4) if (math.isfinite(spd) and spd > 0.3) else 0.0
+
+            # 수영 / 보행 / 공격 / 채굴 사지 스윙
+            submersion = _safe_float(getattr(p, "swim_submersion", 0.0), 0.0, 0.0, 1.0)
+            if submersion > 0.25:
+                swim_sw = math.sin(play_t * 7.5) * 32.0
+                self._hero_leg_l.rotation_x = swim_sw
+                self._hero_leg_r.rotation_x = -swim_sw
+                self._hero_arm_l.rotation_x = -55.0 + swim_sw * 0.7
+                self._hero_arm_r.rotation_x = -55.0 - swim_sw * 0.7
+            else:
+                self._hero_leg_l.rotation_x = swing
+                self._hero_leg_r.rotation_x = -swing
+                self._hero_arm_l.rotation_x = -swing * 0.85
+                if self._swing_timer > 0.0:
+                    self._hero_arm_r.rotation_x = -65.0 + swing_prog * 115.0
+                elif getattr(p, "mining_target", None) is not None:
+                    self._hero_arm_r.rotation_x = -42.0 + math.sin(play_t * 14.0) * 28.0
+                else:
+                    self._hero_arm_r.rotation_x = swing * 0.85
+
+        # 영웅 동적 접지 그림자
+        if riding_veh is not None:
+            self._hero_shadow.enabled = False
         else:
-            self._weapon_pivot.rotation_y = 0.0
+            hero_gy = _find_ground_y_below(world, px, py, pz)
+            _update_world_shadow(self._hero_shadow, px, py, pz, hero_gy, base_radius=0.52, base_alpha=175)
 
         # 피격 무적 깜빡임
-        inv_t = _safe_float(p.hit_inv_timer, 0.0, 0.0, 1e6)
+        inv_t = _safe_float(getattr(p, "hit_inv_timer", 0.0), 0.0, 0.0, 1e6)
         self.hero.visible = not (inv_t > 0.0 and int(inv_t * 20.0) % 2 == 0)
 
-        # 타겟 아웃라인 / 건축 고스트 (sim.can_place_active_at 위임) + 효과 범위 링
-        if p.build_mode and place_block is not None:
-            bx, by, bz = place_block
+        # 타겟 아웃라인 / 건축 고스트 + 효과 범위 링
+        safe_target = _safe_int_triple(target_block)
+        safe_place = _safe_int_triple(place_block)
+        if bool(getattr(p, "build_mode", False)) and safe_place is not None:
+            bx, by, bz = safe_place
             self.ghost_box.enabled = True
             self.ghost_box.position = (bx + 0.5, by + 0.5, bz + 0.5)
-            self.ghost_box.rotation_y = p.build_rotation * 90
-            valid = bool(sim.can_place_active_at(place_block, target_block))
+            build_rot = _safe_int(getattr(p, "build_rotation", 0), 0, -1000, 1000)
+            self.ghost_box.rotation_y = (build_rot % 4) * 90
+            can_place_fn = getattr(sim, "can_place_active_at", None)
+            if callable(can_place_fn):
+                try:
+                    valid = bool(can_place_fn(safe_place, safe_target))
+                except (TypeError, AttributeError, ValueError):
+                    valid = False
+            else:
+                valid = False
             self.ghost_box.color = color.rgba32(56, 224, 148, 120) if valid else color.rgba32(239, 68, 68, 120)
             self.target_outline.enabled = False
 
@@ -803,8 +1497,8 @@ class EntityRenderer:
                     bar.color = r_col
             else:
                 self.range_ring.enabled = False
-        elif target_block is not None:
-            tx, ty, tz = target_block
+        elif safe_target is not None:
+            tx, ty, tz = safe_target
             self.target_outline.enabled = True
             self.target_outline.position = (tx + 0.5, ty + 0.5, tz + 0.5)
             self.ghost_box.enabled = False
@@ -814,29 +1508,94 @@ class EntityRenderer:
             self.ghost_box.enabled = False
             self.range_ring.enabled = False
 
-        # 탈것(광산 수레/나룻배) 동기화
-        v_ids = set(sim.vehicles.keys())
+        # 채굴 진행 균열 오버레이
+        self._sync_mining_crack_overlay(p)
+
+        # 탈것(광산 수레/나룻배) 동기화 + 기울기·부력·애니메이션·접지 그림자
+        valid_vehicles: list[tuple[str, Any]] = []
+        for veh in vehicles.values():
+            if veh is None:
+                continue
+            vid = getattr(veh, "vehicle_id", None)
+            if not isinstance(vid, str) or not vid:
+                continue
+            valid_vehicles.append((vid, veh))
+        v_ids = {vid for vid, _ in valid_vehicles}
         for vid in list(self.vehicle_nodes.keys()):
             if vid not in v_ids:
-                destroy(self.vehicle_nodes.pop(vid))
-        for veh in sim.vehicles.values():
-            ent = self.vehicle_nodes.get(veh.vehicle_id)
+                _safe_destroy(self.vehicle_nodes.pop(vid))
+                _safe_destroy(self._vehicle_shadows.pop(vid, None))
+        for vid, veh in valid_vehicles:
+            raw_vkind = getattr(veh, "kind", "rowboat")
+            vkind = raw_vkind if isinstance(raw_vkind, str) else "rowboat"
+            ent = self.vehicle_nodes.get(vid)
             if ent is None:
-                ent = self._build_vehicle_entity(veh.kind)
-                self.vehicle_nodes[veh.vehicle_id] = ent
-            if _is_finite_vec3(veh.pos):
-                ent.position = (float(veh.pos.x), float(veh.pos.y), float(veh.pos.z))
-            ent.rotation_y = _finite_or(veh.yaw, _finite_or(ent.rotation_y, 0.0))
+                ent = self._build_vehicle_entity(vkind)
+                self.vehicle_nodes[vid] = ent
+            vsh = self._vehicle_shadows.get(vid)
+            if vsh is None:
+                v_rad = 0.85 if vkind == "minecart" else 1.05
+                vsh = build_contact_shadow_entity(
+                    self.root,
+                    self._shadow_tex,
+                    radius=v_rad,
+                    alpha=160,
+                    name=f"vehicle_shadow_{vid}",
+                )
+                self._vehicle_shadows[vid] = vsh
 
-        # 낚시 찌 및 낚싯줄 동기화
-        bp = sim.fishing.bobber_pos
-        if sim.fishing.active and _is_finite_vec3(bp):
+            if _is_finite_vec3(getattr(veh, "pos", None)):
+                ent.enabled = True
+                vx_p = float(veh.pos.x)
+                vy_p = float(veh.pos.y)
+                vz_p = float(veh.pos.z)
+                bob_off = _safe_float(getattr(veh, "bob_offset", 0.0), 0.0, -1.0, 1.0)
+                ent.position = (vx_p, vy_p + bob_off, vz_p)
+                v_gy = _find_ground_y_below(world, vx_p, vy_p, vz_p)
+                v_rad = 0.85 if vkind == "minecart" else 1.05
+                _update_world_shadow(vsh, vx_p, vy_p + bob_off, vz_p, v_gy, base_radius=v_rad, base_alpha=155)
+            else:
+                ent.enabled = False
+                vsh.enabled = False
+            prev_vyaw = _safe_angle_deg(getattr(ent, "rotation_y", 0.0), 0.0)
+            ent.rotation_y = _safe_angle_deg(getattr(veh, "yaw", None), prev_vyaw)
+            ent.rotation_x = -_safe_float(getattr(veh, "pitch_deg", 0.0), 0.0, -45.0, 45.0)
+            ent.rotation_z = _safe_float(getattr(veh, "roll_deg", 0.0), 0.0, -45.0, 45.0)
+
+            v_parts = getattr(ent, "_anim_parts", None)
+            v_spd = _safe_float(getattr(veh, "speed", 0.0), 0.0, 0.0, 40.0)
+            if isinstance(v_parts, dict):
+                if v_parts.get("kind") == "minecart" and v_spd > 0.05:
+                    for wh in v_parts.get("wheels", ()):
+                        wh_prev = _safe_angle_deg(getattr(wh, "rotation_x", 0.0), 0.0)
+                        wh.rotation_x = (wh_prev + v_spd * phys_dt * 190.0) % 360.0
+                elif v_parts.get("kind") == "rowboat":
+                    oar_amp = min(28.0, 6.0 + v_spd * 5.0) if v_spd > 0.15 else 2.5
+                    oar_ang = math.sin(play_t * 6.5) * oar_amp
+                    oar_l = v_parts.get("oar_l")
+                    oar_r = v_parts.get("oar_r")
+                    if oar_l is not None:
+                        oar_l.rotation_y = oar_ang
+                    if oar_r is not None:
+                        oar_r.rotation_y = -oar_ang
+
+        # 낚시 찌 및 6세그먼트 카테너리 낚싯줄(+ 기존 fishing_line 계약 유지) + 수면 물결
+        bp = getattr(fishing, "bobber_pos", None) if fishing is not None else None
+        f_active = bool(getattr(fishing, "active", False)) if fishing is not None else False
+        raw_f_phase = getattr(fishing, "phase", "idle") if fishing is not None else "idle"
+        f_phase = raw_f_phase if isinstance(raw_f_phase, str) else "idle"
+        if f_active and f_phase != "idle" and _is_finite_vec3(bp):
             bpx, bpy, bpz = float(bp.x), float(bp.y), float(bp.z)
             self.bobber.enabled = True
-            bob = 0.22 * math.sin(self._walk_phase * 2.5 + play_t * 12.0) if sim.fishing.phase == "bite" else 0.04 * math.sin(play_t * 3.0)
-            by = bpy + bob
+            bob_dip = _safe_float(getattr(fishing, "bobber_dip", 0.0), 0.0, -1.0, 1.0)
+            bob = (
+                0.22 * math.sin(self._walk_phase * 2.5 + play_t * 12.0)
+                if f_phase == "bite"
+                else 0.04 * math.sin(play_t * 3.0)
+            )
+            by = bpy + bob - bob_dip
             self.bobber.position = (bpx, by, bpz)
-            self.bobber.color = color.hex("#FACC15") if sim.fishing.phase == "bite" else color.hex("#EF4444")
+            self.bobber.color = color.rgb32(250, 204, 21) if f_phase == "bite" else color.rgb32(239, 68, 68)
 
             yaw_rad = math.radians(yaw)
             hx = px + math.sin(yaw_rad) * 0.65
@@ -847,33 +1606,137 @@ class EntityRenderer:
                 self.fishing_line.enabled = True
                 self.fishing_line.position = ((hx + bpx) * 0.5, (hy + by) * 0.5, (hz + bpz) * 0.5)
                 self.fishing_line.scale = (0.025, 0.025, dist)
-                self.fishing_line.look_at(UVec3(bpx, by, bpz))
+                look_at = getattr(self.fishing_line, "look_at", None)
+                if callable(look_at):
+                    try:
+                        look_at(UVec3(bpx, by, bpz))
+                    except Exception:  # noqa: BLE001
+                        pass
+
+                tension = _safe_float(getattr(fishing, "line_tension", 0.0), 0.0, 0.0, 1.0)
+                sag = max(0.03, (1.0 - 0.82 * tension) * min(0.85, dist * 0.16))
+                n_seg = len(self._fishing_segments)
+                for idx, seg in enumerate(self._fishing_segments):
+                    u0 = idx / float(n_seg)
+                    u1 = (idx + 1) / float(n_seg)
+                    x0 = hx + (bpx - hx) * u0
+                    y0 = hy + (by - hy) * u0 - 4.0 * sag * u0 * (1.0 - u0)
+                    z0 = hz + (bpz - hz) * u0
+                    x1 = hx + (bpx - hx) * u1
+                    y1 = hy + (by - hy) * u1 - 4.0 * sag * u1 * (1.0 - u1)
+                    z1 = hz + (bpz - hz) * u1
+                    dx = x1 - x0
+                    dy = y1 - y0
+                    dz = z1 - z0
+                    seg_len = math.hypot(dx, dy, dz)
+                    seg.enabled = True
+                    seg.position = ((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5)
+                    seg.scale = (0.020, 0.020, max(0.04, seg_len))
+                    seg.rotation_y = math.degrees(math.atan2(dx, dz))
+                    seg.rotation_x = -math.degrees(math.atan2(dy, max(1e-5, math.hypot(dx, dz))))
+                    seg.rotation_z = 0.0
             else:
                 self.fishing_line.enabled = False
+                self._hide_fishing_segments()
+
+            cast_prog = _safe_float(getattr(fishing, "cast_progress", 1.0), 1.0, 0.0, 1.0)
+            if cast_prog >= 0.99:
+                self._bobber_ripple_cd -= phys_dt
+                if self._bobber_ripple_cd <= 0.0 and safe_dt > 0.0:
+                    is_bite = f_phase == "bite"
+                    vfx.spawn_water_ripple(
+                        self.root,
+                        self.particles,
+                        bpx,
+                        bpy + 0.03,
+                        bpz,
+                        1.45 if is_bite else 0.95,
+                        ttl=0.45 if is_bite else 0.60,
+                        alpha=185 if is_bite else 130,
+                        max_particles=MAX_PARTICLES,
+                    )
+                    self._bobber_ripple_cd = 0.32 if is_bite else 0.95
         else:
             self.bobber.enabled = False
             self.fishing_line.enabled = False
+            self._hide_fishing_segments()
+            self._bobber_ripple_cd = 0.0
 
-        # 몬스터 동기화 (피격 섬광 > 둔화 냉기 > 기본색, 보스 2페이즈 진홍빛 오라/맥동)
-        m_ids = {m.entity_id for m in sim.monsters}
+        # 몬스터·보스 동기화 (다관절 모션, 피격/둔화 색상, P2 오라, 접지 그림자, 보스 AoE 예고 링)
+        valid_monsters: list[tuple[str, Any]] = []
+        for mob in monsters:
+            mid = getattr(mob, "entity_id", None)
+            if not isinstance(mid, str) or not mid:
+                continue
+            valid_monsters.append((mid, mob))
+        m_ids = {mid for mid, _ in valid_monsters}
         for mid in list(self.mob_nodes.keys()):
             if mid not in m_ids:
-                destroy(self.mob_nodes.pop(mid))
-        for mob in sim.monsters:
-            ent = self.mob_nodes.get(mob.entity_id)
+                _safe_destroy(self.mob_nodes.pop(mid))
+                _safe_destroy(self._mob_shadows.pop(mid, None))
+                tel_entry = self._telegraph_nodes.pop(mid, None)
+                if tel_entry is not None:
+                    tel_entry[0].enabled = False
+                    tel_entry[1].enabled = False
+                    _safe_destroy(tel_entry[0])
+                    _safe_destroy(tel_entry[1])
+
+        for mid, mob in valid_monsters:
+            ent = self.mob_nodes.get(mid)
             if ent is None:
                 ent = self._build_monster_entity(mob)
-                self.mob_nodes[mob.entity_id] = ent
-            if _is_finite_vec3(mob.pos):
-                ent.position = (float(mob.pos.x), float(mob.pos.y), float(mob.pos.z))
-            mfx = _finite_opt(mob.facing_x)
-            mfz = _finite_opt(mob.facing_z)
+                self.mob_nodes[mid] = ent
+            raw_enemy_id = getattr(mob, "enemy_id", "")
+            enemy_id = raw_enemy_id if isinstance(raw_enemy_id, str) else ""
+            edef = ENEMIES.get(enemy_id) if enemy_id else None
+            mob_rad = max(edef.size[0], edef.size[2]) * 0.62 if edef is not None else 0.55
+
+            msh = self._mob_shadows.get(mid)
+            if msh is None:
+                msh = build_contact_shadow_entity(
+                    self.root,
+                    self._shadow_tex,
+                    radius=mob_rad,
+                    alpha=175 if (edef and edef.is_boss) else 160,
+                    name=f"mob_shadow_{mid}",
+                )
+                self._mob_shadows[mid] = msh
+
+            mx = 0.0
+            my = 0.0
+            mz = 0.0
+            hover_off = _safe_float(getattr(mob, "hover_offset", 0.0), 0.0, -1.5, 2.5)
+            pos_valid = _is_finite_vec3(getattr(mob, "pos", None))
+            if pos_valid:
+                ent.enabled = True
+                mx, my, mz = float(mob.pos.x), float(mob.pos.y), float(mob.pos.z)
+                ent.position = (mx, my + hover_off, mz)
+                mob_gy = _find_ground_y_below(world, mx, my, mz)
+                _update_world_shadow(
+                    msh,
+                    mx,
+                    my + hover_off,
+                    mz,
+                    mob_gy,
+                    base_radius=mob_rad,
+                    base_alpha=180 if (edef and edef.is_boss) else 160,
+                )
+            else:
+                ent.enabled = False
+                mob_gy = 0.0
+                msh.enabled = False
+
+            mfx = _finite_opt(getattr(mob, "facing_x", None))
+            mfz = _finite_opt(getattr(mob, "facing_z", None))
             if mfx is not None and mfz is not None:
                 ent.rotation_y = math.degrees(math.atan2(mfx, mfz))
+
             body = ent._body  # type: ignore[attr-defined]
-            if mob.hurt_flash > 0.0:
-                body.color = color.white
-            elif mob.slow_timer > 0.0:
+            hurt_flash = _safe_float(getattr(mob, "hurt_flash", 0.0), 0.0, 0.0, 1e4)
+            slow_timer = _safe_float(getattr(mob, "slow_timer", 0.0), 0.0, 0.0, 1e4)
+            if hurt_flash > 0.0:
+                body.color = color.rgb32(255, 255, 255)
+            elif slow_timer > 0.0:
                 br, bg, bb = ent._base_rgb  # type: ignore[attr-defined]
                 body.color = color.rgb32(
                     _clamp_byte(br * 0.4 + 56.0 * 0.6),
@@ -883,14 +1746,17 @@ class EntityRenderer:
             else:
                 body.color = ent._base_color  # type: ignore[attr-defined]
 
+            self._animate_monster_parts(ent, mob, play_t)
+
             if getattr(ent, "_is_boss", False):
                 crown = getattr(ent, "_crown", None)
                 aura = getattr(ent, "_p2_aura", None)
-                if mob.boss_phase >= 2:
+                boss_phase = _safe_int(getattr(mob, "boss_phase", 1), 1, 0, 10)
+                if boss_phase >= 2:
                     pulse = 1.0 + 0.04 * math.sin(play_t * 8.0)
                     ent.scale = (pulse, pulse, pulse)
                     if crown is not None:
-                        crown.color = color.hex("#F43F5E")
+                        crown.color = color.rgb32(244, 63, 94)
                     if aura is not None:
                         aura.enabled = True
                         aura_a = _clamp_byte(56.0 + 36.0 * (0.5 + 0.5 * math.sin(play_t * 10.0)))
@@ -898,16 +1764,18 @@ class EntityRenderer:
                 else:
                     ent.scale = (1.0, 1.0, 1.0)
                     if crown is not None:
-                        crown.color = color.hex("#FACC15")
+                        crown.color = color.rgb32(250, 204, 21)
                     if aura is not None:
                         aura.enabled = False
+
+            self._sync_boss_telegraph(mob, mx, mob_gy, mz, play_t, pos_valid=pos_valid)
 
             hp_bar = getattr(ent, "_hp_bar", None)
             if hp_bar is not None:
                 hp_root, hp_fill = hp_bar
-                hp_val = _finite_or(mob.hp, 0.0)
-                max_hp_val = max(1.0, _finite_or(mob.max_hp, 1.0))
-                if hp_val < max_hp_val:
+                hp_val = _finite_or(getattr(mob, "hp", 0.0), 0.0)
+                max_hp_val = max(1.0, _finite_or(getattr(mob, "max_hp", 1.0), 1.0))
+                if pos_valid and hp_val < max_hp_val:
                     hp_root.enabled = True
                     ratio = hp_val / max_hp_val
                     ratio = max(0.0, min(1.0, ratio if math.isfinite(ratio) else 0.0))
@@ -915,64 +1783,132 @@ class EntityRenderer:
                 else:
                     hp_root.enabled = False
 
-        # 투사체 동기화
-        p_ids = {pr.proj_id for pr in sim.projectiles}
+        # 투사체 동기화 (방향 정렬 + 혜성/궤적 스파크)
+        valid_projs: list[tuple[str, Any]] = []
+        for pr in projectiles:
+            pid = getattr(pr, "proj_id", None)
+            if not isinstance(pid, str) or not pid:
+                continue
+            valid_projs.append((pid, pr))
+        p_ids = {pid for pid, _ in valid_projs}
         for pid in list(self.proj_nodes.keys()):
             if pid not in p_ids:
-                destroy(self.proj_nodes.pop(pid))
-        for pr in sim.projectiles:
-            ent = self.proj_nodes.get(pr.proj_id)
+                _safe_destroy(self.proj_nodes.pop(pid))
+                self._proj_trail_timers.pop(pid, None)
+        trail_interval = 0.06 if self._quality == "high" else 0.12
+        for pid, pr in valid_projs:
+            ent = self.proj_nodes.get(pid)
+            raw_pkind = getattr(pr, "kind", "bolt")
+            pkind = raw_pkind if isinstance(raw_pkind, str) else "bolt"
             if ent is None:
-                ent = Entity(parent=self.root, model="cube", color=color.hex(pr.color_hex), scale=(0.24, 0.24, 0.42), unlit=True)
-                self.proj_nodes[pr.proj_id] = ent
-            if _is_finite_vec3(pr.pos):
-                ent.position = (float(pr.pos.x), float(pr.pos.y), float(pr.pos.z))
+                ent = build_projectile_model(self.root, pkind, getattr(pr, "color_hex", "#FDE047"))
+                self.proj_nodes[pid] = ent
+                self._proj_trail_timers[pid] = 0.0
+            if _is_finite_vec3(getattr(pr, "pos", None)):
+                ent.enabled = True
+                prx, pry, prz = float(pr.pos.x), float(pr.pos.y), float(pr.pos.z)
+                ent.position = (prx, pry, prz)
+                pr_vel = getattr(pr, "vel", None)
+                if _is_finite_vec3(pr_vel):
+                    pvx, pvy, pvz = float(pr_vel.x), float(pr_vel.y), float(pr_vel.z)
+                    horiz = math.hypot(pvx, pvz)
+                    if horiz > 1e-4 or abs(pvy) > 1e-4:
+                        ent.rotation_y = math.degrees(math.atan2(pvx, pvz))
+                        if pkind == "boulder":
+                            age = _safe_float(getattr(pr, "age", 0.0), 0.0, 0.0, 1e4)
+                            ent.rotation_x = (age * 340.0) % 360.0
+                            ent.rotation_z = (age * 210.0) % 360.0
+                        else:
+                            ent.rotation_x = -math.degrees(math.atan2(pvy, max(1e-5, horiz)))
+                            ent.rotation_z = 0.0
 
-        # 드랍 아이템 동기화
-        d_ids = {d.drop_id for d in sim.drops}
+                t_cd = self._proj_trail_timers.get(pid, 0.0) - phys_dt
+                if t_cd <= 0.0 and safe_dt > 0.0:
+                    vfx.spawn_burst(
+                        self.root,
+                        self.particles,
+                        prx,
+                        pry,
+                        prz,
+                        getattr(pr, "color_hex", "#FDE047"),
+                        1,
+                        max_particles=MAX_PARTICLES,
+                        kind="spark",
+                        gravity=0.8 if pkind != "boulder" else 6.0,
+                        speed_range=(0.15, 0.55),
+                        up_range=(0.0, 0.35),
+                        scale=0.075 if pkind == "arrow" else 0.11,
+                        ttl_range=(0.12, 0.22),
+                        alpha=195,
+                    )
+                    t_cd = trail_interval
+                self._proj_trail_timers[pid] = t_cd
+            else:
+                ent.enabled = False
+
+        # 드랍 아이템 동기화 (드랍 컨테이너 내부에 회전 큐브 + 소유 접지 그림자 배치)
+        valid_drops: list[tuple[str, Any]] = []
+        for d in drops:
+            did = getattr(d, "drop_id", None)
+            if not isinstance(did, str) or not did:
+                continue
+            valid_drops.append((did, d))
+        d_ids = {did for did, _ in valid_drops}
         for did in list(self.drop_nodes.keys()):
             if did not in d_ids:
-                destroy(self.drop_nodes.pop(did))
-        for d in sim.drops:
-            ent = self.drop_nodes.get(d.drop_id)
+                _safe_destroy(self.drop_nodes.pop(did))
+        for did, d in valid_drops:
+            ent = self.drop_nodes.get(did)
             if ent is None:
-                c = ITEMS[d.item_id].color_hex if d.item_id in ITEMS else "#F8FAFC"
-                ent = Entity(parent=self.root, model="cube", color=color.hex(c), scale=0.30, unlit=True)
-                self.drop_nodes[d.drop_id] = ent
-            bphase = _finite_or(d.bob_phase, 0.0) % math.tau
-            if _is_finite_vec3(d.pos):
-                ent.position = (float(d.pos.x), float(d.pos.y) + 0.14 * math.sin(bphase), float(d.pos.z))
-            ent.rotation_y = (bphase * 55.0) % 360.0
-
-        # 파티클·확산 링·트레이서 및 플로팅 텍스트 갱신
-        for pt in list(self.particles):
-            pt.ttl -= safe_dt
-            if pt.ttl <= 0.0:
-                destroy(pt.ent)
-                self.particles.remove(pt)
-                continue
-            life_ratio = max(0.0, min(1.0, pt.ttl / pt.max_ttl))
-            r, g, b = pt.base_rgb
-            if pt.kind == "ring":
-                cur_r = pt.target_radius * (0.25 + 0.75 * (1.0 - life_ratio))
-                pt.ent.scale = (cur_r, 1.0, cur_r)
-                bar_col = color.rgba32(r, g, b, _clamp_byte(210.0 * life_ratio))
-                for bar in pt.extra_bars:
-                    bar.color = bar_col
-            elif pt.kind == "tracer":
-                pt.ent.color = color.rgba32(r, g, b, _clamp_byte(230.0 * life_ratio))
+                raw_iid = getattr(d, "item_id", None)
+                c = ITEMS[raw_iid].color_hex if isinstance(raw_iid, str) and raw_iid in ITEMS else "#F8FAFC"
+                ent = build_drop_model(self.root, c, self._shadow_tex)
+                self.drop_nodes[did] = ent
+            bphase = _world_coord_or(getattr(d, "bob_phase", 0.0), 0.0) % math.tau
+            bob_y = 0.14 * math.sin(bphase)
+            if _is_finite_vec3(getattr(d, "pos", None)):
+                ent.enabled = True
+                dx, dy, dz = float(d.pos.x), float(d.pos.y), float(d.pos.z)
+                ent.position = (dx, dy, dz)
+                visual = getattr(ent, "_visual", None)
+                if visual is not None:
+                    visual.position = (0.0, bob_y, 0.0)
+                    visual.rotation_y = (bphase * 55.0) % 360.0
+                else:
+                    ent.position = (dx, dy + bob_y, dz)
+                    ent.rotation_y = (bphase * 55.0) % 360.0
+                dsh = getattr(ent, "_shadow", None)
+                if dsh is not None:
+                    d_gy = _find_ground_y_below(world, dx, dy, dz)
+                    h = max(0.0, (dy + bob_y) - d_gy)
+                    if h > 8.0:
+                        dsh.enabled = False
+                    else:
+                        dsh.enabled = True
+                        sf = max(0.35, 1.0 - h * 0.15)
+                        af = max(0.15, 1.0 - h * 0.22)
+                        diam = 0.52 * sf
+                        dsh.position = (0.0, d_gy - dy + 0.026, 0.0)
+                        dsh.scale = (diam, diam, 1.0)
+                        dsh.color = color.rgba32(12, 16, 26, _clamp_byte(145.0 * af))
             else:
-                pt.vy -= 11.0 * safe_dt
-                pt.ent.position += UVec3(pt.vx * safe_dt, pt.vy * safe_dt, pt.vz * safe_dt)
-                pt.ent.scale = max(0.02, pt.ttl * 0.35)
+                ent.enabled = False
+                dsh = getattr(ent, "_shadow", None)
+                if dsh is not None:
+                    dsh.enabled = False
+
+        # 물리 VFX 파티클(바운스 파편·베기 아크·충격파·물결·잔상·트레이서) 및 플로팅 텍스트 갱신
+        vfx.update_particles(self.particles, safe_dt, world=world)
 
         for ft in list(self.float_texts):
             ft.ttl -= safe_dt
-            if ft.ttl <= 0.0:
-                destroy(ft.ent)
+            if not math.isfinite(ft.ttl) or ft.ttl <= 0.0:
+                _safe_destroy(ft.ent)
                 self.float_texts.remove(ft)
                 continue
-            ft.ent.y += ft.vy * safe_dt
+            ft.py += ft.vy * phys_dt
+            if math.isfinite(ft.py):
+                ft.ent.position = (ft.px, ft.py, ft.pz)
             alpha = _clamp_byte(255.0 * max(0.0, min(1.0, ft.ttl / ft.max_ttl)))
             r, g, b = ft.base_rgb
             ft.ent.color = color.rgba32(r, g, b, alpha)

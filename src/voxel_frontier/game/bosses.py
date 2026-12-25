@@ -9,9 +9,18 @@ import math
 from typing import TYPE_CHECKING, Any
 
 from voxel_frontier.core.events import EventKind, GameEvent, make_event
-from voxel_frontier.core.math_utils import normalize_2d
-from voxel_frontier.core.types import BiomeId, DayPhase, Vec3
-from voxel_frontier.data.catalog import ENEMIES, EnemyDef, ITEMS, SKILLS, STRUCTURES, tr
+from voxel_frontier.core.math_utils import clamp, normalize_2d
+from voxel_frontier.core.types import BiomeId, BlockId, DayPhase, PhysicsCue, Vec3
+from voxel_frontier.data.catalog import (
+    ENEMIES,
+    EnemyDef,
+    ITEMS,
+    SKILLS,
+    STRUCTURES,
+    get_mob_physics,
+    get_surface_material,
+    tr,
+)
 from voxel_frontier.game.combat import (
     COMBO_HIT_STOP,
     COMBO_KNOCKBACK,
@@ -32,7 +41,15 @@ from voxel_frontier.game.defense import (
 )
 from voxel_frontier.game.entities import MonsterEntity, ProjectileEntity
 from voxel_frontier.game.lifestyle import apply_timed_buff
-from voxel_frontier.world.physics import default_solid_query, move_and_collide, raycast_voxel
+from voxel_frontier.world.chunk import WATER_SURFACE_OFFSET
+from voxel_frontier.world.physics import (
+    collides_aabb,
+    compute_submersion,
+    default_solid_query,
+    move_and_collide_detailed,
+    raycast_voxel,
+    sample_water_wave,
+)
 
 if TYPE_CHECKING:
     from voxel_frontier.game.simulation import BossStatus, SimulationEngine
@@ -43,6 +60,63 @@ MAX_AMBIENT_MOBS: int = 12
 PICKUP_RADIUS: float = 2.1
 MAGNET_RADIUS: float = 4.2
 MAGNET_SPEED: float = 7.5
+BOSS_TELEGRAPH_LEAD: float = 0.85
+_BOSS_AOE_RADIUS: dict[str, float] = {
+    "forest_guardian": 4.5,
+    "mountain_golem_boss": 4.2,
+    "crystal_lord": 3.5,
+}
+DROP_GRAVITY: float = 18.0
+DROP_HALF_W: float = 0.15
+DROP_HEIGHT: float = 0.30
+DROP_RESTITUTION: float = 0.42
+DROP_GROUND_DAMP: float = 0.70
+DROP_MIN_BOUNCE_VY: float = 1.1
+DROP_CUE_BOUNCE_VY: float = 2.0
+_MAX_ENTITY_COORD: float = 1e7
+
+
+_MAX_STEP_DT: float = 0.25
+
+
+def _is_finite_real(v: object) -> bool:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(v))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _finite_or(v: object, default: float = 0.0) -> float:
+    if not _is_finite_real(v):
+        return default
+    return float(v)  # type: ignore[arg-type]
+
+
+def _clamp_dt(dt: object) -> float | None:
+    if not _is_finite_real(dt):
+        return None
+    dt_f = float(dt)  # type: ignore[arg-type]
+    if dt_f <= 0.0:
+        return None
+    return min(dt_f, _MAX_STEP_DT)
+
+
+def _is_finite_vec3(v: Vec3) -> bool:
+    return (
+        isinstance(v, Vec3)
+        and _is_finite_real(v.x)
+        and _is_finite_real(v.y)
+        and _is_finite_real(v.z)
+        and max(abs(float(v.x)), abs(float(v.y)), abs(float(v.z))) <= _MAX_ENTITY_COORD
+    )
+
+
+def _emit_cue(sim: SimulationEngine, cue: PhysicsCue) -> None:
+    emit = getattr(sim, "emit_physics_cue", None)
+    if callable(emit):
+        emit(cue)
 
 # 카탈로그에서 동적으로 보스 집합·제단 매핑을 파생 (하드코딩 방지)
 BOSS_IDS: frozenset[str] = frozenset(eid for eid, edef in ENEMIES.items() if edef.is_boss)
@@ -78,19 +152,77 @@ CHAMPION_BONUS: dict[str, float] = {
 }
 
 
-def aim_velocity_3d(src: Vec3, dst: Vec3, speed: float, spread_yaw: float = 0.0) -> Vec3:
-    """출발점에서 목표점 중심까지 3차원 방향을 유지하며 수평 확산각을 적용한 속도 벡터를 반환한다."""
+def aim_velocity_3d(
+    src: Vec3,
+    dst: Vec3,
+    speed: float,
+    spread_yaw: float = 0.0,
+    gravity: float = 0.0,
+) -> Vec3:
+    """출발점에서 목표점 중심까지 3차원 방향(또는 중력 보정 탄도각)을 계산한 속도 벡터를 반환한다."""
+    if (
+        not _is_finite_vec3(src)
+        or not _is_finite_vec3(dst)
+        or not _is_finite_real(speed)
+        or not _is_finite_real(spread_yaw)
+        or not _is_finite_real(gravity)
+    ):
+        return Vec3(0.0, 0.0, 0.0)
+    spd = float(speed)
+    if spd <= 0.0:
+        return Vec3(0.0, 0.0, 0.0)
     dx = dst.x - src.x
     dy = dst.y - src.y
     dz = dst.z - src.z
-    if spread_yaw != 0.0:
-        cos_a = math.cos(spread_yaw)
-        sin_a = math.sin(spread_yaw)
+    syaw = float(spread_yaw)
+    if syaw != 0.0:
+        cos_a = math.cos(syaw)
+        sin_a = math.sin(syaw)
         rx = dx * cos_a + dz * sin_a
         rz = -dx * sin_a + dz * cos_a
         dx, dz = rx, rz
-    ln = max(1e-5, math.hypot(dx, dy, dz))
-    return Vec3(dx / ln * speed, dy / ln * speed, dz / ln * speed)
+    grav = float(gravity)
+    if grav <= 0.0:
+        ln = math.hypot(dx, dy, dz)
+        if not math.isfinite(ln) or ln < 1e-5:
+            return Vec3(0.0, 0.0, 0.0)
+        vx = (dx / ln) * spd
+        vy = (dy / ln) * spd
+        vz = (dz / ln) * spd
+        if not (math.isfinite(vx) and math.isfinite(vy) and math.isfinite(vz)):
+            return Vec3(0.0, 0.0, 0.0)
+        return Vec3(vx, vy, vz)
+
+    horiz = math.hypot(dx, dz)
+    if not math.isfinite(horiz):
+        return Vec3(0.0, 0.0, 0.0)
+    if horiz < 1e-4:
+        return Vec3(0.0, math.copysign(spd, dy) if dy != 0.0 else spd, 0.0)
+    v2 = spd * spd
+    if not math.isfinite(v2):
+        theta = math.atan2(dy, horiz)
+    else:
+        v4 = v2 * v2
+        term = grav * (grav * horiz * horiz + 2.0 * dy * v2)
+        disc = v4 - term
+        if not math.isfinite(disc):
+            theta = math.atan2(dy, horiz)
+        elif disc >= 0.0:
+            denom = grav * horiz
+            if denom > 1e-12 and math.isfinite(denom):
+                tan_theta = (v2 - math.sqrt(disc)) / denom
+                theta = math.atan(tan_theta) if math.isfinite(tan_theta) else math.atan2(dy, horiz)
+            else:
+                theta = math.atan2(dy, horiz)
+        else:
+            theta = math.pi * 0.25
+    vh = spd * math.cos(theta)
+    vy = spd * math.sin(theta)
+    vx = (dx / horiz) * vh
+    vz = (dz / horiz) * vh
+    if not (math.isfinite(vx) and math.isfinite(vy) and math.isfinite(vz)):
+        return Vec3(0.0, 0.0, 0.0)
+    return Vec3(vx, vy, vz)
 
 
 def seed_initial_mobs(sim: SimulationEngine) -> None:
@@ -213,47 +345,84 @@ def update_ambient_spawns(sim: SimulationEngine, dt: float) -> None:
 
 
 def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> None:
-    """일반·습격·보스 몬스터 AI, 구조물 파괴, 3D 원거리 사격 및 이동을 갱신한다."""
+    """일반·습격·보스 몬스터 AI, 질량 기반 넉백 감쇠, 개체군 이동 특성 및 충돌을 갱신한다."""
+    safe_dt = _clamp_dt(dt)
+    if safe_dt is None:
+        return
+    dt = safe_dt
     p = sim.player
     blocked = sim._blocked_structure_cells()
     is_solid = default_solid_query(sim.world, blocked)
 
     for mob in list(sim.monsters):
         edef = ENEMIES[mob.enemy_id]
-        mob.hurt_flash = max(0.0, mob.hurt_flash - dt)
-        mob.slow_timer = max(0.0, mob.slow_timer - dt)
-        mob.attack_cooldown = max(0.0, mob.attack_cooldown - dt)
-        mob.ai_timer -= dt
+        mob.hurt_flash = max(0.0, _finite_or(mob.hurt_flash, 0.0) - dt)
+        mob.slow_timer = max(0.0, _finite_or(mob.slow_timer, 0.0) - dt)
+        mob.attack_cooldown = max(0.0, _finite_or(mob.attack_cooldown, 0.0) - dt)
+        mob.hop_timer = max(0.0, _finite_or(mob.hop_timer, 0.0) - dt)
+        mob.ai_timer = _finite_or(mob.ai_timer, 0.0) - dt
 
-        dist_p = math.hypot(p.pos.x - mob.pos.x, p.pos.z - mob.pos.z)
+        if not _is_finite_vec3(mob.pos):
+            sim.monsters.remove(mob)
+            continue
+        try:
+            dist_p = math.hypot(p.pos.x - mob.pos.x, p.pos.z - mob.pos.z)
+        except (TypeError, ValueError, OverflowError):
+            dist_p = math.inf
         if not (dist_p <= 52.0) and not mob.is_raider and not edef.is_boss:
             sim.monsters.remove(mob)
             continue
+        if not _is_finite_vec3(mob.vel):
+            mob.vel = Vec3(0.0, 0.0, 0.0)
+        mob.kb_vel_x = clamp(float(mob.kb_vel_x), -64.0, 64.0) if _is_finite_real(mob.kb_vel_x) else 0.0
+        mob.kb_vel_z = clamp(float(mob.kb_vel_z), -64.0, 64.0) if _is_finite_real(mob.kb_vel_z) else 0.0
 
         if edef.is_boss:
             update_boss_ai(sim, mob, edef, dt, dist_p, events)
 
-        spd_mult = 0.42 if mob.slow_timer > 0.0 else 1.0
+        _mass, _poise, motion_style = get_mob_physics(mob.enemy_id)
+        half_w = min(0.95, max(0.36, edef.size[0] * 0.36)) if edef.is_boss else 0.36
+        was_grounded = abs(mob.vel.y) <= 1e-4 and collides_aabb(
+            Vec3(mob.pos.x, mob.pos.y - 0.08, mob.pos.z), half_w, edef.size[1], is_solid
+        )
+
+        if motion_style == "hover":
+            submersion, water_top = 0.0, None
+        else:
+            submersion, water_top = compute_submersion(mob.pos, edef.size[1], sim.world)
+        in_water = submersion > 0.0 and water_top is not None
+
+        kb_decay_rate = 9.0 if in_water else (7.5 if was_grounded else 2.5)
+        kb_decay = math.exp(-kb_decay_rate * dt)
+        mob.kb_vel_x *= kb_decay
+        mob.kb_vel_z *= kb_decay
+        if math.hypot(mob.kb_vel_x, mob.kb_vel_z) < 0.05:
+            mob.kb_vel_x = 0.0
+            mob.kb_vel_z = 0.0
+
+        spd_mult = (0.42 if mob.slow_timer > 0.0 else 1.0) * (0.70 if in_water else 1.0)
+        if edef.is_boss and mob.telegraph_timer > 0.0:
+            spd_mult *= 0.35
+
         blocking_struct = None
+        ai_vx = 0.0
+        ai_vz = 0.0
         if mob.hurt_flash > 0.0:
-            mob.vel.x *= max(0.0, 1.0 - 6.0 * dt)
-            mob.vel.z *= max(0.0, 1.0 - 6.0 * dt)
+            ai_vx, ai_vz = 0.0, 0.0
         elif dist_p <= edef.aggro_range or mob.is_raider or edef.is_boss:
             nx, nz = normalize_2d(p.pos.x - mob.pos.x, p.pos.z - mob.pos.z)
             mob.facing_x, mob.facing_z = nx, nz
             if mob.is_raider and not edef.is_boss:
                 blocking_struct = find_blocking_defense_structure(sim, mob, nx, nz, edef.attack_range)
             if blocking_struct is not None:
-                mob.vel.x = 0.0
-                mob.vel.z = 0.0
+                ai_vx, ai_vz = 0.0, 0.0
                 try_raider_attack_structure(sim, mob, edef, blocking_struct, blocked, events)
             else:
                 if dist_p > (edef.attack_range * 0.85):
-                    mob.vel.x = nx * edef.move_speed * spd_mult
-                    mob.vel.z = nz * edef.move_speed * spd_mult
+                    ai_vx = nx * edef.move_speed * spd_mult
+                    ai_vz = nz * edef.move_speed * spd_mult
                 else:
-                    mob.vel.x = 0.0
-                    mob.vel.z = 0.0
+                    ai_vx, ai_vz = 0.0, 0.0
                 if dist_p <= edef.attack_range and mob.attack_cooldown <= 0.0:
                     mob.attack_cooldown = edef.attack_cooldown
                     if edef.is_ranged:
@@ -269,10 +438,15 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
                                 damage=edef.atk,
                                 ttl=1.5,
                                 color_hex="#F43F5E",
+                                prev_pos=src.copy(),
+                                gravity=0.0,
+                                drag=0.0,
+                                kind="orb",
                             )
                         )
                     elif abs(p.pos.y - mob.pos.y) <= 1.8:
-                        sim._damage_player(edef.atk, events)
+                        melee_knock = 6.5 if edef.is_boss else (5.0 if mob.enemy_id == "rock_golem" else 3.8)
+                        sim._damage_player(edef.atk, events, src_x=mob.pos.x, src_z=mob.pos.z, knock=melee_knock)
         else:
             if mob.ai_timer <= 0.0:
                 mob.ai_timer = sim.rng.uniform(2.0, 4.5)
@@ -282,26 +456,138 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
                     mob.wander_z = math.sin(ang) * edef.move_speed * 0.4
                 else:
                     mob.wander_x, mob.wander_z = 0.0, 0.0
-            mob.vel.x = mob.wander_x
-            mob.vel.z = mob.wander_z
+            water_drag_mult = 0.70 if in_water else 1.0
+            ai_vx = mob.wander_x * water_drag_mult
+            ai_vz = mob.wander_z * water_drag_mult
 
-        # 습격자는 닫힌 문·목재/석재 성벽을 뛰어넘지 않고 공격으로 돌파한다
-        if mob.hurt_flash <= 0.0 and blocking_struct is None and (abs(mob.vel.x) > 0.2 or abs(mob.vel.z) > 0.2):
-            fx = math.floor(mob.pos.x + (mob.facing_x * 0.7))
-            fz = math.floor(mob.pos.z + (mob.facing_z * 0.7))
-            fy = math.floor(mob.pos.y + 0.2)
-            st_ahead = sim.structures.get((fx, fy, fz))
-            is_defense_wall = (
-                mob.is_raider
-                and st_ahead is not None
-                and st_ahead.structure_type in DESTRUCTIBLE_DEFENSE_TYPES
-                and not (st_ahead.structure_type == "wood_door" and st_ahead.is_open)
+        mob.vel.x = ai_vx + mob.kb_vel_x
+        mob.vel.z = ai_vz + mob.kb_vel_z
+
+        if motion_style == "hover":
+            phase_seed = sum(ord(ch) for ch in mob.entity_id) * 0.17
+            base_hover = 0.95 if edef.is_boss else 0.65
+            amp = 0.22 if edef.is_boss else 0.18
+            omega = 1.9 if edef.is_boss else 2.6
+            raw_pt = getattr(sim, "play_seconds", 0.0)
+            play_t = math.fmod(float(raw_pt), math.tau / omega) if _is_finite_real(raw_pt) else 0.0
+            mob.hover_offset = base_hover + math.sin(play_t * omega + phase_seed) * amp
+            bx = math.floor(mob.pos.x)
+            bz = math.floor(mob.pos.z)
+            floor_y: float | None = None
+            start_by = math.floor(mob.pos.y + 0.25)
+            min_by = max(0, math.floor(mob.pos.y) - 4)
+            for by in range(start_by, min_by - 1, -1):
+                if is_solid(bx, by, bz):
+                    floor_y = float(by + 1)
+                    break
+                if sim.world.is_water(bx, by, bz):
+                    wy = sim.world.get_water_surface_y(bx, by, bz)
+                    floor_y = wy if wy is not None else float(by) + WATER_SURFACE_OFFSET
+                    break
+            if floor_y is not None:
+                target_y = floor_y + mob.hover_offset
+                spring = 7.0 if mob.hurt_flash > 0.0 else 14.0
+                mob.vel.y = clamp(mob.vel.y + ((target_y - mob.pos.y) * spring - mob.vel.y * 5.0) * dt, -6.0, 6.0)
+            else:
+                mob.vel.y = max(-6.0, mob.vel.y - GRAVITY * 0.35 * dt)
+        elif in_water and water_top is not None:
+            mob.hover_offset = 0.0
+            if mob.vel.y < -2.5 and dist_p <= 20.0:
+                _emit_cue(
+                    sim,
+                    PhysicsCue(
+                        kind="water_splash",
+                        pos=Vec3(mob.pos.x, water_top, mob.pos.z),
+                        normal=Vec3(0.0, 1.0, 0.0),
+                        vel=Vec3(0.0, min(3.5, abs(mob.vel.y) * 0.4), 0.0),
+                        intensity=clamp(abs(mob.vel.y) / 10.0, 0.35, 1.2),
+                        material="water",
+                        color_hex="#3098D6",
+                        radius=0.55,
+                    ),
+                )
+            wave_h, _, _ = sample_water_wave(mob.pos.x, mob.pos.z, sim.play_seconds)
+            target_y = water_top + wave_h - edef.size[1] * 0.55
+            mob.vel.y = clamp(mob.vel.y + ((target_y - mob.pos.y) * 16.0 - mob.vel.y * 4.5) * dt, -4.0, 4.5)
+        else:
+            mob.hover_offset = 0.0
+            # 습격자는 닫힌 문·목재/석재 성벽을 뛰어넘지 않고 공격으로 돌파한다
+            ledge_jumped = False
+            if mob.hurt_flash <= 0.0 and blocking_struct is None and (abs(mob.vel.x) > 0.2 or abs(mob.vel.z) > 0.2):
+                fx = math.floor(mob.pos.x + (mob.facing_x * 0.7))
+                fz = math.floor(mob.pos.z + (mob.facing_z * 0.7))
+                fy = math.floor(mob.pos.y + 0.2)
+                st_ahead = sim.structures.get((fx, fy, fz))
+                is_defense_wall = (
+                    mob.is_raider
+                    and st_ahead is not None
+                    and st_ahead.structure_type in DESTRUCTIBLE_DEFENSE_TYPES
+                    and not (st_ahead.structure_type == "wood_door" and st_ahead.is_open)
+                )
+                if not is_defense_wall and is_solid(fx, fy, fz) and not is_solid(fx, fy + 1, fz) and was_grounded:
+                    mob.vel.y = 7.4
+                    ledge_jumped = True
+            if (
+                not ledge_jumped
+                and motion_style == "hop"
+                and was_grounded
+                and mob.hurt_flash <= 0.0
+                and blocking_struct is None
+                and mob.hop_timer <= 0.0
+                and math.hypot(ai_vx, ai_vz) > 0.25
+            ):
+                mob.vel.y = 5.0
+                mob.hop_timer = 0.75
+                if dist_p <= 16.0:
+                    _emit_cue(
+                        sim,
+                        PhysicsCue(
+                            kind="jump",
+                            pos=mob.pos.copy(),
+                            normal=Vec3(0.0, 1.0, 0.0),
+                            vel=Vec3(ai_vx * 0.25, 2.0, ai_vz * 0.25),
+                            intensity=0.45,
+                            material="slime",
+                            color_hex=edef.body_color,
+                            radius=0.35,
+                        ),
+                    )
+            mob.vel.y = max(-24.0, mob.vel.y - GRAVITY * dt)
+
+        res = move_and_collide_detailed(
+            mob.pos,
+            mob.vel,
+            dt,
+            half_w,
+            edef.size[1],
+            is_solid,
+            was_on_ground=was_grounded,
+        )
+        if res.hit_x:
+            mob.kb_vel_x = 0.0
+        if res.hit_z:
+            mob.kb_vel_z = 0.0
+        if res.landed and res.land_speed > 5.0 and motion_style == "heavy" and dist_p <= 24.0:
+            smat = get_surface_material(
+                sim.world.get_block(
+                    math.floor(mob.pos.x),
+                    math.floor(mob.pos.y - 0.1),
+                    math.floor(mob.pos.z),
+                )
             )
-            if not is_defense_wall and is_solid(fx, fy, fz) and not is_solid(fx, fy + 1, fz) and mob.vel.y == 0.0:
-                mob.vel.y = 7.4
-
-        mob.vel.y = max(-24.0, mob.vel.y - GRAVITY * dt)
-        move_and_collide(mob.pos, mob.vel, dt, 0.36, edef.size[1], is_solid)
+            _emit_cue(
+                sim,
+                PhysicsCue(
+                    kind="land",
+                    pos=mob.pos.copy(),
+                    normal=Vec3(0.0, 1.0, 0.0),
+                    vel=Vec3(0.0, -res.land_speed, 0.0),
+                    intensity=clamp(res.land_speed / 10.0, 0.4, 1.0),
+                    material=smat.name,
+                    color_hex=smat.color_hex,
+                    radius=half_w * 1.4,
+                ),
+            )
 
 
 def use_summon_item(sim: SimulationEngine, boss_id: str, events: list[GameEvent]) -> None:
@@ -347,7 +633,7 @@ def summon_boss(sim: SimulationEngine, boss_id: str, events: list[GameEvent]) ->
         left = sim.inventory.add_item("crystal_shard", 1)
         if left > 0:
             sim.spawn_drop("crystal_shard", left, p.pos.copy())
-        toast_text = f"{toast_text} (고유 바이옴 공명: 공격력 +10%, +50 XP, 수정 파편 +1!)"
+        toast_text = f"{toast_text}{tr('label.boss_resonance_suffix')}"
 
     events.append(make_event(EventKind.BOSS_SPAWN, enemy_id=boss_id, pos=boss.pos.to_list(), native_biome=native_biome))
     events.append(make_event(EventKind.TOAST, text=toast_text))
@@ -362,31 +648,73 @@ def update_boss_ai(
     dist_p: float,
     events: list[GameEvent],
 ) -> None:
-    """보스 2페이즈 전환과 3D 조준 탄막/광역기 패턴을 갱신한다."""
+    """보스 2페이즈 전환, 광역 예고(텔레그래프), 충격파 넉백 및 탄도 탄막을 갱신한다."""
+    safe_dt = _clamp_dt(dt)
+    if safe_dt is None or not _is_finite_real(dist_p):
+        return
+    dt = safe_dt
+    dist_p = float(dist_p)
     p = sim.player
     if mob.boss_phase == 1 and mob.hp <= mob.max_hp * 0.5:
         mob.boss_phase = 2
         mob.boss_skill_timer = 1.5
+        mob.telegraph_timer = 0.0
+        mob.telegraph_radius = 0.0
+        mob.attack_windup = 0.0
         events.append(make_event(EventKind.BOSS_AOE, enemy_id=mob.enemy_id, pos=mob.pos.to_list(), radius=5.0))
         events.append(make_event(EventKind.TOAST, text=tr("toast.boss_phase2", name=tr(edef.name_key))))
+        if dist_p <= 5.0 and p.dash_inv_timer <= 0.0:
+            kx, kz = normalize_2d(p.pos.x - mob.pos.x, p.pos.z - mob.pos.z)
+            if kx == 0.0 and kz == 0.0:
+                kx, kz = 1.0, 0.0
+            mag = 7.5 * (1.0 - 0.45 * (dist_p / 5.0))
+            base_ix = _finite_or(p.impulse_x, 0.0)
+            base_iz = _finite_or(p.impulse_z, 0.0)
+            p.impulse_x = clamp(base_ix + kx * mag, -16.0, 16.0)
+            p.impulse_z = clamp(base_iz + kz * mag, -16.0, 16.0)
 
-    mob.boss_skill_timer -= dt
+    aoe_radius = _BOSS_AOE_RADIUS.get(mob.enemy_id, 4.0)
+    mob.boss_skill_timer = _finite_or(mob.boss_skill_timer, 4.2) - dt
     if mob.boss_skill_timer > 0.0:
+        if mob.boss_skill_timer <= BOSS_TELEGRAPH_LEAD:
+            if mob.telegraph_timer <= 0.0:
+                _emit_cue(
+                    sim,
+                    PhysicsCue(
+                        kind="telegraph",
+                        pos=mob.pos.copy(),
+                        normal=Vec3(0.0, 1.0, 0.0),
+                        intensity=1.0 if mob.boss_phase == 2 else 0.8,
+                        material="boss",
+                        color_hex=edef.body_color,
+                        radius=aoe_radius,
+                    ),
+                )
+            mob.telegraph_timer = mob.boss_skill_timer
+            mob.telegraph_radius = aoe_radius
+            mob.attack_windup = clamp(1.0 - (mob.boss_skill_timer / BOSS_TELEGRAPH_LEAD), 0.0, 1.0)
+        else:
+            mob.telegraph_timer = 0.0
+            mob.telegraph_radius = 0.0
+            mob.attack_windup = 0.0
         return
 
+    mob.telegraph_timer = 0.0
+    mob.telegraph_radius = 0.0
+    mob.attack_windup = 0.0
     mob.boss_skill_timer = 4.2 if mob.boss_phase == 2 else 6.2
     player_center = Vec3(p.pos.x, p.pos.y + 0.9, p.pos.z)
     if mob.enemy_id == "forest_guardian":
         events.append(make_event(EventKind.BOSS_AOE, enemy_id=mob.enemy_id, pos=mob.pos.to_list(), radius=4.5))
         if dist_p <= 4.5:
-            sim._damage_player(edef.atk * 1.25, events)
+            sim._damage_player(edef.atk * 1.25, events, src_x=mob.pos.x, src_z=mob.pos.z, knock=7.5)
         if mob.boss_phase == 2 and len(sim.monsters) < 16:
             for offset_x in (-3, 3):
                 spawn_monster(sim, "goblin" if offset_x > 0 else "slime", int(mob.pos.x) + offset_x, int(mob.pos.z), is_raider=True)
     elif mob.enemy_id == "mountain_golem_boss":
         events.append(make_event(EventKind.BOSS_AOE, enemy_id=mob.enemy_id, pos=mob.pos.to_list(), radius=4.2))
         if dist_p <= 4.2:
-            sim._damage_player(edef.atk * 1.3, events)
+            sim._damage_player(edef.atk * 1.3, events, src_x=mob.pos.x, src_z=mob.pos.z, knock=9.0)
         if mob.boss_phase == 2:
             src = Vec3(mob.pos.x, mob.pos.y + 1.4, mob.pos.z)
             for delta in (-0.38, 0.0, 0.38):
@@ -396,10 +724,14 @@ def update_boss_ai(
                         proj_id=f"b_{sim._proj_seq}",
                         owner="enemy",
                         pos=src.copy(),
-                        vel=aim_velocity_3d(src, player_center, 12.0, spread_yaw=delta),
+                        vel=aim_velocity_3d(src, player_center, 12.0, spread_yaw=delta, gravity=9.0),
                         damage=int(edef.atk * 0.85),
-                        ttl=2.0,
+                        ttl=2.4,
                         color_hex="#94A3B8",
+                        prev_pos=src.copy(),
+                        gravity=9.0,
+                        drag=0.0,
+                        kind="boulder",
                     )
                 )
     elif mob.enemy_id == "crystal_lord":
@@ -416,9 +748,21 @@ def update_boss_ai(
                     damage=int(edef.atk * 0.9),
                     ttl=2.2,
                     color_hex="#A78BFA",
+                    prev_pos=src.copy(),
+                    gravity=0.0,
+                    drag=0.0,
+                    kind="orb",
                 )
             )
         events.append(make_event(EventKind.BOSS_AOE, enemy_id=mob.enemy_id, pos=mob.pos.to_list(), radius=3.5))
+        if dist_p <= 3.5 and p.dash_inv_timer <= 0.0:
+            kx, kz = normalize_2d(p.pos.x - mob.pos.x, p.pos.z - mob.pos.z)
+            if kx == 0.0 and kz == 0.0:
+                kx, kz = 1.0, 0.0
+            base_ix = _finite_or(p.impulse_x, 0.0)
+            base_iz = _finite_or(p.impulse_z, 0.0)
+            p.impulse_x = clamp(base_ix + kx * 6.5, -16.0, 16.0)
+            p.impulse_z = clamp(base_iz + kz * 6.5, -16.0, 16.0)
         if mob.boss_phase == 2 and len(sim.monsters) < 16:
             spawn_monster(sim, "crystal_wisp", int(mob.pos.x) + 4, int(mob.pos.z), is_raider=True)
 
@@ -558,20 +902,26 @@ def perform_attack(sim: SimulationEngine, is_heavy: bool, events: list[GameEvent
     atk_buff = p.buff_attack_mult if p.buff_attack_timer > 0.0 else 1.0
     if kind in ("weapon_bow", "weapon_staff"):
         raw_dmg = float(p.base_attack + weapon_atk) * combo_mult * atk_mult * atk_buff
-        spd = 20.0 if kind == "weapon_bow" else 14.0
+        is_bow = kind == "weapon_bow"
+        spd = 20.0 if is_bow else 14.0
+        spawn_pos = Vec3(p.pos.x + p.facing_x * 0.7, p.pos.y + 1.15, p.pos.z + p.facing_z * 0.7)
         sim._proj_seq += 1
         sim.projectiles.append(
             ProjectileEntity(
                 proj_id=f"p_{sim._proj_seq}",
                 owner="player",
-                pos=Vec3(p.pos.x + p.facing_x * 0.7, p.pos.y + 1.15, p.pos.z + p.facing_z * 0.7),
-                vel=Vec3(p.facing_x * spd, 0.0, p.facing_z * spd),
+                pos=spawn_pos,
+                vel=Vec3(p.facing_x * spd, 0.90 if is_bow else 0.0, p.facing_z * spd),
                 damage=max(1, round(raw_dmg)),
                 ttl=rng_dist / spd,
-                splash_radius=0.0 if kind == "weapon_bow" else 1.6,
-                color_hex="#FDE047" if kind == "weapon_bow" else "#A78BFA",
+                splash_radius=0.0 if is_bow else 1.6,
+                color_hex="#FDE047" if is_bow else "#A78BFA",
                 raw_damage=raw_dmg,
                 apply_defense=True,
+                prev_pos=spawn_pos.copy(),
+                gravity=4.2 if is_bow else 0.0,
+                drag=0.0,
+                kind="arrow" if is_bow else "orb",
             )
         )
         return
@@ -619,12 +969,22 @@ def cast_skill(sim: SimulationEngine, skill_id: str, events: list[GameEvent]) ->
     weapon_atk = sim.effective_weapon()[0]
     atk_buff = p.buff_attack_mult if p.buff_attack_timer > 0.0 else 1.0
     for mob in list(sim.monsters):
-        if math.hypot(mob.pos.x - p.pos.x, mob.pos.z - p.pos.z) <= sdef.radius and abs(mob.pos.y - p.pos.y) <= 2.6:
+        dist = math.hypot(mob.pos.x - p.pos.x, mob.pos.z - p.pos.z)
+        if dist <= sdef.radius and abs(mob.pos.y - p.pos.y) <= 2.6:
             dmg = compute_damage(
                 p.base_attack, weapon_atk, ENEMIES[mob.enemy_id].defense,
                 combo_mult=1.0, attack_type_mult=sdef.damage_mult, buff_mult=atk_buff,
             )
-            damage_monster(sim, mob, dmg, sdef.knockback, p.pos.x, p.pos.z, 0.055, True, events)
+            if skill_id == "ground_slam":
+                radial = clamp(1.0 - 0.55 * (dist / max(0.5, sdef.radius)), 0.45, 1.0)
+                knock = sdef.knockback * radial
+                extra_lift = 1.4 * radial
+            else:
+                knock = sdef.knockback
+                extra_lift = 0.0
+            damage_monster(
+                sim, mob, dmg, knock, p.pos.x, p.pos.z, 0.055, True, events, extra_lift=extra_lift
+            )
 
 
 def damage_monster(
@@ -637,49 +997,159 @@ def damage_monster(
     hit_stop: float,
     is_crit: bool,
     events: list[GameEvent],
+    *,
+    extra_lift: float = 0.0,
 ) -> None:
-    """몬스터에 피해·넉백을 적용하고 처치 시 kill_monster를 호출한다."""
-    mob.hp -= dmg
+    """몬스터에 피해·질량/강인도 기반 넉백을 적용하고 처치 시 kill_monster를 호출한다."""
+    if not _is_finite_real(dmg):
+        return
+    if not _is_finite_real(mob.hp):
+        mob.hp = 0.0
+    safe_dmg = max(0, min(1_000_000_000, int(round(float(dmg)))))
+    mob.hp -= safe_dmg
     mob.hurt_flash = 0.12
-    kx, kz = normalize_2d(mob.pos.x - src_x, mob.pos.z - src_z)
-    mob.vel.x, mob.vel.z, mob.vel.y = kx * knock, kz * knock, max(mob.vel.y, 2.2)
-    events.append(make_event(EventKind.HIT, pos=mob.pos.to_list(), damage=dmg, is_crit=is_crit, hit_stop=hit_stop, is_enemy=True))
+    mass, poise, _style = get_mob_physics(mob.enemy_id)
+    safe_knock = clamp(float(knock), 0.0, 32.0) if _is_finite_real(knock) else 0.0
+    if _is_finite_real(src_x) and _is_finite_real(src_z) and _is_finite_vec3(mob.pos):
+        kx, kz = normalize_2d(mob.pos.x - float(src_x), mob.pos.z - float(src_z))
+    else:
+        kx, kz = 0.0, 0.0
+    if kx == 0.0 and kz == 0.0 and safe_knock > 0.0:
+        kx, kz = normalize_2d(-mob.facing_x, -mob.facing_z)
+        if kx == 0.0 and kz == 0.0:
+            kx, kz = 1.0, 0.0
+    eff_knock = min(32.0, safe_knock / max(0.5, mass))
+    mob.kb_vel_x = kx * eff_knock
+    mob.kb_vel_z = kz * eff_knock
+    mob.vel.x = mob.kb_vel_x
+    mob.vel.z = mob.kb_vel_z
+    if safe_knock > 0.0:
+        safe_lift = clamp(float(extra_lift), 0.0, 16.0) if _is_finite_real(extra_lift) else 0.0
+        base_lift = (2.8 if is_crit else 2.2) + safe_lift
+        lift = base_lift * clamp(1.0 / max(0.6, poise), 0.20, 1.35)
+        cur_vy = _finite_or(mob.vel.y, 0.0)
+        mob.vel.y = max(cur_vy, lift)
+    safe_hit_stop = clamp(float(hit_stop), 0.0, 0.5) if _is_finite_real(hit_stop) else 0.0
+    events.append(
+        make_event(
+            EventKind.HIT,
+            pos=mob.pos.to_list(),
+            damage=safe_dmg,
+            is_crit=is_crit,
+            hit_stop=safe_hit_stop,
+            is_enemy=True,
+            knock_dir=[round(kx, 4), round(kz, 4)],
+            knock_mag=round(eff_knock, 4),
+        )
+    )
     if mob.hp <= 0.0:
         kill_monster(sim, mob, events)
 
 
-def damage_player(sim: SimulationEngine, raw_atk: float, events: list[GameEvent]) -> None:
-    """방어력을 경감해 플레이어에게 피해를 주고 습격 중이면 피격량을 누적한다."""
+def damage_player(
+    sim: SimulationEngine,
+    raw_atk: float,
+    events: list[GameEvent],
+    *,
+    src_x: float | None = None,
+    src_z: float | None = None,
+    knock: float = 0.0,
+) -> None:
+    """방어력을 경감해 플레이어에게 피해·방향성 넉백을 적용하고 습격 피격량을 누적한다."""
+    if not _is_finite_real(raw_atk):
+        return
     p = sim.player
     if p.dash_inv_timer > 0.0 or p.hit_inv_timer > 0.0:
         return
     dmg = compute_damage(raw_atk, 0.0, sim.effective_armor_defense())
-    p.hp = max(0.0, p.hp - dmg)
+    cur_hp = _finite_or(p.hp, 0.0)
+    p.hp = max(0.0, cur_hp - dmg)
     p.hit_inv_timer = HIT_INV_DURATION
     p.out_of_combat_timer = 0.0
     if sim.clock.raid_active:
         sim.clock.raid_damage_taken += dmg
-    events.append(make_event(EventKind.PLAYER_HURT, damage=dmg, pos=p.pos.to_list()))
+    payload: dict[str, Any] = {"damage": dmg, "pos": p.pos.to_list()}
+    if (
+        src_x is not None
+        and src_z is not None
+        and _is_finite_real(src_x)
+        and _is_finite_real(src_z)
+        and _is_finite_real(knock)
+        and float(knock) > 0.0
+    ):
+        kx, kz = normalize_2d(p.pos.x - float(src_x), p.pos.z - float(src_z))
+        if kx == 0.0 and kz == 0.0:
+            kx, kz = normalize_2d(-p.facing_x, -p.facing_z)
+            if kx == 0.0 and kz == 0.0:
+                kx, kz = 1.0, 0.0
+        eff_k = clamp(float(knock), 0.0, 14.0)
+        base_ix = _finite_or(p.impulse_x, 0.0)
+        base_iz = _finite_or(p.impulse_z, 0.0)
+        p.impulse_x = clamp(base_ix + kx * eff_k, -16.0, 16.0)
+        p.impulse_z = clamp(base_iz + kz * eff_k, -16.0, 16.0)
+        if eff_k >= 5.0 and p.on_ground and p.riding_vehicle_id is None:
+            p.vel.y = max(_finite_or(p.vel.y, 0.0), 2.6)
+        payload["knock_dir"] = [round(kx, 4), round(kz, 4)]
+        payload["knock_mag"] = round(eff_k, 4)
+    events.append(make_event(EventKind.PLAYER_HURT, **payload))
 
 
 def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> None:
-    """플레이어·포탑·적 투사체의 이동과 충돌·스플래시 피해를 갱신한다."""
+    """플레이어·포탑·적 투사체의 탄도 이동, DDA 법선 충돌, 수면 스플래시 및 피해를 갱신한다."""
+    safe_dt = _clamp_dt(dt)
+    if safe_dt is None:
+        return
+    dt = safe_dt
     prune_proj_ignore_cells(sim)
     p = sim.player
     blocked = sim._blocked_structure_cells()
     ignore_map = getattr(sim, "_proj_ignore_cells", None)
     has_ignore_map = isinstance(ignore_map, dict)
     for proj in list(sim.projectiles):
+        proj_key = id(proj)
+        if (
+            not _is_finite_vec3(proj.pos)
+            or not _is_finite_vec3(proj.vel)
+            or not _is_finite_real(proj.ttl)
+            or not _is_finite_real(proj.gravity)
+            or not _is_finite_real(proj.drag)
+            or abs(float(proj.gravity)) > 1e3
+            or abs(float(proj.drag)) > 1e3
+            or max(abs(proj.vel.x), abs(proj.vel.y), abs(proj.vel.z)) > 256.0
+        ):
+            if has_ignore_map:
+                ignore_map.pop(proj_key, None)
+            if proj in sim.projectiles:
+                sim.projectiles.remove(proj)
+            continue
+
         proj.ttl -= dt
+        proj.age = (float(proj.age) if _is_finite_real(proj.age) else 0.0) + dt
         prev_pos = proj.pos.copy()
+        proj.prev_pos = prev_pos
+
+        if proj.drag > 0.0:
+            drag_mult = math.exp(-proj.drag * dt)
+            proj.vel.x *= drag_mult
+            proj.vel.y *= drag_mult
+            proj.vel.z *= drag_mult
+
+        vy_before = proj.vel.y
+        if proj.gravity != 0.0:
+            proj.vel.y -= proj.gravity * dt
         move_x = proj.vel.x * dt
-        move_y = proj.vel.y * dt
+        move_y = 0.5 * (vy_before + proj.vel.y) * dt
         move_z = proj.vel.z * dt
         proj.pos.x += move_x
         proj.pos.y += move_y
         proj.pos.z += move_z
+        if not _is_finite_vec3(proj.pos):
+            if has_ignore_map:
+                ignore_map.pop(proj_key, None)
+            if proj in sim.projectiles:
+                sim.projectiles.remove(proj)
+            continue
 
-        proj_key = id(proj)
         ignore_cell: tuple[int, int, int] | None = None
         if has_ignore_map and proj.owner == "turret":
             entry = ignore_map.get(proj_key)
@@ -690,12 +1160,29 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
                     ignore_map.pop(proj_key, None)
         check_blocked = blocked - {ignore_cell} if (ignore_cell is not None and ignore_cell in blocked) else blocked
 
+        prev_cell = (math.floor(prev_pos.x), math.floor(prev_pos.y), math.floor(prev_pos.z))
         cell = (math.floor(proj.pos.x), math.floor(proj.pos.y), math.floor(proj.pos.z))
+        if sim.world.is_water(*cell) and not sim.world.is_water(*prev_cell):
+            wy = sim.world.get_water_surface_y(*cell)
+            splash_y = wy if wy is not None else float(cell[1]) + WATER_SURFACE_OFFSET
+            spd_now = math.hypot(proj.vel.x, proj.vel.y, proj.vel.z)
+            _emit_cue(
+                sim,
+                PhysicsCue(
+                    kind="water_splash",
+                    pos=Vec3(proj.pos.x, splash_y, proj.pos.z),
+                    normal=Vec3(0.0, 1.0, 0.0),
+                    vel=proj.vel.copy(),
+                    intensity=clamp(spd_now / 16.0, 0.35, 1.0),
+                    material="water",
+                    color_hex="#3098D6",
+                    radius=0.45,
+                ),
+            )
+
         move_dist = math.hypot(move_x, move_y, move_z)
-        hit = proj.ttl <= 0.0 or sim.world.is_solid(*cell) or cell in check_blocked
-        if not hit and move_dist > 1e-6:
-            # 대각선 모서리 벽을 한 틱에 통과하는 터널링 방지
-            ray_hit = raycast_voxel(
+        ray_hit = (
+            raycast_voxel(
                 prev_pos,
                 Vec3(move_x, move_y, move_z),
                 move_dist,
@@ -703,26 +1190,130 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
                 include_non_solid=False,
                 extra_targets=check_blocked,
             )
-            if ray_hit is not None:
-                hit = True
+            if move_dist > 1e-6
+            else None
+        )
+        solid_hit = (ray_hit is not None) or sim.world.is_solid(*cell) or (cell in check_blocked)
+        hit = (proj.ttl <= 0.0) or solid_hit
+        if solid_hit:
+            if ray_hit is not None and move_dist > 1e-6:
+                t_frac = clamp(ray_hit.distance / move_dist, 0.0, 1.0)
+                hit_pos = Vec3(
+                    prev_pos.x + move_x * t_frac,
+                    prev_pos.y + move_y * t_frac,
+                    prev_pos.z + move_z * t_frac,
+                )
+                rnx, rny, rnz = ray_hit.normal
+                if (rnx, rny, rnz) != (0, 0, 0):
+                    hit_normal = Vec3(float(rnx), float(rny), float(rnz))
+                else:
+                    hit_normal = Vec3(-move_x / move_dist, -move_y / move_dist, -move_z / move_dist)
+                hit_cell = ray_hit.block_pos
+            else:
+                hit_pos = proj.pos.copy()
+                hit_normal = (
+                    Vec3(-move_x / move_dist, -move_y / move_dist, -move_z / move_dist)
+                    if move_dist > 1e-6
+                    else Vec3(0.0, 1.0, 0.0)
+                )
+                hit_cell = cell
+            st_hit = sim.structures.get(hit_cell)
+            if st_hit is not None:
+                smat = get_surface_material(
+                    BlockId.STONE if ("stone" in st_hit.structure_type or st_hit.structure_type == "furnace") else BlockId.PLANKS
+                )
+            else:
+                smat = get_surface_material(sim.world.get_block(*hit_cell))
+            _emit_cue(
+                sim,
+                PhysicsCue(
+                    kind="proj_impact",
+                    pos=hit_pos,
+                    normal=hit_normal,
+                    vel=proj.vel.copy(),
+                    intensity=1.0 if (proj.splash_radius > 0.0 or proj.kind == "boulder") else 0.75,
+                    material=smat.name,
+                    color_hex=proj.color_hex if proj.splash_radius > 0.0 else smat.color_hex,
+                    radius=max(0.35, proj.splash_radius),
+                ),
+            )
+
         if not hit and proj.owner in ("player", "turret"):
             for mob in list(sim.monsters):
-                if math.hypot(mob.pos.x - proj.pos.x, mob.pos.z - proj.pos.z) < 0.85 and abs((mob.pos.y + 0.6) - proj.pos.y) < 1.35:
+                edef = ENEMIES[mob.enemy_id]
+                if edef.is_boss:
+                    hit_r = max(0.85, min(1.35, edef.size[0] * 0.55))
+                    hit_cy = mob.pos.y + edef.size[1] * 0.5
+                    hit_h = max(1.35, edef.size[1] * 0.55)
+                else:
+                    hit_r = 0.85
+                    hit_cy = mob.pos.y + 0.6
+                    hit_h = 1.35
+                if math.hypot(mob.pos.x - proj.pos.x, mob.pos.z - proj.pos.z) < hit_r and abs(hit_cy - proj.pos.y) < hit_h:
+                    splash_r = max(0.0, _finite_or(proj.splash_radius, 0.0))
                     targets = (
-                        [m2 for m2 in list(sim.monsters) if math.hypot(m2.pos.x - proj.pos.x, m2.pos.z - proj.pos.z) <= proj.splash_radius]
-                        if proj.splash_radius > 0.0 else [mob]
+                        [m2 for m2 in list(sim.monsters) if math.hypot(m2.pos.x - proj.pos.x, m2.pos.z - proj.pos.z) <= splash_r]
+                        if splash_r > 0.0 else [mob]
                     )
-                    knock = 3.0 if proj.splash_radius > 0.0 else 2.2
-                    hstop = 0.025 if proj.splash_radius > 0.0 else 0.02
+                    knock = 3.0 if splash_r > 0.0 else 2.2
+                    hstop = 0.025 if splash_r > 0.0 else 0.02
+                    base_dmg = max(1, min(1_000_000_000, int(round(float(proj.damage))))) if _is_finite_real(proj.damage) else 1
+                    raw_val = (
+                        float(proj.raw_damage)
+                        if (proj.raw_damage is not None and _is_finite_real(proj.raw_damage))
+                        else float(base_dmg)
+                    )
                     for tgt in targets:
-                        raw = proj.raw_damage if proj.raw_damage is not None else proj.damage
-                        dmg = compute_damage(raw, 0.0, ENEMIES[tgt.enemy_id].defense) if proj.apply_defense else proj.damage
+                        dmg = compute_damage(raw_val, 0.0, ENEMIES[tgt.enemy_id].defense) if proj.apply_defense else base_dmg
                         damage_monster(sim, tgt, dmg, knock, proj.pos.x, proj.pos.z, hstop, False, events)
+                    imp_norm = (
+                        Vec3(-move_x / move_dist, -move_y / move_dist, -move_z / move_dist)
+                        if move_dist > 1e-6
+                        else Vec3(0.0, 1.0, 0.0)
+                    )
+                    _emit_cue(
+                        sim,
+                        PhysicsCue(
+                            kind="proj_impact",
+                            pos=proj.pos.copy(),
+                            normal=imp_norm,
+                            vel=proj.vel.copy(),
+                            intensity=1.0 if proj.splash_radius > 0.0 else 0.75,
+                            material="flesh",
+                            color_hex=proj.color_hex,
+                            radius=max(0.35, proj.splash_radius),
+                        ),
+                    )
                     hit = True
                     break
         elif not hit and proj.owner == "enemy":
             if math.hypot(p.pos.x - proj.pos.x, p.pos.z - proj.pos.z) < 0.72 and abs((p.pos.y + 0.9) - proj.pos.y) < 1.2:
-                damage_player(sim, proj.damage, events)
+                damage_player(
+                    sim,
+                    proj.damage,
+                    events,
+                    src_x=prev_pos.x,
+                    src_z=prev_pos.z,
+                    knock=5.5 if proj.kind == "boulder" else 3.5,
+                )
+                imp_norm = (
+                    Vec3(-move_x / move_dist, -move_y / move_dist, -move_z / move_dist)
+                    if move_dist > 1e-6
+                    else Vec3(0.0, 1.0, 0.0)
+                )
+                _emit_cue(
+                    sim,
+                    PhysicsCue(
+                        kind="proj_impact",
+                        pos=proj.pos.copy(),
+                        normal=imp_norm,
+                        vel=proj.vel.copy(),
+                        intensity=0.85,
+                        material="stone" if proj.kind == "boulder" else "arcane",
+                        color_hex=proj.color_hex,
+                        radius=0.45,
+                    ),
+                )
                 hit = True
 
         if hit:
@@ -738,15 +1329,28 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
 
 
 def update_drops(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> None:
-    """지면 드랍 아이템의 수명·자석 끌림·자동 획득을 갱신한다."""
+    """지면 드랍 아이템의 중력·탄성 바운스·수면 부유·곡선 자석 유도·자동 획득을 갱신한다."""
+    safe_dt = _clamp_dt(dt)
+    if safe_dt is None or not sim.drops:
+        return
+    dt = safe_dt
     p = sim.player
+    is_solid = default_solid_query(sim.world, sim._blocked_structure_cells())
     for drop in list(sim.drops):
+        if not _is_finite_real(drop.ttl) or not _is_finite_vec3(drop.pos):
+            sim.drops.remove(drop)
+            continue
         drop.ttl -= dt
-        drop.bob_phase += dt * 3.0
+        drop.bob_phase = (float(drop.bob_phase) if _is_finite_real(drop.bob_phase) else 0.0) + dt * 3.0
         if drop.ttl <= 0.0:
             sim.drops.remove(drop)
             continue
-        dx, dy, dz = p.pos.x - drop.pos.x, (p.pos.y + 0.7) - drop.pos.y, p.pos.z - drop.pos.z
+        if not _is_finite_vec3(drop.vel):
+            drop.vel = Vec3(0.0, 0.0, 0.0)
+
+        dx = p.pos.x - drop.pos.x
+        dy = (p.pos.y + 0.7) - drop.pos.y
+        dz = p.pos.z - drop.pos.z
         dist = math.hypot(dx, dy, dz)
         if dist <= PICKUP_RADIUS:
             left = sim.inventory.add_item(drop.item_id, drop.quantity)
@@ -754,10 +1358,107 @@ def update_drops(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> N
                 events.append(make_event(EventKind.PICKUP, item_id=drop.item_id, qty=drop.quantity - left))
             if left <= 0:
                 sim.drops.remove(drop)
-            else:
-                drop.quantity = left
+                continue
+            drop.quantity = left
         elif dist <= MAGNET_RADIUS and dist > 0.05:
-            drop.pos.x += dx / dist * MAGNET_SPEED * dt
-            drop.pos.y += dy / dist * MAGNET_SPEED * dt
-            drop.pos.z += dz / dist * MAGNET_SPEED * dt
+            drop.on_ground = False
+            drop.in_water = False
+            prox = clamp(1.0 - (dist - PICKUP_RADIUS) / max(0.1, MAGNET_RADIUS - PICKUP_RADIUS), 0.0, 1.0)
+            target_spd = MAGNET_SPEED + 3.0 * prox
+            alpha = 1.0 - math.exp(-12.0 * dt)
+            drop.vel.x += ((dx / dist) * target_spd - drop.vel.x) * alpha
+            drop.vel.y += ((dy / dist) * target_spd - drop.vel.y) * alpha
+            drop.vel.z += ((dz / dist) * target_spd - drop.vel.z) * alpha
+            drop.pos.x += drop.vel.x * dt
+            drop.pos.y += drop.vel.y * dt
+            drop.pos.z += drop.vel.z * dt
+            continue
+
+        submersion, water_top = compute_submersion(drop.pos, DROP_HEIGHT, sim.world)
+        if submersion > 0.0 and water_top is not None:
+            if not drop.in_water and abs(drop.vel.y) > 1.5:
+                _emit_cue(
+                    sim,
+                    PhysicsCue(
+                        kind="water_splash",
+                        pos=Vec3(drop.pos.x, water_top, drop.pos.z),
+                        normal=Vec3(0.0, 1.0, 0.0),
+                        vel=Vec3(0.0, min(2.5, abs(drop.vel.y) * 0.35), 0.0),
+                        intensity=clamp(abs(drop.vel.y) / 8.0, 0.3, 0.9),
+                        material="water",
+                        color_hex="#3098D6",
+                        radius=0.35,
+                    ),
+                )
+            drop.in_water = True
+            drop.on_ground = False
+            wave_h, _, _ = sample_water_wave(drop.pos.x, drop.pos.z, sim.play_seconds)
+            float_y = water_top - 0.12 + wave_h
+            drop.vel.y = clamp(drop.vel.y + ((float_y - drop.pos.y) * 22.0 - drop.vel.y * 6.5) * dt, -4.0, 4.0)
+            w_drag = math.exp(-5.0 * dt)
+            drop.vel.x *= w_drag
+            drop.vel.z *= w_drag
+            move_and_collide_detailed(
+                drop.pos, drop.vel, dt, DROP_HALF_W, DROP_HEIGHT, is_solid, was_on_ground=False
+            )
+        else:
+            drop.in_water = False
+            was_grounded = drop.on_ground
+            drop.vel.y = max(-20.0, drop.vel.y - DROP_GRAVITY * dt)
+            pre_vx, pre_vz = drop.vel.x, drop.vel.z
+            res = move_and_collide_detailed(
+                drop.pos, drop.vel, dt, DROP_HALF_W, DROP_HEIGHT, is_solid, was_on_ground=was_grounded
+            )
+            if res.hit_x:
+                drop.vel.x = -pre_vx * 0.35
+            if res.hit_z:
+                drop.vel.z = -pre_vz * 0.35
+            if res.landed and res.land_speed >= DROP_MIN_BOUNCE_VY:
+                smat = get_surface_material(
+                    sim.world.get_block(
+                        math.floor(drop.pos.x),
+                        math.floor(drop.pos.y - 0.05),
+                        math.floor(drop.pos.z),
+                    )
+                )
+                drop.vel.y = res.land_speed * DROP_RESTITUTION
+                drop.vel.x *= DROP_GROUND_DAMP
+                drop.vel.z *= DROP_GROUND_DAMP
+                drop.bounce_count += 1
+                drop.on_ground = False
+                if res.land_speed >= DROP_CUE_BOUNCE_VY and drop.bounce_count <= 4:
+                    _emit_cue(
+                        sim,
+                        PhysicsCue(
+                            kind="drop_bounce",
+                            pos=drop.pos.copy(),
+                            normal=Vec3(0.0, 1.0, 0.0),
+                            vel=Vec3(drop.vel.x, drop.vel.y, drop.vel.z),
+                            intensity=clamp(res.land_speed / 8.0, 0.25, 1.0),
+                            material=smat.name,
+                            color_hex=smat.color_hex,
+                            radius=0.22,
+                        ),
+                    )
+            elif res.on_ground:
+                drop.on_ground = True
+                drop.vel.y = 0.0
+                smat = get_surface_material(
+                    sim.world.get_block(
+                        math.floor(drop.pos.x),
+                        math.floor(drop.pos.y - 0.05),
+                        math.floor(drop.pos.z),
+                    )
+                )
+                g_damp = math.exp(-(8.0 * smat.friction) * dt)
+                drop.vel.x *= g_damp
+                drop.vel.z *= g_damp
+                if math.hypot(drop.vel.x, drop.vel.z) < 0.03:
+                    drop.vel.x = 0.0
+                    drop.vel.z = 0.0
+            else:
+                drop.on_ground = False
+
+        if drop.pos.y < -4.0 and drop in sim.drops:
+            sim.drops.remove(drop)
 

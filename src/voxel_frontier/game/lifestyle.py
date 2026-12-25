@@ -9,15 +9,27 @@ import math
 from typing import TYPE_CHECKING
 
 from voxel_frontier.core.events import EventKind, GameEvent, make_event
-from voxel_frontier.core.types import BlockId, DayPhase, Vec3, WORLD_HEIGHT
+from voxel_frontier.core.math_utils import clamp, lerp, normalize_2d
+from voxel_frontier.core.types import BlockId, DayPhase, PhysicsCue, Vec3, WORLD_HEIGHT
 from voxel_frontier.data.catalog import ITEMS, tr
 from voxel_frontier.game.entities import CropState
+from voxel_frontier.world.chunk import WATER_SURFACE_OFFSET
+from voxel_frontier.world.physics import sample_water_wave
 
 if TYPE_CHECKING:
     from voxel_frontier.game.simulation import SimulationEngine
 
 
 _STARVATION_WARN_INTERVAL: float = 15.0
+_FISHING_CAST_DURATION: float = 0.35
+_FISHING_SPRING_K: float = 42.0
+_FISHING_SPRING_DAMP: float = 6.5
+_FISHING_BITE_TUG_INTERVAL: float = 0.45
+_MAX_FISHING_COORD: float = 1e7
+
+
+_MAX_STEP_DT: float = 0.25
+_MAX_WATER_SEARCH_DIST: float = 32.0
 
 
 def _is_finite_real(v: object) -> bool:
@@ -27,6 +39,15 @@ def _is_finite_real(v: object) -> bool:
         return math.isfinite(float(v))
     except (TypeError, ValueError, OverflowError):
         return False
+
+
+def _clamp_dt(dt: object) -> float | None:
+    if not _is_finite_real(dt):
+        return None
+    dt_f = float(dt)  # type: ignore[arg-type]
+    if dt_f <= 0.0:
+        return None
+    return min(dt_f, _MAX_STEP_DT)
 
 
 def _clean_mult(v: object) -> float:
@@ -92,21 +113,34 @@ def update_buff_timers(sim: SimulationEngine, dt: float) -> None:
 
 def update_survival(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> None:
     """스태미나 회복, 허기 소모, 자연/모닥불 회복 및 아사 경고를 처리한다."""
+    safe_dt = _clamp_dt(dt)
+    if safe_dt is None:
+        return
     p = sim.player
+    if not _is_finite_real(p.max_stamina) or float(p.max_stamina) <= 0.0:
+        p.max_stamina = 100.0
+    if not _is_finite_real(p.max_hunger) or float(p.max_hunger) <= 0.0:
+        p.max_hunger = 100.0
+    if not _is_finite_real(p.stamina):
+        p.stamina = 0.0
+    if not _is_finite_real(p.hunger):
+        p.hunger = 0.0
+    if not _is_finite_real(p.hp):
+        p.hp = 0.0
     max_hp = sim.effective_max_hp()
     stam_regen = 24.0 if p.hunger >= 30.0 else 12.0
     if p.dash_timer <= 0.0:
-        p.stamina = min(p.max_stamina, p.stamina + stam_regen * dt)
+        p.stamina = min(p.max_stamina, max(0.0, p.stamina + stam_regen * safe_dt))
 
     drain = 0.22 + (0.08 if p.dash_timer > 0.0 else 0.0)
-    p.hunger = max(0.0, p.hunger - drain * dt)
+    p.hunger = max(0.0, min(p.max_hunger, p.hunger - drain * safe_dt))
 
-    if p.hunger >= 60.0 and p.out_of_combat_timer >= 5.0 and p.hp < max_hp:
-        p.hp = min(max_hp, p.hp + 1.0 * dt)
+    if p.hunger >= 60.0 and p.out_of_combat_timer >= 5.0 and 0.0 < p.hp < max_hp:
+        p.hp = min(max_hp, p.hp + 1.0 * safe_dt)
     elif p.hunger <= 0.0:
         if p.hp > 5.0:
-            p.hp = max(5.0, p.hp - 1.5 * dt)
-        sim._starvation_warn_cd = max(0.0, sim._starvation_warn_cd - dt)
+            p.hp = max(5.0, p.hp - 1.5 * safe_dt)
+        sim._starvation_warn_cd = max(0.0, (float(sim._starvation_warn_cd) if _is_finite_real(sim._starvation_warn_cd) else 0.0) - safe_dt)
         if sim._starvation_warn_cd <= 0.0:
             events.append(make_event(EventKind.STARVATION_WARNING, hp=round(p.hp, 1)))
             sim._starvation_warn_cd = _STARVATION_WARN_INTERVAL
@@ -115,8 +149,8 @@ def update_survival(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
         sim._starvation_warn_cd = 0.0
 
     # 모닥불 근처 온기 회복 (제단 보너스 포함 최대 체력 상한)
-    if sim.near_station("campfire") and p.hp < max_hp:
-        p.hp = min(max_hp, p.hp + 2.2 * dt)
+    if sim.near_station("campfire") and 0.0 < p.hp < max_hp:
+        p.hp = min(max_hp, p.hp + 2.2 * safe_dt)
 
 
 def consume_active_food(sim: SimulationEngine, events: list[GameEvent]) -> bool:
@@ -149,7 +183,7 @@ def consume_active_food(sim: SimulationEngine, events: list[GameEvent]) -> bool:
     elif idef.hp_restore > 0:
         suffix = tr("label.food_hp_suffix", val=int(idef.hp_restore))
     elif idef.stamina_restore > 0:
-        suffix = f" (스태미나 +{int(idef.stamina_restore)})"
+        suffix = tr("label.food_stamina_suffix", val=int(idef.stamina_restore))
     else:
         suffix = tr("label.food_use_suffix")
     events.append(make_event(EventKind.TOAST, text=f"{tr(idef.name_key)}{suffix}"))
@@ -254,56 +288,104 @@ def cleanup_crop_on_support_break(
 
 
 def is_crop_hydrated(sim: SimulationEngine, x: int, y: int, z: int) -> bool:
-    """작물 반경 4칸 이내에 물 블록이 존재하는지 검사한다."""
+    """작물 반경 4칸 이내 로드된 청크에 물 블록이 존재하는지 검사한다(미로드 청크 강제 생성 방지)."""
+    get_loaded = sim.world.get_block_if_loaded
     for dz in range(-4, 5):
         for dx in range(-4, 5):
             for dy in (-1, 0, -2):
-                if sim.world.is_water(x + dx, y + dy, z + dz):
+                if get_loaded(x + dx, y + dy, z + dz) == BlockId.WATER:
                     return True
     return False
 
 
 def update_crops(sim: SimulationEngine, dt: float) -> None:
     """작물 성장도 및 단계(성장 100.0에서 stage=3 보장)를 갱신한다."""
+    safe_dt = _clamp_dt(dt)
+    if safe_dt is None:
+        return
     day_mult = 1.2 if sim.clock.phase == DayPhase.DAY else 1.0
     for crop in sim.crops.values():
-        if crop.growth >= 100.0:
+        cur_growth = clamp(float(crop.growth), 0.0, 100.0) if _is_finite_real(crop.growth) else 0.0
+        if cur_growth >= 100.0:
+            crop.growth = 100.0
             crop.stage = 3
             continue
         rate = 3.2 if is_crop_hydrated(sim, crop.x, crop.y, crop.z) else 1.4
-        crop.growth = min(100.0, crop.growth + rate * day_mult * dt)
+        crop.growth = min(100.0, cur_growth + rate * day_mult * safe_dt)
         crop.stage = 3 if crop.growth >= 100.0 else min(3, int(crop.growth // 33.4))
 
 
+def _is_finite_vec3(v: Vec3 | None) -> bool:
+    return (
+        isinstance(v, Vec3)
+        and _is_finite_real(v.x)
+        and _is_finite_real(v.y)
+        and _is_finite_real(v.z)
+        and max(abs(float(v.x)), abs(float(v.y)), abs(float(v.z))) <= _MAX_FISHING_COORD
+    )
+
+
+def _emit_cue(sim: SimulationEngine, cue: PhysicsCue) -> None:
+    emit = getattr(sim, "emit_physics_cue", None)
+    if callable(emit):
+        emit(cue)
+
+
 def find_nearby_water(sim: SimulationEngine, max_dist: float = 6.5) -> Vec3 | None:
-    """플레이어 주변에서 가장 가까운 물 타일 중심 좌표를 찾는다."""
+    """플레이어 주변 로드된 청크에서 가장 가까운 물 타일 수면 좌표를 찾는다."""
+    if not _is_finite_real(max_dist):
+        return None
+    md = float(max_dist)
+    if md <= 0.0:
+        return None
+    md = min(md, _MAX_WATER_SEARCH_DIST)
     p = sim.player.pos
+    if not _is_finite_vec3(p):
+        return None
     px, py, pz = int(math.floor(p.x)), int(math.floor(p.y)), int(math.floor(p.z))
     best: Vec3 | None = None
-    best_d = max_dist + 0.01
-    r = int(math.ceil(max_dist))
+    best_d = md + 0.01
+    r = int(math.ceil(md))
+    get_loaded = sim.world.get_block_if_loaded
     for dz in range(-r, r + 1):
         for dx in range(-r, r + 1):
             for dy in (-2, -1, 0, -3):
-                if sim.world.is_water(px + dx, py + dy, pz + dz):
+                if get_loaded(px + dx, py + dy, pz + dz) == BlockId.WATER:
                     d = math.hypot(dx, dz)
                     if d < best_d:
                         best_d = d
-                        best = Vec3(px + dx + 0.5, float(py + dy) + 0.9, pz + dz + 0.5)
+                        surf_y = sim.world.get_water_surface_y(px + dx, py + dy, pz + dz)
+                        wy = surf_y if surf_y is not None else float(py + dy) + WATER_SURFACE_OFFSET
+                        best = Vec3(px + dx + 0.5, wy, pz + dz + 0.5)
     return best
 
 
 def handle_fishing_action(sim: SimulationEngine, events: list[GameEvent]) -> None:
-    """낚싯대 던지기·챔질·취소 상태를 처리한다."""
+    """낚싯대 포물선 투척·챔질·취소 상태를 처리한다."""
     fs = sim.fishing
     if not fs.active:
         water_pos = find_nearby_water(sim, 6.5)
         if water_pos is None:
             events.append(make_event(EventKind.TOAST, text=tr("toast.fishing_need_water")))
             return
+        p = sim.player
+        if not _is_finite_vec3(p.pos):
+            return
+        fx_in = float(p.facing_x) if _is_finite_real(p.facing_x) else 0.0
+        fz_in = float(p.facing_z) if _is_finite_real(p.facing_z) else 0.0
+        fx, fz = normalize_2d(fx_in, fz_in)
+        if fx == 0.0 and fz == 0.0:
+            fx, fz = 0.0, 1.0
+        origin = Vec3(p.pos.x + fx * 0.65, p.pos.y + 1.35, p.pos.z + fz * 0.65)
         fs.active = True
         fs.phase = "waiting"
-        fs.bobber_pos = water_pos
+        fs.cast_origin = origin
+        fs.cast_target = water_pos.copy()
+        fs.cast_progress = 0.0
+        fs.bobber_pos = origin.copy()
+        fs.bobber_dip = 0.0
+        fs.bobber_vel_y = 0.0
+        fs.line_tension = 0.35
         fs.wait_timer = sim.rng.uniform(2.8, 5.5)
         fs.bite_timer = 0.0
         events.append(make_event(EventKind.FISHING_CAST, pos=water_pos.to_list()))
@@ -311,10 +393,22 @@ def handle_fishing_action(sim: SimulationEngine, events: list[GameEvent]) -> Non
         return
 
     if fs.phase == "bite":
-        fs.active = False
-        fs.phase = "idle"
-        bpos = fs.bobber_pos.to_list() if fs.bobber_pos else sim.player.pos.to_list()
-        fs.bobber_pos = None
+        bpos_vec = fs.bobber_pos.copy() if _is_finite_vec3(fs.bobber_pos) else sim.player.pos.copy()
+        bpos = bpos_vec.to_list()
+        _emit_cue(
+            sim,
+            PhysicsCue(
+                kind="water_splash",
+                pos=bpos_vec,
+                normal=Vec3(0.0, 1.0, 0.0),
+                vel=Vec3(0.0, 3.2, 0.0),
+                intensity=0.95,
+                material="water",
+                color_hex="#BAE6FD",
+                radius=0.65,
+            ),
+        )
+        fs.reset()
         sim.player.fish_caught += 1
         left = sim.inventory.add_item("raw_fish", 1)
         if left > 0:
@@ -328,34 +422,136 @@ def handle_fishing_action(sim: SimulationEngine, events: list[GameEvent]) -> Non
         events.append(make_event(EventKind.FISHING_CATCH, pos=bpos, item_id="raw_fish"))
         events.append(make_event(EventKind.TOAST, text=tr("toast.fishing_catch")))
     else:
-        fs.active = False
-        fs.phase = "idle"
-        fs.bobber_pos = None
+        fs.reset()
         events.append(make_event(EventKind.TOAST, text=tr("toast.fishing_miss")))
 
 
 def update_fishing(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> None:
-    """낚시 대기·입질 타이머와 거리 이탈 취소를 갱신한다."""
+    """낚시 투척 포물선, 파도 출렁임, 입질 스프링 진동 및 거리 이탈 취소를 갱신한다."""
     fs = sim.fishing
     if not fs.active or fs.bobber_pos is None:
         return
-    dist = math.hypot(sim.player.pos.x - fs.bobber_pos.x, sim.player.pos.z - fs.bobber_pos.z)
-    if not (dist <= 6.8):
-        fs.active = False
-        fs.phase = "idle"
-        fs.bobber_pos = None
+    if not _is_finite_vec3(fs.bobber_pos) or not _is_finite_vec3(sim.player.pos):
+        fs.reset()
         return
+
+    safe_dt = float(dt) if (_is_finite_real(dt) and float(dt) > 0.0) else 0.0
+    p_pos = sim.player.pos
+    dist = math.hypot(p_pos.x - fs.bobber_pos.x, p_pos.z - fs.bobber_pos.z)
+    if _is_finite_vec3(fs.cast_target) and fs.cast_target is not None:
+        target_dist = math.hypot(p_pos.x - fs.cast_target.x, p_pos.z - fs.cast_target.z)
+        dist = max(dist, target_dist)
+    if not (dist <= 6.8):
+        fs.reset()
+        return
+
+    if not _is_finite_real(fs.wait_timer) or not _is_finite_real(fs.bite_timer):
+        fs.reset()
+        return
+    fs.wait_timer = min(60.0, float(fs.wait_timer))
+    fs.bite_timer = min(60.0, float(fs.bite_timer))
+    fs.cast_progress = clamp(float(fs.cast_progress), 0.0, 1.0) if _is_finite_real(fs.cast_progress) else 1.0
+    fs.bobber_dip = clamp(float(fs.bobber_dip), -0.5, 0.5) if _is_finite_real(fs.bobber_dip) else 0.0
+    fs.bobber_vel_y = clamp(float(fs.bobber_vel_y), -10.0, 10.0) if _is_finite_real(fs.bobber_vel_y) else 0.0
+    fs.line_tension = clamp(float(fs.line_tension), 0.0, 1.0) if _is_finite_real(fs.line_tension) else 0.0
+
+    # 대기·입질 타이머는 투척 궤적과 독립적으로 감소(투척 직후 즉시 입질 전환 호환 보장)
     if fs.phase == "waiting":
-        fs.wait_timer -= dt
+        fs.wait_timer -= safe_dt
         if fs.wait_timer <= 0.0:
+            if fs.cast_progress < 1.0 and _is_finite_vec3(fs.cast_target) and fs.cast_target is not None:
+                fs.cast_progress = 1.0
+                fs.bobber_pos = fs.cast_target.copy()
             fs.phase = "bite"
             fs.bite_timer = 2.6
+            fs.bobber_vel_y = -4.8
+            fs.line_tension = 0.92
+            _emit_cue(
+                sim,
+                PhysicsCue(
+                    kind="water_splash",
+                    pos=fs.bobber_pos.copy(),
+                    normal=Vec3(0.0, 1.0, 0.0),
+                    vel=Vec3(0.0, 2.4, 0.0),
+                    intensity=0.85,
+                    material="water",
+                    color_hex="#BAE6FD",
+                    radius=0.65,
+                ),
+            )
             events.append(make_event(EventKind.FISHING_BITE, pos=fs.bobber_pos.to_list()))
             events.append(make_event(EventKind.TOAST, text=tr("toast.fishing_bite")))
     elif fs.phase == "bite":
-        fs.bite_timer -= dt
+        prev_bite = fs.bite_timer
+        fs.bite_timer -= safe_dt
         if fs.bite_timer <= 0.0:
-            fs.active = False
-            fs.phase = "idle"
-            fs.bobber_pos = None
+            fs.reset()
             events.append(make_event(EventKind.TOAST, text=tr("toast.fishing_miss")))
+            return
+        if int(prev_bite / _FISHING_BITE_TUG_INTERVAL) != int(fs.bite_timer / _FISHING_BITE_TUG_INTERVAL):
+            fs.bobber_vel_y = min(fs.bobber_vel_y, -4.2)
+            _emit_cue(
+                sim,
+                PhysicsCue(
+                    kind="water_splash",
+                    pos=fs.bobber_pos.copy(),
+                    normal=Vec3(0.0, 1.0, 0.0),
+                    vel=Vec3(0.0, 1.8, 0.0),
+                    intensity=0.6,
+                    material="water",
+                    color_hex="#BAE6FD",
+                    radius=0.5,
+                ),
+            )
+
+    # 포물선 투척 궤적 보간
+    if (
+        fs.cast_progress < 1.0
+        and _is_finite_vec3(fs.cast_origin)
+        and _is_finite_vec3(fs.cast_target)
+        and fs.cast_origin is not None
+        and fs.cast_target is not None
+    ):
+        prev_prog = fs.cast_progress
+        fs.cast_progress = min(1.0, prev_prog + safe_dt / _FISHING_CAST_DURATION)
+        u = fs.cast_progress
+        horiz_d = math.hypot(fs.cast_target.x - fs.cast_origin.x, fs.cast_target.z - fs.cast_origin.z)
+        arc_peak = clamp(0.6 + 0.25 * horiz_d, 0.6, 2.2)
+        bx = lerp(fs.cast_origin.x, fs.cast_target.x, u)
+        bz = lerp(fs.cast_origin.z, fs.cast_target.z, u)
+        by = lerp(fs.cast_origin.y, fs.cast_target.y, u) + 4.0 * arc_peak * u * (1.0 - u)
+        fs.bobber_pos = Vec3(bx, by, bz)
+        fs.line_tension = clamp(0.10 + 0.35 * (1.0 - u), 0.10, 0.45)
+        if prev_prog < 1.0 and fs.cast_progress >= 1.0:
+            fs.bobber_vel_y = -2.8
+            fs.bobber_dip = 0.0
+            _emit_cue(
+                sim,
+                PhysicsCue(
+                    kind="water_splash",
+                    pos=fs.cast_target.copy(),
+                    normal=Vec3(0.0, 1.0, 0.0),
+                    vel=Vec3(0.0, 2.0, 0.0),
+                    intensity=0.65,
+                    material="water",
+                    color_hex="#93C5FD",
+                    radius=0.5,
+                ),
+            )
+        return
+
+    # 착수 후 수면 파도 동기화 및 스프링-감쇠 찌 움직임
+    if not _is_finite_vec3(fs.cast_target) or fs.cast_target is None:
+        fs.cast_target = fs.bobber_pos.copy()
+    anchor = fs.cast_target
+    play_t = float(sim.play_seconds) if _is_finite_real(getattr(sim, "play_seconds", 0.0)) else 0.0
+    wave_h, _, _ = sample_water_wave(anchor.x, anchor.z, play_t)
+    target_dip = -0.14 if fs.phase == "bite" else 0.0
+    accel_y = -_FISHING_SPRING_K * (fs.bobber_dip - target_dip) - _FISHING_SPRING_DAMP * fs.bobber_vel_y
+    fs.bobber_vel_y = clamp(fs.bobber_vel_y + accel_y * safe_dt, -8.0, 8.0)
+    fs.bobber_dip = clamp(fs.bobber_dip + fs.bobber_vel_y * safe_dt, -0.45, 0.25)
+    fs.bobber_pos = Vec3(anchor.x, anchor.y + wave_h + fs.bobber_dip, anchor.z)
+    if fs.phase == "bite":
+        fs.line_tension = clamp(0.85 + 0.15 * min(1.0, abs(fs.bobber_dip) / 0.25), 0.85, 1.0)
+    else:
+        fs.line_tension = clamp(0.12 + abs(fs.bobber_dip) * 0.8, 0.10, 0.45)

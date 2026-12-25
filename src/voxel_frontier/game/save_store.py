@@ -24,6 +24,7 @@ from voxel_frontier.core.types import (
     WorldMeta,
 )
 from voxel_frontier.data.catalog import tr
+from voxel_frontier.world.chunk import sanitize_world_deltas
 
 
 logger = logging.getLogger(__name__)
@@ -101,7 +102,10 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
 
 class SaveStore:
     def __init__(self, saves_root: Path | str) -> None:
-        self.root = Path(saves_root).resolve()
+        raw_root = Path(saves_root)
+        if raw_root.is_symlink():
+            raise ValueError(f"심볼릭 링크 저장 루트 디렉터리는 허용되지 않습니다: {saves_root!r}")
+        self.root = raw_root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _slot_dir(self, slot_id: str) -> Path:
@@ -275,7 +279,7 @@ class SaveStore:
                     raise ValueError("world_delta.json 형식이 dict가 아닙니다.")
                 raw_dmap = raw_delta.get("deltas", {})
                 if isinstance(raw_dmap, dict):
-                    deltas = raw_dmap
+                    deltas = sanitize_world_deltas(raw_dmap)
                 raw_structs = raw_delta.get("structures", [])
                 if isinstance(raw_structs, list):
                     for s in raw_structs:

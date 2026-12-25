@@ -22,9 +22,35 @@ _VERSION_MARKER = ".synth_version"
 _MIN_VALID_FRAMES = 101
 
 
+def _reject_symlink_cache_dir(base: Path) -> Path:
+    """오디오 캐시 디렉터리 및 상위 캐시 디렉터리의 심볼릭 링크를 거부한다."""
+    if base.parent.is_symlink():
+        raise ValueError(f"심볼릭 링크 상위 캐시 디렉터리는 허용되지 않습니다: {base.parent!r}")
+    if base.is_symlink():
+        raise ValueError(f"심볼릭 링크 오디오 캐시 디렉터리는 허용되지 않습니다: {base!r}")
+    base.mkdir(parents=True, exist_ok=True)
+    if base.is_symlink():
+        raise ValueError(f"심볼릭 링크 오디오 캐시 디렉터리는 허용되지 않습니다: {base!r}")
+    return base.resolve()
+
+
+def _reject_symlink_cache_file(path: Path, base_resolved: Path | None = None) -> None:
+    """오디오 캐시 파일 및 부모 디렉터리의 심볼릭 링크·경계 이탈을 거부한다."""
+    if path.parent.is_symlink():
+        raise ValueError(f"심볼릭 링크 오디오 캐시 디렉터리는 허용되지 않습니다: {path.parent!r}")
+    if path.is_symlink():
+        raise ValueError(f"심볼릭 링크 오디오 캐시 파일은 허용되지 않습니다: {path!r}")
+    if path.parent.exists():
+        root = base_resolved if base_resolved is not None else path.parent.resolve()
+        resolved = path.resolve()
+        if resolved.parent != root or not resolved.is_relative_to(root):
+            raise ValueError(f"허용된 오디오 캐시 디렉터리 외부 경로: {path!r}")
+
+
 def _write_bytes_atomic(path: Path, data: bytes) -> None:
     """임시 파일을 거쳐 원자적으로 바이트 데이터를 기록한다."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    base_resolved = _reject_symlink_cache_dir(path.parent)
+    _reject_symlink_cache_file(path, base_resolved)
     tmp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -50,7 +76,8 @@ def _write_bytes_atomic(path: Path, data: bytes) -> None:
 
 def _write_wav(path: Path, samples: list[float]) -> None:
     """정규화 부동소수 샘플 목록을 16-bit 모노 PCM WAV 파일로 원자적으로 저장한다."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    base_resolved = _reject_symlink_cache_dir(path.parent)
+    _reject_symlink_cache_file(path, base_resolved)
     frames = bytearray(len(samples) * 2)
     idx = 0
     for s in samples:
@@ -89,7 +116,7 @@ def _write_wav(path: Path, samples: list[float]) -> None:
 
 def _is_valid_wav(path: Path) -> bool:
     """기존 WAV 캐시 파일의 헤더·포맷·프레임 무결성을 검증한다."""
-    if not path.is_file():
+    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
         return False
     try:
         with path.open("rb") as fh:
@@ -515,8 +542,9 @@ def _build_specs() -> dict[str, Callable[[], list[float]]]:
 def ensure_audio_assets(cache_dir: Path | str) -> dict[str, Path]:
     """캐시 디렉터리에 모든 효과음/BGM WAV 를 생성(무결성·버전 확인 후 재사용)하고 경로 맵을 반환한다."""
     base = Path(cache_dir)
-    base.mkdir(parents=True, exist_ok=True)
+    base_resolved = _reject_symlink_cache_dir(base)
     marker_path = base / _VERSION_MARKER
+    _reject_symlink_cache_file(marker_path, base_resolved)
     expected_ver = str(SYNTH_VERSION)
     version_match = _read_version_marker(marker_path) == expected_ver
 
@@ -525,6 +553,7 @@ def ensure_audio_assets(cache_dir: Path | str) -> dict[str, Path]:
     all_reused = True
     for name, fn in specs.items():
         wav_path = base / f"{name}.wav"
+        _reject_symlink_cache_file(wav_path, base_resolved)
         if not version_match or not _is_valid_wav(wav_path):
             _write_wav(wav_path, fn())
             all_reused = False

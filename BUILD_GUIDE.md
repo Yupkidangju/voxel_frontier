@@ -5,7 +5,7 @@
 ## 1. 사전 요구 사항
 - Python `3.11+` (검증 환경: `3.12.16`)
 - OS: Windows 10/11, macOS 12+, Ubuntu 22.04/24.04+
-- OpenGL 3.0+ 호환 GPU 또는 소프트웨어 OpenGL(`llvmpipe` + `xvfb-run`, Linux 헤드리스 검증용)
+- OpenGL 3.0+ (GLSL 130 인라인 지형/수면 셰이더; 미지원 구형 GPU/헤드리스 스텁 환경에서는 고정 파이프라인으로 안전 폴백) 또는 소프트웨어 OpenGL(`llvmpipe` + `xvfb-run`, Linux 헤드리스 검증용 — `DirectionalLight(shadows=True)`/`lit_with_shadows_shader` 미사용으로 `llvmpipe` 세그폴트 방지)
 - 권장 한글 폰트 (자동 탐색):
   - Linux: `Noto Sans CJK KR` (`/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc`)
   - Windows: `Malgun Gothic` (`C:/Windows/Fonts/malgun.ttf`)
@@ -33,7 +33,7 @@ python3 -m pip install -e ".[dev]"
 - 로그 경로: `<runtime_root>/logs/voxel_frontier.log` (UTF-8 파일 로깅; UI 토스트/오류 창에 내부 예외 원문 미노출)
 - 생성 캐시 경로:
   - `<runtime_root>/.cache/audio/*.wav` (`SYNTH_VERSION=2`, `29`개 WAV + `.synth_version` 마커, 손상 시 자동 재생성)
-  - `<runtime_root>/.cache/voxel_atlas.png` (`ATLAS_VERSION=2`, `256×256` RGBA PNG + `vf_atlas_version` 메타·CRC 검증)
+  - `<runtime_root>/.cache/voxel_atlas.png` (`ATLAS_VERSION=3`, `32×32×2` = `256×256` RGBA PNG, `25,110` bytes + `vf_atlas_version` 메타·CRC 검증; 접지 그림자·화면 비네트는 순수 PIL 인메모리 생성으로 추가 캐시/번들 파일 없음)
 
 ## 4. 실행 명령
 ### 일반 데스크톱 실행
@@ -51,14 +51,18 @@ xvfb-run -a -s "-screen 0 1280x720x24" env PYTHONPATH=src LIBGL_ALWAYS_SOFTWARE=
 
 ### 단위/통합 및 E2E 테스트 실행
 ```bash
-# 전체 테스트 (기존 + M1~M5 단위/통합 + tests/e2e/)
+# 전체 테스트 (기존 + M1~M5 + G1~G5 단위/통합 + tests/e2e/)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider
 
 # 빠른 단위/통합 테스트 전용 (E2E 제외)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider --ignore=tests/e2e
 
+# 그래픽·물리 업그레이드(G1~G5 + Final F18 Tier 5) 단위 및 E2E 스위트
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/test_g1_physics_and_mesher.py tests/test_g2_kinetic_dynamics.py tests/test_g3_graphics_shaders.py tests/test_g4_entities_and_vfx.py tests/test_g5_camera_hud_smoke.py tests/test_gfx_phys_tier5_hardening.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/e2e/test_gfx_phys_tier1.py tests/e2e/test_gfx_phys_tier2.py tests/e2e/test_gfx_phys_tier3.py tests/e2e/test_gfx_phys_tier4.py
+
 # 정적 컴파일 및 무결성/보안/스텁 검사
-PYTHONDONTWRITEBYTECODE=1 python3 -m compileall -q src tests
+PYTHONDONTWRITEBYTECODE=1 python3 -m compileall -q src tests packaging
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/e2e/test_content_integrity.py tests/e2e/test_contracts_and_security.py tests/e2e/test_presentation_stubs.py
 ```
 
@@ -74,14 +78,14 @@ python3 -m build --outdir dist
 - 생성된 `dist/voxel_frontier-<version>-py3-none-any.whl`에 `voxel_frontier/data/i18n/ko.json`이 포함됩니다(`pyproject.toml` `[tool.setuptools.package-data]`).
 
 ### GitLab CI/CD 파이프라인 (`.gitlab-ci.yml`)
-1. `test_headless` (`test`): `requirements-dev.txt` 설치 → `python -m compileall -q src tests` → `pytest -v --junitxml=report.xml` 및 JUnit 아티팩트 업로드.
+1. `test_headless` (`test`): `requirements-dev.txt` 설치 → `python -m compileall -q src tests packaging` → `pytest -v --junitxml=report.xml` 및 JUnit 아티팩트 업로드.
 2. `smoke_offscreen` (`smoke`): `xvfb` + `fonts-noto-cjk` 설치 → `VOXEL_FRONTIER_HOME` 격리 + `--demo-phase23 --no-save` 오프스크린 렌더링 → `test -s ci_smoke.png` 검증 및 아티팩트 보관(14일).
-3. `build_package` (`build`): `python -m build`로 `dist/` 아티팩트 생성(30일).
-4. `release_tag` (`release`): 시맨틱 버전 태그(`vX.Y.Z`) 푸시 시 `release-cli`로 GitLab Release 자동 생성.
+3. `build_package` (`build`): 태그 빌드 시 `CI_COMMIT_TAG == v<pyproject.toml version>` 일치 검증 후 `python -m build`로 `dist/` 아티팩트 생성(30일).
+4. `release_tag` (`release`): 시맨틱 버전 태그(`vX.Y.Z`)가 `pyproject.toml` 버전과 일치할 때 `release-cli`로 GitLab Release 자동 생성.
 
 ```bash
 # 현재 저장소는 GitHub(origin)에 연결되어 있으며, GitLab 미러링 시 아래처럼 태그 푸시 가능
-git tag v0.4.0
+git tag v0.5.0
 git push gitlab main --tags
 ```
 
@@ -116,5 +120,6 @@ git push origin v0.5.0
 ## 6. 환경별 주의 사항
 - **한글 폰트 및 경로**: `render/ui_theme.py`가 후보 폰트를 순차 검증하고 실패 시 로그 경고 후 기본 폰트로 폴백합니다(Windows 10/11 기본 `C:/Windows/Fonts/malgun.ttf`). 텍스처/오디오/스크린샷 경로는 모두 Panda3D `Filename.fromOsSpecific()`으로 변환해 한글 경로를 안전하게 처리합니다.
 - **오디오 장치 없는 Linux VM**: `audio/synth.py`의 WAV 생성은 항상 성공하며, `audio_player.py`는 오디오 장치 초기화 실패 시 예외 없이 무음 모드로 전환합니다.
-- **일시정지 설정**: 게임 내 `Esc` 메뉴에서 음소거, `효과음`/`배경음` 볼륨, `전체화면`, `FPS 표시`(기본 `OFF`), `조작키 안내`를 조정할 수 있습니다.
-- **고해상도/DPI**: 기본 창 해상도는 `1280×720`이며, 줌은 마우스 휠(`[12.0, 38.0]`)로 조정합니다.
+- **일시정지 설정**: 게임 내 `Esc` 메뉴에서 음소거, `효과음`/`배경음` 볼륨, `그래픽 품질`(`높음`/`보통` — 구름 그림자·바이옴 부유 입자·물리 VFX 밀도 실시간 조절), `전체화면`, `FPS 표시`(기본 `OFF`), `조작키 안내`를 조정할 수 있습니다.
+- **인라인 셰이더 & PyInstaller 호환**: GLSL 130 지형/수면 셰이더는 `render/shaders.py` 내부 문자열 상수로 포함되고 접지 그림자·비네트는 순수 PIL 인메모리 생성되므로 `voxel_frontier.spec`에 추가 `datas` 파일이 필요하지 않으며 `numpy` 의존성 없이 동작합니다.
+- **고해상도/DPI**: 기본 창 해상도는 `1280×720`이며, 줌은 마우스 휠(`[12.0, 38.0]`)로 부드럽게 보간 조정합니다.
