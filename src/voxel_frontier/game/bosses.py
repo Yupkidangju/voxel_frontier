@@ -297,14 +297,39 @@ def handle_day_cycle_events(
             if math.hypot(p.respawn_anchor.x - p.pos.x, p.respawn_anchor.z - p.pos.z) < 28.0
             else p.pos
         )
+        spawned_count = 0
         for enemy_id in wave:
-            ang = sim.rng.uniform(0.0, math.tau)
-            dist = sim.rng.uniform(14.0, 21.0)
-            sx = int(round(anchor.x + math.cos(ang) * dist))
-            sz = int(round(anchor.z + math.sin(ang) * dist))
-            spawn_monster(sim, enemy_id, sx, sz, is_raider=True)
-        events.append(make_event(EventKind.RAID_START, day=sim.clock.day_number, count=len(wave)))
-        events.append(make_event(EventKind.TOAST, text=tr("toast.raid_start", day=sim.clock.day_number, count=len(wave))))
+            mob = None
+            base_ang = sim.rng.uniform(0.0, math.tau)
+            # 1차: 규정 외곽 반경 [14.0, 21.0]에서 수면을 피해 최대 16회 각도/반경 재시도
+            for attempt in range(16):
+                ang = base_ang + attempt * (math.tau / 16.0) + sim.rng.uniform(-0.12, 0.12)
+                dist = sim.rng.uniform(14.0, 21.0)
+                sx = int(round(anchor.x + math.cos(ang) * dist))
+                sz = int(round(anchor.z + math.sin(ang) * dist))
+                mob = spawn_monster(sim, enemy_id, sx, sz, is_raider=True)
+                if mob is not None:
+                    break
+            # 2차 폴백: 강·호수 밀집 지형에서 인접 안전 지상 반경 탐색
+            if mob is None:
+                for radius in (12.0, 10.0, 23.0, 8.0, 26.0, 6.0):
+                    for step_i in range(16):
+                        ang = base_ang + step_i * (math.tau / 16.0)
+                        sx = int(round(anchor.x + math.cos(ang) * radius))
+                        sz = int(round(anchor.z + math.sin(ang) * radius))
+                        mob = spawn_monster(sim, enemy_id, sx, sz, is_raider=True)
+                        if mob is not None:
+                            break
+                    if mob is not None:
+                        break
+            if mob is not None:
+                spawned_count += 1
+        if spawned_count > 0:
+            events.append(make_event(EventKind.RAID_START, day=sim.clock.day_number, count=spawned_count))
+            events.append(make_event(EventKind.TOAST, text=tr("toast.raid_start", day=sim.clock.day_number, count=spawned_count)))
+        else:
+            sim.clock.raid_active = False
+            sim.clock.raid_spawned_today = False
 
     if dawn_trigger:
         # 새벽이 오면 보스를 제외한 모든 습격 몬스터를 퇴각시킨다
@@ -734,6 +759,7 @@ def update_boss_ai(
     dt = safe_dt
     dist_p = float(dist_p)
     p = sim.player
+    dy_p = abs(p.pos.y - mob.pos.y)
     if mob.boss_phase == 1 and mob.hp <= mob.max_hp * 0.5:
         mob.boss_phase = 2
         mob.boss_skill_timer = 1.5
@@ -742,7 +768,7 @@ def update_boss_ai(
         mob.attack_windup = 0.0
         events.append(make_event(EventKind.BOSS_AOE, enemy_id=mob.enemy_id, pos=mob.pos.to_list(), radius=5.0))
         events.append(make_event(EventKind.TOAST, text=tr("toast.boss_phase2", name=tr(edef.name_key))))
-        if dist_p <= 5.0 and p.dash_inv_timer <= 0.0:
+        if dist_p <= 5.0 and dy_p <= 3.5 and p.dash_inv_timer <= 0.0:
             kx, kz = normalize_2d(p.pos.x - mob.pos.x, p.pos.z - mob.pos.z)
             if kx == 0.0 and kz == 0.0:
                 kx, kz = 1.0, 0.0
@@ -785,14 +811,14 @@ def update_boss_ai(
     player_center = Vec3(p.pos.x, p.pos.y + 0.9, p.pos.z)
     if mob.enemy_id == "forest_guardian":
         events.append(make_event(EventKind.BOSS_AOE, enemy_id=mob.enemy_id, pos=mob.pos.to_list(), radius=4.5))
-        if dist_p <= 4.5:
+        if dist_p <= 4.5 and dy_p <= 3.5:
             sim._damage_player(edef.atk * 1.25, events, src_x=mob.pos.x, src_z=mob.pos.z, knock=7.5)
         if mob.boss_phase == 2 and len(sim.monsters) < 16:
             for offset_x in (-3, 3):
                 spawn_monster(sim, "goblin" if offset_x > 0 else "slime", int(mob.pos.x) + offset_x, int(mob.pos.z), is_raider=True)
     elif mob.enemy_id == "mountain_golem_boss":
         events.append(make_event(EventKind.BOSS_AOE, enemy_id=mob.enemy_id, pos=mob.pos.to_list(), radius=4.2))
-        if dist_p <= 4.2:
+        if dist_p <= 4.2 and dy_p <= 3.5:
             sim._damage_player(edef.atk * 1.3, events, src_x=mob.pos.x, src_z=mob.pos.z, knock=9.0)
         if mob.boss_phase == 2:
             src = Vec3(mob.pos.x, mob.pos.y + 1.4, mob.pos.z)
@@ -834,7 +860,7 @@ def update_boss_ai(
                 )
             )
         events.append(make_event(EventKind.BOSS_AOE, enemy_id=mob.enemy_id, pos=mob.pos.to_list(), radius=3.5))
-        if dist_p <= 3.5 and p.dash_inv_timer <= 0.0:
+        if dist_p <= 3.5 and dy_p <= 3.5 and p.dash_inv_timer <= 0.0:
             kx, kz = normalize_2d(p.pos.x - mob.pos.x, p.pos.z - mob.pos.z)
             if kx == 0.0 and kz == 0.0:
                 kx, kz = 1.0, 0.0

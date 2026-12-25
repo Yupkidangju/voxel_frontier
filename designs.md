@@ -1,12 +1,12 @@
 # 복셀 프론티어 (Voxel Frontier) — UI/UX 및 구조 설계서 (`designs.md`)
 
-> 문서 버전: `0.6.0` (그래픽 및 물리 표현 업그레이드 · Turn 6 `PASS` 반영) | 기준 문서: `spec.md` | 언어: 한국어 (`ko`)
+> 문서 버전: `0.6.0` (`[Unreleased]` Turn 7·8 감사 보완 반영) | 기준 문서: `spec.md` | 언어: 한국어 (`ko`)
 
 ---
 
 ## 1. 핵심 경험 (Core Experience)
 - **시각 정체성**: 밝은 초원·파도치는 청록빛 강(수심 그라데이션·프레넬·해안 포말)·거친 회색 암석과 새하얀 설산·자발광 시안 수정지대가 어우러지는 **선명한 판타지 복셀(Vibrant Fantasy Voxel)** 세계. 인라인 GLSL 130 지형/수면 셰이더, `ATLAS_VERSION=3`(`32×32×2`) 고밀도 텍스처, 수관 그림자, 선형 안개 `(56.0, 118.0)`, 2차 감쇠 점광원 `(1.0, 0.08, 0.028)`, 바이옴 부유 입자·구름이 살아있는 공간감을 만듭니다.
-- **공간감**: 스프링 감쇠 2.5D 직교(Orthographic) 쿼터뷰(`fov=22` 부드러운 줌 보간, 속도/탈것 룩어헤드, 대시 FOV 킥, 보스전 줌아웃, 착지 수직 딥, 피치 `38°`, 요 `45°/135°/225°/315°`)와 다관절 영웅/몬스터/보스·동적 높이 감쇠 방사형 접지 그림자가 입체감을 전달합니다.
+- **공간감**: 스프링 감쇠 2.5D 직교(Orthographic) 쿼터뷰(`fov=22` 부드러운 줌 보간, 속도/탈것 룩어헤드, 대시 FOV 킥, 보스전 줌아웃, 착지 수직 딥, 제로-롤 피치 `35.264°`, 요 `45°/135°/225°/315°`)와 다관절 영웅/몬스터/보스·동적 높이 감쇠 방사형 접지 그림자가 입체감을 전달합니다.
 - **손맛**: 무기 티어별 가산 슬래시 호 리본, 적 피격 플래시·질량/강인도 넉백, 짧은 히트 스톱(`30~55ms`), 방향성 트라우마 제곱 조화 쉐이크(`80~250ms`, 원거리 억제), 복셀 바운스 3D 파편, 16분할 충격파, 보스 AoE 지상 예고 링, 저체력·수중·보스·습격 방사형 화면 비네트가 경쾌한 핵&슬래시 피드백을 제공합니다.
 
 ## 2. 전체 화면 흐름 및 구조 다이어그램
@@ -43,13 +43,13 @@ flowchart TD
         AT["atlas.py (v3, 32×32×2 = 256×256 + PIL 마스크)"]
     end
     subgraph Core["헤드리스 코어 계층 (순수 Python)"]
-        SIM["simulation.py (코디네이터, 1,403 LOC, PhysicsCue 64/tick)"]
+        SIM["simulation.py (코디네이터, 1,482 LOC, PhysicsCue 64/tick)"]
         SUB["persistence / landmarks / lifestyle / defense / transport / bosses / milestones"]
         WORLD["generator / chunk / mesher / physics"]
         GAME["combat / inventory / crafting / day_night / save_store / entities"]
         CORE["config / math_utils / types (PhysicsCue) / events (34 EventKind)"]
         DATA["catalog.py (SURFACE_MATERIALS·MOB_PHYSICS) / i18n/ko.json (430 keys)"]
-        SYNTH["audio/synth.py (v2, 29 WAV)"]
+        SYNTH["audio/synth.py (v3, 29 WAV)"]
     end
     APP --> SIM
     APP --> CORE
@@ -224,7 +224,7 @@ flowchart TD
 | 10 | `telegraph` | 보스 AoE `0.85s` 예고 시작 | 펄싱 적색 지상 예고 링 (`telegraph_radius`) |
 
 ## 7. 환경 · 비주얼 · 오디오 연계 요소 (M3 + G3~G5)
-- **다중 앰비언트 오디오 (`SYNTH_VERSION=2`, `29` WAV)**: `active_ambient_track()` 우선순위(`ambient_boss` > `ambient_night` > `ambient_forest`/`ambient_mountain`/`ambient_crystal`/`ambient_meadow`)에 따라 `PLAYING` 중 자동 전환(`return_to_title()` 시 `stop_ambient()`).
+- **다중 앰비언트 오디오 (`SYNTH_VERSION=3`, `29` WAV)**: `active_ambient_track()` 우선순위(`ambient_boss` > `ambient_night` > `ambient_forest`/`ambient_mountain`/`ambient_crystal`/`ambient_meadow`)에 따라 `PLAYING` 중 자동 전환(`return_to_title()` 시 `stop_ambient()`).
 - **인라인 GLSL 130 셰이더 & 살아있는 월드 (`shaders.py`, `world_renderer.py`, `atlas.py`)**: `ATLAS_VERSION=3` (`32×32×2` `256×256` RGBA) + `Filename.fromOsSpecific` 한글 경로 안전화, 선형 안개 `(56.0, 118.0)`, 2차 감쇠 점광원 `(1.0, 0.08, 0.028)`, 수면 파동 동기화(`WATER_WAVE_PARAMS`), 별도 애니메이션 패스(흔들리는 화염/불씨, 회전 부유 석상·제단, 바람 흔들림 작물, 경첩 문, 표적 추적 포탑, 묘비 빛 기둥 `1`개 유지), 바이옴 부유 입자(`36`)·고고도 구름(`10`)·별(`18`), `set_quality("high"|"medium")`.
 - **다관절 3D 모델 & 물리 VFX (`mesh_builders.py`, `vfx.py`, `entity_renderer.py`)**: 다관절 영웅(`_hero_arm_l/r`, 호흡·스쿼시/스트레치·착석 `-80°`), 몬스터 5종·보스 3종 고유 실루엣, 상세 탈것, 지향 투사체, 동적 높이 감쇠 접지 그림자, 바운스 3D 파편·무기 티어 슬래시 호·16분할 충격파·보스 예고 링·현수선 낚싯줄·채굴 균열, 풀 상한(`MAX_PARTICLES=120`, `MAX_FLOAT_TEXTS=24`).
 - **미니맵 · 비네트 · UI 마감 (`hud.py`)**: 단일 텍스처 방사형 비네트, Pause `그래픽 품질` 토글(`ko.json` `430`키), 8개 제작 탭, 페이지네이션, `보유/필요` 비율과 강화 미리보기, 상세 툴팁, 야간 습격 배너, FIFO 토스트 큐.

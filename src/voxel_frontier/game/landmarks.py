@@ -98,7 +98,7 @@ def _build_biome_ruin(
     if 1 <= ty < WORLD_HEIGHT:
         torch_id = f"lt_{cx}_{cz}"
         sim.structures[(wx + 2, ty, wz + 2)] = StructureInstance(
-            torch_id, "torch", wx + 2, ty, wz + 2, max_hp=40
+            torch_id, "torch", wx + 2, ty, wz + 2, hp=40, max_hp=40
         )
 
 
@@ -191,7 +191,7 @@ def populate_chunk_landmarks(sim: SimulationEngine, added_chunks: list[tuple[int
 
         chest_id = f"loot_{cx}_{cz}"
         sim.structures[(wx, sy, wz)] = StructureInstance(
-            chest_id, "chest", wx, sy, wz, max_hp=180
+            chest_id, "chest", wx, sy, wz, hp=180, max_hp=180
         )
         slots = make_empty_chest()
         loot = BIOME_LOOT_TABLES.get(biome, BIOME_LOOT_TABLES[BiomeId.MEADOW_RIVER])

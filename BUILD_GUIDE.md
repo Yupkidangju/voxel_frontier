@@ -32,7 +32,7 @@ python3 -m pip install -e ".[dev]"
 - 세이브 경로: `<runtime_root>/saves/<slot_id>/` (`meta.json`, `player.json`, `world_delta.json`, 스키마 `v3`; `--no-save` 시 미생성)
 - 로그 경로: `<runtime_root>/logs/voxel_frontier.log` (UTF-8 파일 로깅; UI 토스트/오류 창에 내부 예외 원문 미노출)
 - 생성 캐시 경로:
-  - `<runtime_root>/.cache/audio/*.wav` (`SYNTH_VERSION=2`, `29`개 WAV + `.synth_version` 마커, 손상 시 자동 재생성)
+  - `<runtime_root>/.cache/audio/*.wav` (`SYNTH_VERSION=3`, `29`개 WAV + `.synth_version` 마커, 손상 시 자동 재생성)
   - `<runtime_root>/.cache/voxel_atlas.png` (`ATLAS_VERSION=3`, `32×32×2` = `256×256` RGBA PNG, `25,110` bytes + `vf_atlas_version` 메타·CRC 검증; 접지 그림자·화면 비네트는 순수 PIL 인메모리 생성으로 추가 캐시/번들 파일 없음)
 
 ## 4. 실행 명령

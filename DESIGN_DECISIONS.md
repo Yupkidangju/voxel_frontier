@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 설계 의사결정 기록 (`DESIGN_DECISIONS.md`)
 
-> 문서 버전: `0.6.0` (그래픽 및 물리 표현 업그레이드 · Turn 6 `PASS` 반영) | 기준 문서: `spec.md`
+> 문서 버전: `0.6.0` (`[Unreleased]` Turn 7·8 감사 보완 반영) | 기준 문서: `spec.md`
 
 ---
 

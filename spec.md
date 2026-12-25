@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 마스터 명세서 (`spec.md`)
 
-> 문서 버전: `0.6.0` (그래픽 및 물리 표현 업그레이드 · Turn 6 감사 `PASS` 반영) | 작성일: `2026-12-21` (최신 동기화: `2026-12-25`) | 언어: 한국어 (`ko`)
+> 문서 버전: `0.6.0` (`[Unreleased]` Turn 7·8 감사 보완 반영) | 작성일: `2026-12-21` (최신 동기화: `2026-12-25`) | 언어: 한국어 (`ko`)
 > 준수 기준: `GHack/AGENTS.md` (D3D Protocol v1.4), `GHack/AI_IMPLEMENTATION_DOC_STANDARD.md`  
 > 표기 규칙: 사용자 인터뷰로 확정된 항목은 **확정**, 에이전트가 보완한 기본값은 **[Assumption]** 으로 표기합니다.
 
@@ -14,7 +14,7 @@
 ## 2. 프로젝트 식별 정보
 - **프로젝트명 [Assumption]**: 복셀 프론티어 (`Voxel Frontier`)
 - **패키지 경로**: `src/voxel_frontier` (`42` `.py` 모듈)
-- **버전**: `0.6.0` (`v0.5.0` `76e338d` 이후 그래픽·물리 업그레이드 G1~G5/Final F18 + Turn 4~6 감사 `PASS` `a43ef8f`)
+- **버전**: `0.6.0` (`v0.5.0` `76e338d` 이후 그래픽·물리 업그레이드 G1~G5/Final F18 + Turn 4~6 감사 `PASS` `a43ef8f` + `[Unreleased]` Turn 7·8 보완)
 - **런타임**: Python `3.11+` (검증 환경: `3.12.16`)
 - **플랫폼**: 데스크톱 (Windows / macOS / Linux; Windows 배포판 PyInstaller `--onedir` + 원격 Linux 검증은 `xvfb-run` 오프스크린 포함)
 - **기본 언어**: 한국어 (`ko`), 문자열 테이블 분리(`data/i18n/ko.json`, `430`키)로 다국어 확장 가능
@@ -31,7 +31,7 @@ Ursina(Panda3D) 기반 2.5D 쿼터뷰 직교 카메라와 진짜 3D 복셀 청�
 4. **핵&슬래시 전투 · 운동학 물리 & 성장**: 검·도끼·활·지팡이·구리 티어 곡괭이/갑옷 + 3타 콤보, 무적 대시(`Shift`, 서브스테핑 벽 관통 방지), 클릭 가능한 액티브 스킬 3종(`R`/`V`/`C`), 표면 마찰 해제 감속·점프 버퍼·가변 점프·아르키메데스 수면 부력·`wood_stairs` 스텝업, 질량/강인도 넉백·보스 AoE 예고 링, 포물선 활/바위 탄도 + DDA 표면 법선, 바운스/부유 드랍, 관성 수레/나룻배, 포물선 낚시가 동작한다(`arrow_turret` 고정 피해 `18`, 첫 틱 속도 `6.0 ±5%` 및 `2.0x` 버프 비율 유지).
 5. **제작·생존·사망/부활**: `I` 또는 시설 `F` 연동 인벤토리/제작 패널(**8개 탭**: `전체`/`기초`/`시설`/`건축`/`제련`/`요리`/`연금`/`장비`, `보유/필요` 비율, 비활성 사유, 상세 툴팁, 장비 장착/해제·`+0~+5` 강화 비용 미리보기)과 `STORAGE` 패널(상자 `18`칸 + 백팩 `27`칸 + 핫바 `9`칸 + `백팩 모두 넣기`)을 제공하며, HP/스태미나/허기 및 소프트코어 묘비 드랍(보스 증표 면제)·모닥불 부활이 작동한다.
 6. **멀티 슬롯 델타 저장 (`v3`)**: 월드 생성(이름·결정론적 시드)·불러오기·페이지네이션(`>5`)·자동 저장(`60s`)·수동 저장(`F5`)이 2단계 3파일 원자적 교체(`.tmp` `fsync → os.replace`), 심볼릭 링크 차단, 손상/변조 데이터 상한 검증과 함께 동작한다(`--no-save` 시 `saves/` 미생성; 신규 운동학 필드는 비직렬화).
-7. **절차적 에셋 · 다관절 3D · 한국어 UI**: `SYNTH_VERSION=2` 순수 파이썬 합성 WAV **`29`종**(앰비언트 `6` + SFX `23`)과 `ATLAS_VERSION=3` 복셀 아틀라스(`32×32×2` = `256×256` RGBA + 순수 PIL 그림자/비네트), 다관절 영웅/몬스터/보스·물리 VFX, 한국어 UI(`430`키, 방사형 화면 비네트, FIFO 토스트 큐, 일시정지 `그래픽 품질` 토글)가 연동된다.
+7. **절차적 에셋 · 다관절 3D · 한국어 UI**: `SYNTH_VERSION=3` 순수 파이썬 합성 WAV **`29`종**(멀티바 음악 앰비언트 `6` + SFX `23`)과 `ATLAS_VERSION=3` 복셀 아틀라스(`32×32×2` = `256×256` RGBA + 순수 PIL 그림자/비네트), 다관절 영웅/몬스터/보스·물리 VFX, 한국어 UI(`430`키, 방사형 화면 비네트, FIFO 토스트 큐, 일시정지 `그래픽 품질` 토글)가 연동된다.
 8. **자동 검증**: 헤드리스 `pytest` 테스트(기존 + M1~M5 + G1~G5 단위/통합 + `tests/e2e/` 티어 1~4/무결성/AST 보안/렌더 스텁), `compileall`, `--self-check`, `xvfb-run --no-save` 오프스크린 스모크(`STDERR=0`, `test -s`), 휠 패키징 검증.
 
 ## 4. 비목표 (Non-Goals)
@@ -125,12 +125,13 @@ voxel_frontier/
 │   ├── audit_report_4.md         # Turn 4 감사 리포트 (HOLD — M1~M5/Turn 4 보완 완료)
 │   ├── audit_report_5.md         # Turn 5 감사 리포트 (HOLD — 그래픽·물리 Turn 5 보완 완료)
 │   ├── audit_report_6.md         # Turn 6 재감사 리포트 (PASS — 지적 0건)
-│   └── audit_report_7.md         # Turn 7 Windows 10 집중 감사 리포트 (HOLD — 카메라·BGM·성능 전량 보완)
+│   ├── audit_report_7.md         # Turn 7 Windows 10 집중 감사 리포트 (HOLD — Turn 8 재감사 7/7 Verified)
+│   └── audit_report_8.md         # Turn 8 전 기능 실실행 종합 감사 리포트 (HOLD — 전량 보완)
 ├── saves/                        # 런타임 생성 월드 슬롯 (gitignore)
 ├── logs/                         # 런타임 회전 로그 (심볼릭 링크 거부, gitignore)
 ├── .cache/                       # 런타임 생성 오디오/아틀라스 캐시 (gitignore)
 ├── src/
-│   └── voxel_frontier/           # 42개 .py 모듈 (ko.json 포함 43, 23,871 LOC)
+│   └── voxel_frontier/           # 42개 .py 모듈 (ko.json 포함 43, 24,010 LOC)
 │       ├── __init__.py
 │       ├── __main__.py
 │       ├── app.py                # Ursina 엔트리포인트, 34 EventKind, 제로-롤 2.5D 카메라·수평면 조준·실엔진 스모크 단언·품질 연동
@@ -148,25 +149,25 @@ voxel_frontier/
 │       ├── world/
 │       │   ├── __init__.py
 │       │   ├── generator.py      # 시드 기반 무한 바이옴/강/산/나무/광석 생성기 (공유 노이즈·컬럼 캐시 생성)
-│       │   ├── chunk.py          # Chunk(biomes/surfaces 캐시), WorldMap(edit_version·max_new_chunks 버짓·델타 검증)
+│       │   ├── chunk.py          # Chunk(biomes/surfaces 캐시), WorldMap(edit_version·max_new_chunks 버짓·floor 정렬·델타 검증)
 │       │   ├── mesher.py         # Panda3D 전면 와인딩(double_sided=False), 노출면 컬링·AO·수관 그림자·경량 식생
 │       │   └── physics.py        # 복셀 AABB 충돌(CollisionResult·서브스테핑·계단 스텝업), 수면 부력, 로드 전용 DDA 레이캐스트
 │       ├── game/
 │       │   ├── __init__.py
-│       │   ├── entities.py       # 분리형 버프, 마일스톤/통계 카운터, 비직렬화 운동학·작물 수분 캐시 필드
-│       │   ├── inventory.py      # 인벤토리·핫바(직접 장착)·장비(해제)·보관함·증표 드랍 면제
-│       │   ├── crafting.py       # 스테이션 메타 기반 can_craft, CraftAvailability, execute_craft
+│       │   ├── entities.py       # 분리형 버프, 마일스톤/통계 카운터, 비직렬화 운동학·작물 수분 캐시, SEC-F007 역직렬화 검증
+│       │   ├── inventory.py      # 인벤토리·핫바(직접 장착)·장비(해제)·보관함·증표 드랍 면제·bool/음수 수량 거부
+│       │   ├── crafting.py       # 스테이션 메타 기반 can_craft, CraftAvailability, 원자적 스냅샷 롤백 execute_craft
 │       │   ├── combat.py         # 콤보·히트박스·투사체·대시·데미지/채굴 계산
 │       │   ├── day_night.py      # DayNightClock to_dict/from_dict, 해질녘 경고, 습격 스케줄
 │       │   ├── save_store.py     # 2단계 3파일 원자적 커밋, 심볼릭 링크·손상 JSON·meta.slot_id 방어
-│       │   ├── persistence.py    # 스냅샷 내보내기/복원/상한 정규화 (비직렬화 물리 필드 리셋)
-│       │   ├── landmarks.py      # 4바이옴 지형 안전 유적, 분리 전리품, 근접 발견
-│       │   ├── lifestyle.py      # 농사(edit_version 수분 캐시)·요리/섭취·포물선 낚시·허기 경고
+│       │   ├── persistence.py    # 스냅샷 내보내기/복원/상한 정규화·고아 chests 정리 (비직렬화 물리 필드 리셋)
+│       │   ├── landmarks.py      # 4바이옴 지형 안전 유적(횃불 40/상자 180 HP 불변식), 분리 전리품, 근접 발견
+│       │   ├── lifestyle.py      # 농사(edit_version 수분 캐시)·요리/섭취·실거리 낚시·허기 경고·HP 안전 클램프
 │       │   ├── defense.py        # 포탑 LOS(고정 18), 함정(spike_trap 상향 띄우기), 문 토글, 실시간 벽/문 HP
-│       │   ├── transport.py      # 관성 철로/수레(경사/코스팅/뱅킹)·관성 나룻배(항력/파동 부력), 탈것 회수, 웨이포인트
-│       │   ├── bosses.py         # EnemyDef.biome 스폰, 질량 넉백, 포물선 탄도/DDA 법선, 바운스 드랍, 보스 AoE 예고/제단 가호
+│       │   ├── transport.py      # 관성 철로/수레·나룻배(고체 여유 검사), 탈것 회수, 웨이포인트(청크·유적 선로드)
+│       │   ├── bosses.py         # EnemyDef.biome 스폰, 습격 지상 재시도, 질량 넉백, 포물선 탄도, 보스 AoE 수직 Y 제한
 │       │   ├── milestones.py     # 개척 마일스톤 8종 평가 및 보상
-│       │   └── simulation.py     # 코디네이터 (1,443 LOC) + PhysicsCue 버스(64/tick) + 청크/틱 캐시 + 읽기 전용/액션 헬퍼 14종
+│       │   └── simulation.py     # 코디네이터 (1,482 LOC) + weapon_axe 근접 우선·PhysicsCue 버스·즉시 캐시 무효화·헬퍼 14종
 │       ├── audio/
 │       │   ├── __init__.py
 │       │   └── synth.py          # SYNTH_VERSION=3 순수 Python WAV 29종 (멀티바 BGM 6 + SFX 23, 인메모리 캐시)
@@ -181,7 +182,7 @@ voxel_frontier/
 │           ├── entity_renderer.py# 다관절 엔티티·장비 dirty-check·정지 그림자 캐시·플로팅 텍스트 풀링·이벤트 FX
 │           ├── audio_player.py   # set_ambient/stop_ambient(60Hz setVolume dirty-check), SFX/BGM 볼륨 채널, Filename.fromOsSpecific
 │           └── hud.py            # 전수 dirty-check, 유휴 _hurt_flash 비활성, 4블록 양자화 미니맵+cam_yaw 화살표, 방사형 비네트, Pause 품질 토글
-└── tests/                        # 38 테스트 모듈, 586 수집 항목
+└── tests/                        # 39 테스트 모듈, 595 수집 항목
     ├── test_world_generation.py
     ├── test_chunk_and_mesher.py
     ├── test_physics_and_raycast.py
@@ -208,6 +209,8 @@ voxel_frontier/
     ├── test_gfx_phys_tier5_hardening.py
     ├── test_turn4_audit_regressions.py
     ├── test_turn5_audit_regressions.py
+    ├── test_turn7_audit_regressions.py
+    ├── test_turn8_audit_regressions.py
     └── e2e/                      # Tier 1~4(기존 + gfx-phys-v1 94건), 콘텐츠 무결성, 계약/AST 보안, 렌더 스텁
 ```
 
@@ -236,12 +239,12 @@ PAUSED -> TITLE (저장 시도 → 상태/오디오 초기화 → 타이틀)
 | `Q` / `E` | 카메라 -90° / +90° 스냅 회전 | 보간 `0.18s` |
 | `마우스 휠` | 직교 카메라 줌 | `fov ∈ [12.0, 38.0]` |
 | `1`~`9` | 핫바 슬롯 선택 | 0~8 인덱스 |
-| `좌클릭` | 현재 슬롯 사용 | 무기=공격, 도구=채굴/벌목/경작/낚시, 씨앗=파종, 토템=소환, 탈것=배치, 블록/건물=배치(건축 모드 시) |
+| `좌클릭` | 현재 슬롯 사용 | 무기=공격(`weapon_axe`는 전방 몬스터 근접 우선·비전투 목재/구조물 벌목), 도구=채굴/경작/낚시, 씨앗=파종, 토템=소환, 탈것=배치, 블록/건물=배치(건축 모드 시) |
 | `우클릭` | 보조 동작 | 블록/건물=빠른 배치, 음식/물약=섭취, 무기=강공격(스태미나 `18`, `1.55x`) |
 | `Tab` / `B` | 건축 고스트 프리뷰 모드 토글 | `build_mode` ON/OFF + 범위 링 |
 | `T` | 건축물 90° 회전 (`build_rotation`) | `build_mode` 시 적용 |
 | `R` / `V` / `C` | 액티브 스킬 1 / 2 / 3 | `whirlwind` / `ground_slam` / `vital_surge` (HUD 버튼 클릭 가능) |
-| `F` | 상호작용 | 낚아올리기/하차/묘비 회수/탑승/작물 수확/모닥불(최초 회복+부활 지정)/시설 **해당 제작 탭 바로 열기**/보관함/웨이포인트/제단 안치/문 토글 |
+| `F` | 상호작용 | 낚아올리기/하차/묘비 회수/탑승/작물 수확/모닥불(최초 점화+회복+부활 지정)/시설 **해당 제작 탭 바로 열기**/보관함/웨이포인트/제단 안치/문 토글 |
 | `X` | 근처/탑승 탈것 회수 | 반경 `6.0` 내 배치·탑승 중인 `minecart`/`rowboat` 원자적 회수 (탈것 근접 시 HUD `[X] 회수` 힌트 표시) |
 | `I` | 인벤토리/8탭 제작/강화 패널 토글 | |
 | `J` | 개척 마일스톤 & 보스·제단 진행 패널 토글 | `PLAYING` 중 오버레이 |
@@ -256,17 +259,17 @@ PAUSED -> TITLE (저장 시도 → 상태/오디오 초기화 → 타이틀)
 - 습격 트리거 플래그: `raid_pending = (phase == NIGHT and not raid_spawned_today)` (`day_night_state`에 영속화되어 야간 리로드 악용 방지)
   - 1일차 밤: `2`마리(`slime` 1, `goblin` 1)
   - `n`일차 밤(`n >= 2`): `raid_count = min(10, 2 + n)` (`goblin`, `wolf`, `n>=3` 시 `rock_golem`, **`n>=4` 시 `crystal_wisp` 합류(6일차+ 2마리)**)
-  - 스폰 거리: 플레이어 또는 활성 모닥불 기준 `[14.0, 21.0]` 블록 외곽 지상 표면.
+  - 스폰 거리: 플레이어 또는 활성 모닥불 기준 `[14.0, 21.0]` 블록 외곽 지상 표면(수면 타일 회피 재샘플링 및 안전 지상 폴백, 실제 스폰 수 기준 `RAID_START` 발행).
   - **새벽 철수**: `NIGHT → DAWN` 전환 시 비보스 습격자를 철수시키되 소환 보스는 유지한다.
 
 ## 10. 시스템별 상세 명세
 - **월드/청크**: `CHUNK_SIZE=16`, `WORLD_HEIGHT=48`, `SEA_LEVEL=14`, `LOAD_RADIUS=3`, `UNLOAD_RADIUS=4`. 신규 청크 로드 시 인접 4청크(`cx±1`, `cz±1`)를 `dirty=True`로 표시한다. `WorldMap.get_terrain_surface_y()`는 `LEAVES`/`WOOD_LOG`를 건너뛰고, `WorldMap.get_water_surface_y()`는 `WATER_SURFACE_OFFSET=0.84` 기준 수면 높이를 반환한다.
 - **물리 · 운동학 & 레이캐스트**: 플레이어 충돌 박스 `width=0.62`, `height=1.75`. `move_and_collide_detailed`는 고속 대시 서브스테핑과 `wood_stairs` 전용 자동 스텝업(1블록 `STONE` 벽 차단 유지)을 지원한다. 표면 마찰 해제 감속(`SURFACE_MATERIALS`), `0.12s` 점프 버퍼, 가변 점프 컷(`vel.y <= 4.2`), 아르키메데스 스프링 감쇠 부력(`compute_submersion`, `sample_water_wave`), 무피해 착지 충격 텔레메트리(`land_impact`)를 제공하며 첫 틱 지상 이동 `6.0 ±5%` 및 `dt=0.01` `2.0x` 버프 비율 계약을 보존한다. 직교 마우스 레이 원점은 `compute_ortho_ray_origin(...)`으로 계산하며, `raycast_voxel`은 `extra_targets`(`structures | crops`) 및 `include_water=True`를 지원한다.
 - **채집/채굴/보존**: 반경 `6.0` 블록 내 DDA 레이캐스트, `equipment["tool"]` 폴백(`effective_tool()`), 사거리 초과 시 잔류 `mining_*` 상태 초기화. `BRIDGE_PLANK`는 파괴 시 `bridge_plank`×1을 드랍해 `craft_bridge` 판자 무한 복사 루프를 차단한다.
-- **제작**: 기본 제작 + 반경 `4.5` 블록 내 `is_station=True` 구조물(`workbench`→`gear`, `furnace`→`smelt`, `cooking_pot`→`cook`, `alchemy_bench`→`alchemy`) 연동.
+- **제작**: 기본 제작 + 반경 `4.5` 블록 내 `is_station=True` 구조물(`workbench`→`gear`, `furnace`→`smelt`, `cooking_pot`→`cook`, `alchemy_bench`→`alchemy`) 연동. 공간 부족(`toast.inv_full`) 시 원본 슬롯 배치를 100% 보존한다.
 - **방어 포탑·벽·문**: `arrow_turret`은 반경 `9.0` 블록 내 적대 몬스터에게 `raycast_voxel` LOS 확인 후 `1.35s` 주기로 **고정 피해 `18`**(`apply_defense=False`) 사격. `DESTRUCTIBLE_DEFENSE_TYPES = {"wood_door", "wood_wall", "stone_wall"}`는 실시간 `StructureInstance.hp`로 적 공격 피해를 입는다(`structure_damaged`).
 - **보관함(`chest`)**: 인스턴스당 `18`슬롯(`chests[struct_id]`). `deposit_all_to_chest()`는 백팩(`hotbar`·장착 슬롯 제외)만 일괄 이동하며 결과 건수/잔여 칸/`chest_full` 상태를 반환한다. 철거 시 내부 아이템 전량 드랍 및 고아 키 정리.
-- **모닥불(`campfire`)**: `F` 상호작용 시 항상 `respawn_anchor` 지정, 즉시 회복(`HP +20`)은 **미활성 모닥불 최초 활성화 1회 한정**(이후 반경 `4.5` 온기 `+2.2 HP/s`). 철거 시 앵커 자동 복구.
+- **모닥불(`campfire`)**: 신규 배치 시 미활성(`activated=False`)으로 놓이며, 최초 `F` 상호작용 시 점화(`activated=True`)·`respawn_anchor` 지정과 함께 **1회 한정 즉시 회복(`HP +20`, `toast.campfire_healed`)**을 제공한다(이후 `F`는 부활 지점 갱신 `toast.campfire_set`, 반경 `4.5` 온기 `+2.2 HP/s`). 철거 시 앵커 자동 복구.
 - **사망/부활**: 장착 슬롯, 레벨/XP, `potion`/`seed`/`structure`/`vehicle`/`summon`/장비 및 **`kind == "trophy"`(보스 증표)**는 보존. `ItemDef.kind ∈ {"resource", "block", "food"}` 및 `quantity >= 2` 스택의 `floor(qty * 0.35)`(최소 `1`)만 `gravestone`에 보관하고 `respawn_anchor`로 부활한다.
 - **탈것 회수**: 배치된 `minecart`/`rowboat`는 반경 `VEHICLE_RECLAIM_RANGE=6.0` 내(또는 탑승 중)에서 `reclaim_vehicle()`로 원자적 회수(`toast.inv_full` 시 엔티티 보존).
 

@@ -301,7 +301,7 @@ def test_player_buff_timers_and_entity_serde_hardening() -> None:
 
     # CropState & VehicleEntity 안전 복원
     crop = CropState.from_dict({"x": 1, "y": 2, "z": 3, "growth": float("nan"), "stage": 9})
-    assert crop.growth == 0.0 and crop.stage == 3
+    assert crop.growth == 0.0 and crop.stage == 0
     crop_bad = CropState.from_dict({"x": 1, "y": 2, "z": 3, "growth": "oops", "stage": "bad"})
     assert crop_bad.growth == 0.0 and crop_bad.stage == 0
     veh = VehicleEntity.from_dict({"vehicle_id": "v1", "kind": "rowboat", "pos": [1, 2, 3], "yaw": 90.0})
@@ -600,7 +600,7 @@ def test_entities_crop_stage_bool_and_overflow_guards() -> None:
     bool_crop = CropState.from_dict({"x": 1, "y": 2, "z": 3, "growth": True, "stage": True})
     assert bool_crop.growth == 0.0 and bool_crop.stage == 0
     clamped = CropState.from_dict({"x": 1, "y": 2, "z": 3, "growth": float("nan"), "stage": 9})
-    assert clamped.growth == 0.0 and clamped.stage == 3
+    assert clamped.growth == 0.0 and clamped.stage == 0
 
     p = PlayerState(pos=Vec3(0.0, 16.0, 0.0))
     p.buff_attack_timer = 12.0

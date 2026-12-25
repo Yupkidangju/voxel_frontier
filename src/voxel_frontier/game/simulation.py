@@ -26,7 +26,7 @@ from voxel_frontier.data.catalog import (
 )
 from voxel_frontier.game import bosses, defense, landmarks, lifestyle, milestones, persistence, transport
 from voxel_frontier.game.combat import (
-    DASH_COOLDOWN, DASH_DURATION, DASH_INV_DURATION, DASH_SPEED, DASH_STAMINA_COST, compute_mine_time,
+    DASH_COOLDOWN, DASH_DURATION, DASH_INV_DURATION, DASH_SPEED, DASH_STAMINA_COST, compute_mine_time, in_melee_arc,
 )
 from voxel_frontier.game.crafting import CraftAvailability, craft_availability as compute_craft_availability, execute_craft
 from voxel_frontier.game.day_night import DayNightClock
@@ -1258,16 +1258,53 @@ class SimulationEngine:
                     self._try_place_active(inp.place_block, events)
                 elif idef and idef.kind in ("food", "potion") and inp.primary_pressed:
                     lifestyle.consume_active_food(self, events)
-                elif inp.target_block is not None and idef and idef.kind in ("tool_pickaxe", "weapon_axe") and self._in_reach(inp.target_block):
+                elif inp.target_block is not None and idef and idef.kind == "tool_pickaxe" and self._in_reach(inp.target_block):
+                    mined_this_tick = self._mine_block(dt, inp.target_block, idef.tool_power, idef.kind, events)
+                elif (
+                    inp.target_block is not None
+                    and idef
+                    and idef.kind == "weapon_axe"
+                    and self._in_reach(inp.target_block)
+                    and self._is_axe_mine_target(inp.target_block)
+                    and not self._has_melee_target_in_arc(idef.attack_range, 140.0)
+                ):
                     mined_this_tick = self._mine_block(dt, inp.target_block, idef.tool_power, idef.kind, events)
                 elif inp.primary_pressed or (p.attack_cooldown <= 0.0 and idef and idef.kind.startswith("weapon_")):
                     bosses.perform_attack(self, is_heavy=False, events=events)
-                elif inp.target_block is not None and self._in_reach(inp.target_block):
+                elif (
+                    inp.target_block is not None
+                    and self._in_reach(inp.target_block)
+                    and not (
+                        idef
+                        and idef.kind.startswith("weapon_")
+                        and self._has_melee_target_in_arc(
+                            idef.attack_range, 140.0 if idef.kind == "weapon_axe" else 120.0
+                        )
+                    )
+                ):
                     t_power, t_kind = self.effective_tool()
                     mined_this_tick = self._mine_block(dt, inp.target_block, t_power, t_kind, events)
         finally:
             if not mined_this_tick:
                 self._clear_mining()
+
+    def _has_melee_target_in_arc(self, rng_dist: float, arc_deg: float) -> bool:
+        """플레이어 전방 근접 타격 범위·호 안에 생존 몬스터가 있는지 판정한다."""
+        p = self.player
+        for mob in self.monsters:
+            if mob.hp <= 0.0 or abs(mob.pos.y - p.pos.y) > 2.2:
+                continue
+            if in_melee_arc(p.pos.x, p.pos.z, p.facing_x, p.facing_z, mob.pos.x, mob.pos.z, rng_dist, arc_deg):
+                return True
+        return False
+
+    def _is_axe_mine_target(self, bpos: tuple[int, int, int]) -> bool:
+        """도끼(weapon_axe)가 우선 벌목·철거할 목재 블록·구조물·작물 대상인지 판정한다."""
+        if bpos in self.crops or bpos in self.structures:
+            return True
+        bid = self.world.get_block_if_loaded(bpos[0], bpos[1], bpos[2])
+        bdef = BLOCKS.get(bid)
+        return bdef is not None and bdef.preferred_tool == "axe"
 
     def _try_place_active(self, place_pos: tuple[int, int, int] | None, events: list[GameEvent]) -> None:
         if place_pos is None or not self._in_reach(place_pos):
@@ -1293,8 +1330,9 @@ class SimulationEngine:
             sid = f"{idef.place_structure}_{uuid.uuid4().hex[:8]}"
             self.structures[(x, y, z)] = StructureInstance(
                 sid, idef.place_structure, x, y, z, rotation=p.build_rotation,
-                hp=sdef.max_hp, max_hp=sdef.max_hp, activated=(idef.place_structure in ("campfire", "waypoint_obelisk")),
+                hp=sdef.max_hp, max_hp=sdef.max_hp, activated=(idef.place_structure == "waypoint_obelisk"),
             )
+            self._invalidate_step_caches()
             if idef.place_structure == "chest":
                 self.chests[sid] = make_empty_chest()
             elif idef.place_structure == "campfire":
@@ -1315,6 +1353,7 @@ class SimulationEngine:
             return False
         if bpos in self.structures:
             st = self.structures.pop(bpos)
+            self._invalidate_step_caches()
             dpos = Vec3(st.x + 0.5, st.y + 0.4, st.z + 0.5)
             if st.structure_type == "chest":
                 for stack in self.chests.pop(st.struct_id, []):

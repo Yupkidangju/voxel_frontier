@@ -846,6 +846,7 @@ def test_remediation_persistence_hardening_and_snapshot_isolation() -> None:
             StructureInstance("unhash", ["wood_wall"], 2, 18, 0),  # type: ignore[arg-type]
             StructureInstance("   ", "wood_wall", 3, 18, 0),
             StructureInstance("valid_s", "wood_wall", 4, 18, 0, hp=10**400, max_hp=10**400, is_open="yes", activated=1),  # type: ignore[arg-type]
+            StructureInstance("c_bad", "chest", 5, 18, 0),
         ],
         chests={"c_bad": [ItemStack({"bad": 1}, 5)]},  # type: ignore[arg-type]
         drops=[
@@ -866,8 +867,8 @@ def test_remediation_persistence_hardening_and_snapshot_isolation() -> None:
         safe.player.fish_caught,
         safe.player.raids_survived,
     ) == (1_000_000_000,) * 5
-    # 변조 구조물 전부 제거되고 valid_s 만 클램프/불리언 정규화되어 복원
-    assert all(st.struct_id == "valid_s" for st in safe.structures.values() if not st.struct_id.startswith("loot_") and not st.struct_id.startswith("lt_"))
+    # 변조 구조물 전부 제거되고 valid_s·c_bad 만 클램프/불리언 정규화되어 복원
+    assert all(st.struct_id in {"valid_s", "c_bad"} for st in safe.structures.values() if not st.struct_id.startswith("loot_") and not st.struct_id.startswith("lt_"))
     vs = safe.structures[(4, 18, 0)]
     assert vs.max_hp == 1_000_000 and vs.hp == 1_000_000 and vs.is_open is False and vs.activated is False
     # 상자 unhashable 예외 없이 스킵

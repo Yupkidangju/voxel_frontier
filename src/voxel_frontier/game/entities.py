@@ -9,7 +9,9 @@ from dataclasses import dataclass, field
 import math
 from typing import Any
 
-from voxel_frontier.core.types import ItemStack, Vec3, _finite_float, _safe_int
+from voxel_frontier.core.types import ItemStack, Vec3, WORLD_HEIGHT, _finite_float, _safe_int
+
+VALID_CROP_IDS: frozenset[str] = frozenset({"wheat"})
 
 
 def xp_to_next_level(level: int) -> int:
@@ -191,8 +193,13 @@ class CropState:
         cx = _safe_int(data.get("x"))
         cy = _safe_int(data.get("y"))
         cz = _safe_int(data.get("z"))
-        if cx is None or cy is None or cz is None or max(abs(cx), abs(cy), abs(cz)) > 1_000_000_000:
+        if cx is None or cy is None or cz is None or max(abs(cx), abs(cz)) > 1_000_000_000:
             raise ValueError("CropState 좌표 형식이 올바르지 않습니다.")
+        if cy < 0 or cy >= WORLD_HEIGHT:
+            raise ValueError(f"CropState y 좌표가 월드 범위를 벗어났습니다: {cy}")
+        raw_cid = data.get("crop_id", "wheat")
+        if not isinstance(raw_cid, str) or raw_cid not in VALID_CROP_IDS:
+            raise ValueError(f"유효하지 않은 crop_id입니다: {raw_cid!r}")
         raw_g_val = data.get("growth", 0.0)
         if isinstance(raw_g_val, bool):
             raw_g = 0.0
@@ -202,22 +209,14 @@ class CropState:
             except (TypeError, ValueError, OverflowError):
                 raw_g = 0.0
         g = max(0.0, min(100.0, raw_g if math.isfinite(raw_g) else 0.0))
-        default_stage = 3 if g >= 100.0 else min(3, int(g // 33.4))
-        raw_stage_val = data.get("stage", default_stage)
-        if isinstance(raw_stage_val, bool):
-            raw_stage = default_stage
-        else:
-            try:
-                raw_stage = int(raw_stage_val)
-            except (TypeError, ValueError, OverflowError):
-                raw_stage = default_stage
+        derived_stage = 3 if g >= 100.0 else min(3, int(g // 33.4))
         return CropState(
-            crop_id=str(data.get("crop_id", "wheat")),
+            crop_id=raw_cid,
             x=cx,
             y=cy,
             z=cz,
             growth=g,
-            stage=max(0, min(3, raw_stage)),
+            stage=derived_stage,
         )
 
 
@@ -279,6 +278,11 @@ class VehicleEntity:
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> VehicleEntity:
+        if not isinstance(data, dict):
+            raise ValueError("VehicleEntity 형식이 올바르지 않습니다.")
+        raw_vid = data.get("vehicle_id")
+        if not isinstance(raw_vid, str) or not raw_vid.strip():
+            raise ValueError(f"유효하지 않은 vehicle_id입니다: {raw_vid!r}")
         kind = str(data["kind"])
         if kind not in ("minecart", "rowboat"):
             raise ValueError(f"유효하지 않은 탈것 종류: {kind!r}")
@@ -291,7 +295,7 @@ class VehicleEntity:
             except (TypeError, ValueError, OverflowError):
                 raw_yaw = 0.0
         return VehicleEntity(
-            vehicle_id=str(data["vehicle_id"]),
+            vehicle_id=raw_vid.strip(),
             kind=kind,
             pos=Vec3.from_list(data["pos"]),
             yaw=raw_yaw if math.isfinite(raw_yaw) else 0.0,
@@ -352,8 +356,13 @@ class GravestoneEntity:
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> GravestoneEntity:
+        if not isinstance(data, dict):
+            raise ValueError("GravestoneEntity 형식이 올바르지 않습니다.")
+        raw_sid = data.get("stone_id")
+        if not isinstance(raw_sid, str) or not raw_sid.strip():
+            raise ValueError(f"유효하지 않은 stone_id입니다: {raw_sid!r}")
         return GravestoneEntity(
-            stone_id=str(data["stone_id"]),
+            stone_id=raw_sid.strip(),
             pos=Vec3.from_list(data["pos"]),
             items=[s for raw in data.get("items", []) if (s := ItemStack.from_dict(raw)) is not None],
         )

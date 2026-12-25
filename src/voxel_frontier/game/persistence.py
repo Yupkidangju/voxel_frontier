@@ -572,12 +572,15 @@ def restore_snapshot(sim: SimulationEngine, snap: WorldSnapshot) -> None:
         seen_struct_ids.add(clean_st.struct_id)
         sim.structures[(clean_st.x, clean_st.y, clean_st.z)] = clean_st
 
+    valid_chest_ids = {
+        st.struct_id for st in sim.structures.values() if st.structure_type == "chest"
+    }
     if isinstance(snap.chests, dict):
         for raw_sid, slots in snap.chests.items():
             if not isinstance(raw_sid, str):
                 continue
             sid = raw_sid.strip()
-            if not sid or sid in sim.chests or not isinstance(slots, list):
+            if not sid or sid not in valid_chest_ids or sid in sim.chests or not isinstance(slots, list):
                 continue
             clean_slots = make_empty_chest()
             for idx, stack in enumerate(slots[: len(clean_slots)]):

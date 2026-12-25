@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 구현 요약 (`IMPLEMENTATION_SUMMARY.md`)
 
-> 문서 버전: `0.6.0` (`[Unreleased]` Turn 7 Windows 10 집중 감사 보완 반영) | 최신 동기화: `2026-12-25` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/audit/audit_report_1.md`~`audit_report_7.md`, `SECURITY.md`
+> 문서 버전: `0.6.0` (`[Unreleased]` Turn 7·8 감사 보완 반영) | 최신 동기화: `2026-12-25` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/audit/audit_report_1.md`~`audit_report_8.md`, `SECURITY.md`
 
 ## 1. 전체 런타임 흐름
 1. `python3 -m voxel_frontier` (또는 설치형 `voxel-frontier`, Windows 번들 `VoxelFrontier/VoxelFrontier.exe` → `packaging/pyinstaller_entry.py`) → `voxel_frontier.app.main()` 실행
@@ -12,7 +12,7 @@
 7. 매 프레임 `_update_camera(dt)` 선행 → 직교 마우스 수평면(`y = p.y + 0.9`) 전투 조준 + 로드 전용 블록 피킹(`compute_ortho_ray_origin`, `raycast_voxel`) → 시각 `self.cam_yaw` 전달 → `F` 입력 시 `step()` 직전 예비 시설 탭(`pending_station_tab`) 확보(`X` 키 입력 시 `reclaim_nearest_vehicle()`로 반경 `6.0` 탈것 회수) 후 `SimulationEngine.step(dt, InputState)` 실행 → `consume_physics_cues()` 드레인(틱당 상한 `64`) → `entity_renderer.handle_events()` / `entity_renderer.handle_physics_cues(cues, world=sim.world)` & `app._dispatch_events()`(`34`종 `EventKind` 전수 처리, 거리 감쇠 오디오, 방향성 트라우마 쉐이크, 원거리 억제) & `app._handle_physics_cues()`(착지 딥·기존 `29` WAV 감쇠 재사용) → `step()` 이후 `_station_tab_from_events(events)` 우선 적용 → 동적 앰비언트 전환(`active_ambient_track()`, 볼륨 dirty-check) → `world_renderer.cam_yaw`/`hud.cam_yaw` 전파 및 `world_renderer.sync(sim)` / `entity_renderer.sync(sim, dt, tb, pb)` / `hud.update_hud(sim, dt)`(전수 dirty-check, 방사형 비네트, 미니맵 시야 화살표, 탈것 `[X] 회수` 힌트 포함) → `not no_save` 시 `60s` 자동 저장
 8. `return_to_title()` 시 저장 시도(실패 사유는 로그만 기록, 토스트는 원문 비노출 안내), `stop_ambient()`, 입력/카메라/FX/승리 플래그 초기화, `clear_transient_state()`(비네트·미니맵 캐시 초기화 포함, 그래픽 품질 설정 유지) 선행 호출
 
-## 2. `src/voxel_frontier/` 아키텍처 및 실측 LOC (`42` `.py` 파일 / `ko.json` 포함 `43`, `23,871` LOC)
+## 2. `src/voxel_frontier/` 아키텍처 및 실측 LOC (`42` `.py` 파일 / `ko.json` 포함 `43`, `24,010` LOC)
 
 | 패키지 | 파일 수 | 패키지 LOC | 주요 모듈 및 책임 (`파일: LOC`) |
 |---|---:|---:|---|
@@ -20,10 +20,10 @@
 | `audio` | 2 | 1,057 | `__init__.py` (`1`), `synth.py` (`1,056`: `SYNTH_VERSION=3`, 멀티바 음악 BGM 6종 + SFX 23종 = `29` WAV, 인프로세스 결정론적 WAV 캐시, 심볼릭 링크 거부) |
 | `core` | 5 | 609 | `__init__.py` (`1`), `config.py` (`47`), `events.py` (`64`: `EventKind` 34종), `math_utils.py` (`169`: 정수 `divmod`·`normalize_2d` 유한 방어 포함), `types.py` (`328`: `CURRENT_SCHEMA_VERSION=3`, `MAX_DAY_NUMBER=1_000_000`, `PhysicsCue`, `SurfaceMaterial`) |
 | `data` | 2 | 735 | `__init__.py` (`1`), `catalog.py` (`734`: 21 블록/20 구조물/79 아이템/57 레시피/8 적/3 스킬/4 바이옴/8 마일스톤/`UPGRADE_COSTS`/`SURFACE_MATERIALS`/`MOB_PHYSICS`, `_LANG_RE` `\A...\Z`) + `i18n/ko.json` (`430`키) |
-| `game` | 15 | 7,073 | `__init__.py` (`1`), `bosses.py` (`1,546`: 보스 AABB 안전 소환·언로드 청크 휴면 포함), `combat.py` (`123`), `crafting.py` (`170`), `day_night.py` (`181`), `defense.py` (`298`), `entities.py` (`359`: 비직렬화 운동학·작물 수분 캐시 필드), `inventory.py` (`307`), `landmarks.py` (`222`), `lifestyle.py` (`574`: `edit_version` 작물 수분 캐시·`get_block_if_loaded`), `milestones.py` (`91`), `persistence.py` (`653`), `save_store.py` (`354`: `saves_root` 심볼릭 링크 거부 포함), `simulation.py` (`1,443`: `PhysicsCue` 큐·`nearest_biome_direction` 청크 캐시·틱 캐시·`max_new_chunks=2` 버짓·헬퍼 14종), `transport.py` (`751`: `nearest_reclaimable_vehicle`·언로드 탈것 휴면 포함) |
+| `game` | 15 | 7,212 | `__init__.py` (`1`), `bosses.py` (`1,572`: 습격 지상 재시도·보스 AoE/2페이즈 수직 `Y` 제한·보스 AABB 안전 소환·언로드 휴면), `combat.py` (`123`), `crafting.py` (`169`: 원자적 슬롯 스냅샷 롤백), `day_night.py` (`181`), `defense.py` (`298`), `entities.py` (`368`: `SEC-F007` 작물/탈것/묘비 검증·작물 수분 캐시), `inventory.py` (`313`: `bool`/비양수 수량 거부), `landmarks.py` (`222`: 횃불 `40/40`·상자 `180/180` HP 불변식), `lifestyle.py` (`580`: 실거리 낚시·`edit_version` 수분 캐시·HP 안전 클램프), `milestones.py` (`91`), `persistence.py` (`656`: 고아 `chests` 정리), `save_store.py` (`354`: `saves_root` 심볼릭 링크 거부 포함), `simulation.py` (`1,482`: `weapon_axe` 근접 우선·모닥불 미활성 배치·즉시 캐시 무효화·`PhysicsCue` 큐·헬퍼 14종), `transport.py` (`802`: 나룻배/수레 고체 여유 검사·텔레포트 청크/유적 선로드·탈것 회수) |
 | `render` | 10 | 10,295 | `__init__.py` (`1`), `atlas.py` (`839`: `ATLAS_VERSION=3` `32×32×2` + 순수 PIL 그림자/비네트 + 심볼릭 링크 거부), `audio_player.py` (`224`: 60Hz `setVolume()` dirty-check 포함), `entity_renderer.py` (`1,998`: 다관절 모델/장비 dirty-check/정지 그림자 캐시/플로팅 텍스트 풀링/`knock_dir` 방향성 스파크), `hud.py` (`2,479`: 24~26개 위젯 dirty-check/유휴 `_hurt_flash` 비활성/4블록 양자화 미니맵+`cam_yaw` 시야 화살표/방사형 비네트/Pause 품질 토글), `mesh_builders.py` (`841`), `shaders.py` (`779`: GLSL 130 + `panda3d.core` 벡터 클래스 캐시 + `pow(..., 1e-5)`), `ui_theme.py` (`128`: `MINIMAP_ARROW_RGBA`·비네트 RGB 토큰), `vfx.py` (`1,414`: 엔티티 풀링·바운스 3D 파편·슬래시·충격파·예고 링·현수선 낚싯줄), `world_renderer.py` (`1,592`: `double_sided=False` 청크·`cam_yaw` 기준 구름/하늘·정적 구조물 `flatten_strong`·선형 안개·2차 감쇠 점광원·셰이더·입자) |
-| `world` | 5 | 2,148 | `__init__.py` (`1`), `chunk.py` (`408`: `Chunk` `biomes`/`surfaces` 캐시·`edit_version`·`max_new_chunks` 버짓·`get_cached_column`·델타 정제), `generator.py` (`266`: 공유 산악 노이즈·`generate_chunk_data`), `mesher.py` (`851`: Panda3D 전면 와인딩·컬링 후 미세 변주·6면 매립 스킵·경량 식생 `-84%`), `physics.py` (`622`: 로드 전용 `raycast_voxel` + `extra_targets_2`, `CollisionResult`, `compute_submersion`, `sample_water_wave`) |
-| **합계** | **42** | **23,871** | *(`v0.6.0` `85d30a3`: `42` `.py`, `22,540` LOC / `v0.5.0` `76e338d`: `39` `.py`, `12,730` LOC / `v0.4.0` `c799600`: `32` `.py`, `7,062` LOC)* |
+| `world` | 5 | 2,148 | `__init__.py` (`1`), `chunk.py` (`408`: `Chunk` `biomes`/`surfaces` 캐시·`edit_version`·`max_new_chunks` 버짓·`floor` 정렬·`get_cached_column`·델타 정제), `generator.py` (`266`: 공유 산악 노이즈·`generate_chunk_data`), `mesher.py` (`851`: Panda3D 전면 와인딩·컬링 후 미세 변주·6면 매립 스킵·경량 식생 `-84%`), `physics.py` (`622`: 로드 전용 `raycast_voxel` + `extra_targets_2`, `CollisionResult`, `compute_submersion`, `sample_water_wave`) |
+| **합계** | **42** | **24,010** | *(`v0.6.0` `85d30a3`: `42` `.py`, `22,540` LOC / `v0.5.0` `76e338d`: `39` `.py`, `12,730` LOC / `v0.4.0` `c799600`: `32` `.py`, `7,062` LOC)* |
 
 ## 3. 완료된 마일스톤 및 감사 이력
 
@@ -51,7 +51,8 @@
 | **Turn 4 감사 보완** | `2aa7d70` / `db86350` | `audit_report_4.md`(`HOLD`): 9/9 전량 수정 및 Turn 5 재감사 **`Verified`** (`IMP-F011`+`XPF-F004`, `DBG-F011`~`F014`, `SEC-F006`, `IMP-F012`~`F013`) + `test_turn4_audit_regressions.py`(`7`) | **`572/572 PASS`** |
 | **Turn 5 감사 보완** | `9a311c8` / `475f84e` | `audit_report_5.md`(`HOLD`): `DBG-F015`(원거리 탈것·드랍·보스·그림자·파티클 언로드 청크 스래싱 차단), `DBG-F016`(보스 AABB 비충돌 소환 탐색), `DBG-F017`(`bobber_dip`/`hover_offset`/`bob_offset` 단일 기준), `DBG-F018`(`knock_dir` 방향성 스파크 연결), `IMP-F014`(잔여 문서 수치·`nearest_reclaimable_vehicle`·`shaders.py` `pow(..., 1e-5)`·Pillow 14 경고 제거) + `test_turn5_audit_regressions.py`(`8`) | **`580/580 PASS`** |
 | **Turn 6 독립 재감사** | `a43ef8f` (`v0.6.0`) | `audit_report_6.md` **`PASS`** (Turn 5 5/5 + Info 4/4 전량 `Verified`, Pass 1~3 잔여 지적 `0`건, 릴리스 `85d30a3`) | **`580/580 PASS`** |
-| **Turn 7 Windows 10 집중 감사 보완** | `a63fcf1` / `84ed3c2` (`[Unreleased]`) | `audit_report_7.md`(`HOLD`, `7e4bfb2`): `DBG-F019`/`XPF-F005`(제로-롤 2.5D 카메라 + 실엔진 스모크 불변식), `DBG-F020`(`clip_plane_near/far`·시각 `cam_yaw`·수평면 조준·4각 하늘/구름), `IMP-F015`(`SYNTH_VERSION=3` 멀티바 BGM + 60Hz `setVolume` 가드), `DBG-F021`/`IMP-F016`(HUD dirty-check·미니맵 양자화/캐시/시야 화살표·작물 수분 캐시), `DBG-F022`(로드 전용 레이캐스트·청크 생성 버짓·`double_sided=False`·경량 식생·셰이더/VFX/그림자 캐싱·풀링) + `test_turn7_audit_regressions.py`(`6`) | **`586/586 PASS`** |
+| **Turn 7 Windows 10 집중 감사 보완** | `a63fcf1` / `84ed3c2` / `bc15b3e` | `audit_report_7.md`(`HOLD`, `7e4bfb2`): 7/7 전량 수정 및 Turn 8 재감사 **`Verified`** (`DBG-F019`/`XPF-F005`, `DBG-F020`, `IMP-F015`, `DBG-F021`/`IMP-F016`, `DBG-F022`) + `test_turn7_audit_regressions.py`(`6`) | **`586/586 PASS`** |
+| **Turn 8 전 기능 실실행 감사 보완** | `[Unreleased]` | `audit_report_8.md`(`HOLD`, `9423bee`): `IMP-F017`(도끼 근접 우선), `DBG-F023`(제단 철거 즉시 캐시 무효화), `DBG-F024`(낚시 실거리 통일), `DBG-F025`(야간 습격 지상 재시도·0마리 방지), `IMP-F018`(모닥불 미활성 배치), `DBG-F026`(유적 HP·텔레포트 선로드), `DBG-F027`(탈것 고체 여유), `DBG-F028`(제작 원자적 롤백·보스 AoE 수직 Y 제한), `SEC-F007`(역직렬화/고아 상자/`bool` 수량 차단), `IMP-F019`(문서 정합화) + `test_turn8_audit_regressions.py`(`9`) | **`595/595 PASS`** |
 
 ## 4. 최신 검증 증거 (실측 명령 및 출력 요약)
 

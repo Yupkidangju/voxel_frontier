@@ -50,7 +50,11 @@ class InventoryState:
 
     def add_item(self, item_id: str, quantity: int) -> int:
         """인벤토리에 추가하고 넣지 못한 잔여 수량을 반환한다."""
-        if item_id not in ITEMS or quantity <= 0:
+        if isinstance(quantity, bool):
+            return int(quantity)
+        if not isinstance(quantity, int) or quantity <= 0:
+            return quantity if isinstance(quantity, int) else 0
+        if item_id not in ITEMS:
             return quantity
         max_stack = ITEMS[item_id].max_stack
         remaining = quantity
@@ -78,6 +82,8 @@ class InventoryState:
         return remaining
 
     def remove_item(self, item_id: str, quantity: int) -> bool:
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
+            return False
         if self.count_item(item_id) < quantity:
             return False
         remaining = quantity

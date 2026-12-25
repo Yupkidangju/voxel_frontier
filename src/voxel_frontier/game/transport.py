@@ -240,7 +240,10 @@ def _step_minecart(
 
     nx = veh.pos.x + vx * dt
     nz = veh.pos.z + vz * dt
-    rail_y = _find_rail_y(sim, math.floor(nx), cur_by, math.floor(nz))
+    nbx, nbz = math.floor(nx), math.floor(nz)
+    rail_y = _find_rail_y(sim, nbx, cur_by, nbz)
+    if rail_y is not None and not _has_minecart_clearance(sim, nbx, rail_y, nbz):
+        rail_y = None
     derail_stop = False
     if rail_y is not None:
         veh.pos.x = nx
@@ -251,8 +254,9 @@ def _step_minecart(
         axes = ("x", "z") if abs(vx) >= abs(vz) else ("z", "x")
         for axis in axes:
             if axis == "x" and abs(vx) > 1e-4:
-                sub_ry = _find_rail_y(sim, math.floor(nx), cur_by, math.floor(veh.pos.z))
-                if sub_ry is not None:
+                sbx, sbz = math.floor(nx), math.floor(veh.pos.z)
+                sub_ry = _find_rail_y(sim, sbx, cur_by, sbz)
+                if sub_ry is not None and _has_minecart_clearance(sim, sbx, sub_ry, sbz):
                     veh.pos.x = nx
                     veh.pos.y = float(sub_ry) + 0.1
                     vz = 0.0
@@ -260,8 +264,9 @@ def _step_minecart(
                     moved_sub = True
                     break
             elif axis == "z" and abs(vz) > 1e-4:
-                sub_ry = _find_rail_y(sim, math.floor(veh.pos.x), cur_by, math.floor(nz))
-                if sub_ry is not None:
+                sbx, sbz = math.floor(veh.pos.x), math.floor(nz)
+                sub_ry = _find_rail_y(sim, sbx, cur_by, sbz)
+                if sub_ry is not None and _has_minecart_clearance(sim, sbx, sub_ry, sbz):
                     veh.pos.z = nz
                     veh.pos.y = float(sub_ry) + 0.1
                     vx = 0.0
@@ -310,6 +315,33 @@ def _step_minecart(
                 color_hex="#FBBF24",
             ),
         )
+
+
+def _has_minecart_clearance(sim: SimulationEngine, bx: int, rail_y: int, bz: int) -> bool:
+    """광산 수레가 진입할 철로 셀과 두부(rail_y+1) 공간에 고체 블록·차단 구조물이 없는지 검증한다."""
+    is_solid = getattr(sim.world, "is_solid_if_loaded", sim.world.is_solid)
+    blocked = sim._blocked_structure_cells()
+    for check_y in (rail_y, rail_y + 1):
+        if is_solid(bx, check_y, bz) or (bx, check_y, bz) in blocked:
+            return False
+    return True
+
+
+def _has_rowboat_clearance(
+    sim: SimulationEngine,
+    bx: int,
+    water_y: int,
+    bz: int,
+    *,
+    loaded_only: bool = True,
+) -> bool:
+    """나룻배 수면 바로 위(water_y+1, water_y+2)에 고체 블록·차단 구조물이 없는지 검증한다."""
+    is_solid = getattr(sim.world, "is_solid_if_loaded", sim.world.is_solid) if loaded_only else sim.world.is_solid
+    blocked = sim._blocked_structure_cells()
+    for check_y in (water_y + 1, water_y + 2):
+        if is_solid(bx, check_y, bz) or (bx, check_y, bz) in blocked:
+            return False
+    return True
 
 
 def _step_rowboat(
@@ -373,7 +405,10 @@ def _step_rowboat(
 
     nx = veh.pos.x + vx * dt
     nz = veh.pos.z + vz * dt
-    next_wy = _find_water_y(sim, math.floor(nx), veh.pos.y, math.floor(nz))
+    nbx, nbz = math.floor(nx), math.floor(nz)
+    next_wy = _find_water_y(sim, nbx, veh.pos.y, nbz)
+    if next_wy is not None and not _has_rowboat_clearance(sim, nbx, next_wy, nbz, loaded_only=True):
+        next_wy = None
     active_wy = cur_water_y
     if next_wy is not None:
         veh.pos.x = nx
@@ -384,16 +419,18 @@ def _step_rowboat(
         axes = ("x", "z") if abs(vx) >= abs(vz) else ("z", "x")
         for axis in axes:
             if axis == "x" and abs(vx) > 1e-4:
-                sub_wy = _find_water_y(sim, math.floor(nx), veh.pos.y, math.floor(veh.pos.z))
-                if sub_wy is not None:
+                sbx, sbz = math.floor(nx), math.floor(veh.pos.z)
+                sub_wy = _find_water_y(sim, sbx, veh.pos.y, sbz)
+                if sub_wy is not None and _has_rowboat_clearance(sim, sbx, sub_wy, sbz, loaded_only=True):
                     veh.pos.x = nx
                     vz = 0.0
                     active_wy = sub_wy
                     moved_sub = True
                     break
             elif axis == "z" and abs(vz) > 1e-4:
-                sub_wy = _find_water_y(sim, math.floor(veh.pos.x), veh.pos.y, math.floor(nz))
-                if sub_wy is not None:
+                sbx, sbz = math.floor(veh.pos.x), math.floor(nz)
+                sub_wy = _find_water_y(sim, sbx, veh.pos.y, sbz)
+                if sub_wy is not None and _has_rowboat_clearance(sim, sbx, sub_wy, sbz, loaded_only=True):
                     veh.pos.z = nz
                     vx = 0.0
                     active_wy = sub_wy
@@ -471,10 +508,17 @@ def can_place_vehicle_at(
         return any(
             (tx, ty + dy, tz) in sim.structures
             and sim.structures[(tx, ty + dy, tz)].structure_type == "rail_track"
+            and _has_minecart_clearance(sim, tx, ty + dy, tz)
             for dy in (0, -1, 1)
         )
     if kind == "rowboat":
-        return sim.world.is_water(tx, ty, tz) or sim.world.is_water(tx, ty - 1, tz)
+        if sim.world.is_water(tx, ty, tz):
+            wy = ty
+        elif sim.world.is_water(tx, ty - 1, tz):
+            wy = ty - 1
+        else:
+            return False
+        return _has_rowboat_clearance(sim, tx, wy, tz, loaded_only=False)
     return False
 
 
@@ -496,6 +540,7 @@ def try_place_vehicle(
                 for dy in (0, -1, 1)
                 if (tx, ty + dy, tz) in sim.structures
                 and sim.structures[(tx, ty + dy, tz)].structure_type == "rail_track"
+                and _has_minecart_clearance(sim, tx, ty + dy, tz)
             ),
             None,
         )
@@ -701,6 +746,11 @@ def teleport_to_waypoint(sim: SimulationEngine, struct_id: str) -> tuple[ActionR
     sim.player.mining_needed = 0.0
     sim.fishing.reset()
 
+    # 착지 충돌 검사(ensure_chunk 호출) 이전에 목적지 청크를 먼저 로드해 랜드마크 생성 누락 방지
+    added_pre, _ = sim.world.update_loaded_chunks(target.x + 0.5, target.z + 0.5, load_radius=LOAD_RADIUS)
+    if added_pre:
+        sim._populate_chunk_landmarks(added_pre, events)
+
     blocked = sim._blocked_structure_cells()
     is_solid = default_solid_query(sim.world, blocked)
     landing: Vec3 | None = None
@@ -741,7 +791,8 @@ def teleport_to_waypoint(sim: SimulationEngine, struct_id: str) -> tuple[ActionR
             sim._move_vel_x = 0.0
             sim._move_vel_z = 0.0
     added, _ = sim.world.update_loaded_chunks(sim.player.pos.x, sim.player.pos.z, load_radius=LOAD_RADIUS)
-    sim._populate_chunk_landmarks(added, events)
+    if added:
+        sim._populate_chunk_landmarks(added, events)
     submersion, _ = compute_submersion(sim.player.pos, _PLAYER_HEIGHT, sim.world)
     sim.player.swim_submersion = submersion
     sim.player.in_water = (submersion > 0.08) or is_in_water(sim.player.pos, _PLAYER_HEIGHT, sim.world)

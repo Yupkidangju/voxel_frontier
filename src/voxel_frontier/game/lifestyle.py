@@ -128,6 +128,8 @@ def update_survival(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
     if not _is_finite_real(p.hp):
         p.hp = 0.0
     max_hp = sim.effective_max_hp()
+    if p.hp > max_hp:
+        p.hp = max_hp
     stam_regen = 24.0 if p.hunger >= 30.0 else 12.0
     if p.dash_timer <= 0.0:
         p.stamina = min(p.max_stamina, max(0.0, p.stamina + stam_regen * safe_dt))
@@ -361,19 +363,23 @@ def find_nearby_water(sim: SimulationEngine, max_dist: float = 6.5) -> Vec3 | No
         return None
     px, py, pz = int(math.floor(p.x)), int(math.floor(p.y)), int(math.floor(p.z))
     best: Vec3 | None = None
-    best_d = md + 0.01
-    r = int(math.ceil(md))
+    best_d = md + 1e-6
+    r = int(math.ceil(md)) + 1
     get_loaded = sim.world.get_block_if_loaded
     for dz in range(-r, r + 1):
+        cz = pz + dz + 0.5
         for dx in range(-r, r + 1):
+            cx = px + dx + 0.5
+            d = math.hypot(cx - p.x, cz - p.z)
+            if d >= best_d or d > md:
+                continue
             for dy in (-2, -1, 0, -3):
                 if get_loaded(px + dx, py + dy, pz + dz) == BlockId.WATER:
-                    d = math.hypot(dx, dz)
-                    if d < best_d:
-                        best_d = d
-                        surf_y = sim.world.get_water_surface_y(px + dx, py + dy, pz + dz)
-                        wy = surf_y if surf_y is not None else float(py + dy) + WATER_SURFACE_OFFSET
-                        best = Vec3(px + dx + 0.5, wy, pz + dz + 0.5)
+                    best_d = d
+                    surf_y = sim.world.get_water_surface_y(px + dx, py + dy, pz + dz)
+                    wy = surf_y if surf_y is not None else float(py + dy) + WATER_SURFACE_OFFSET
+                    best = Vec3(cx, wy, cz)
+                    break
     return best
 
 

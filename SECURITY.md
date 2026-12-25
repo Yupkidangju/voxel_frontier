@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 보안 정책 및 경계 명세 (`SECURITY.md`)
 
-> 문서 버전: `0.6.0` (그래픽 및 물리 표현 업그레이드 · Turn 6 `PASS` 반영) | 기준 문서: `spec.md` §17, `DESIGN_DECISIONS.md`
+> 문서 버전: `0.6.0` (`[Unreleased]` Turn 7·8 감사 보완 반영) | 기준 문서: `spec.md` §17, `DESIGN_DECISIONS.md`
 
 ---
 
@@ -57,12 +57,15 @@
 ---
 
 ## 3. 역직렬화 · 입력 · 캐시 무결성
-- **코어 수치 정규화 (`core/types.py`)**:
+- **코어 수치 정규화 (`core/types.py`, `game/entities.py`, `game/inventory.py` — `SEC-F007`)**:
   - `_finite_float()`: `bool` 거부, `OverflowError` 포착, `math.isfinite()` 강제.
   - `_safe_int()`: `bool`/`None`/비유한 `float` 거부, `OverflowError` 포착.
   - `MAX_DAY_NUMBER = 1_000_000`.
+  - `CropState.from_dict`: `0 <= y < WORLD_HEIGHT`, 유효 `crop_id`(`VALID_CROP_IDS`), `growth` 기반 `stage` 일관 정규화.
+  - `VehicleEntity.from_dict` / `GravestoneEntity.from_dict`: 빈 문자열·공백·비문자열 ID 거부.
+  - `InventoryState.add_item`/`remove_item`/`consume_slot`: `bool`·비정수·`<= 0` 수량 거부.
 - **청크 델타 및 좌표 정수 검증 (`world/chunk.py:sanitize_world_deltas`/`ensure_chunk`, `game/save_store.py:load_world`, `core/math_utils.py:floor_div_mod`)**: 로드·초기화·내보내기 전 구간에서 비-`dict` 버킷 무시, `_CANON_INT_RE` 기반 정규 ASCII 청크/좌표 키 검증(`_MAX_CANON_INT_LEN=300`, `_MAX_WORLD_COORD=10_000_000`), `bool` 제외 엄격 정수 `BlockId`, `1 <= wy < WORLD_HEIGHT`, 청크 소유권(`key_cx == cx and key_cz == cz`) 검증, `int` 입력에 대한 정확한 `divmod` 분기(`10**400` `OverflowError` 및 IEEE-754 경계 오차 차단).
-- **스냅샷 상한 검증 (`game/persistence.py`)**: `_MAX_DROP_TTL=180.0`, `_MAX_BUFF_MULT=5.0`, `_MAX_BUFF_TIMER=3600.0`, `_MAX_SKILL_CD=600.0`, `_MAX_COORD_ABS=1_000_000_000`, `_MAX_STRUCT_HP=1_000_000`, `_MAX_LEVEL=1_000`, `_MAX_COUNTER=1_000_000_000`, `_MAX_BASE_STAT=100_000`(`max_hp`/`max_stamina`/`max_hunger` 포함), `_MAX_ID_LEN=64`, 중복 `struct_id` 및 공백 변형 `chests` 키 정리.
+- **스냅샷 상한 검증 (`game/persistence.py`, `SEC-F007`)**: `_MAX_DROP_TTL=180.0`, `_MAX_BUFF_MULT=5.0`, `_MAX_BUFF_TIMER=3600.0`, `_MAX_SKILL_CD=600.0`, `_MAX_COORD_ABS=1_000_000_000`, `_MAX_STRUCT_HP=1_000_000`, `_MAX_LEVEL=1_000`, `_MAX_COUNTER=1_000_000_000`, `_MAX_BASE_STAT=100_000`(`max_hp`/`max_stamina`/`max_hunger` 포함), `_MAX_ID_LEN=64`, 중복 `struct_id` 및 공백 변형·대응 상자 구조물이 없는 고아 `chests` 키 정리.
 - **미니맵 델타 검증 (`render/hud.py`)**: `_CANON_INT_RE = re.compile(r"\A-?(?:0|[1-9][0-9]*)\Z")` 기반 정규 키·소유권·높이·반경(`±51`)·유효 `BlockId` 검사.
 - **절차적 에셋 캐시 자가 검증, 심볼릭 링크 차단 (`SEC-F006`) 및 순수 PIL 마스크**:
   - `render/atlas.py`: `_reject_symlink_atlas_path()`로 `.cache/`·`voxel_atlas.png`의 심볼릭 링크를 사전 거부하고 `is_relative_to()` 경계를 확인하며, 임시 파일은 `tempfile.NamedTemporaryFile(..., delete=False)`(`O_CREAT | O_EXCL` 독점 생성) 후 `os.replace()`로 원자적 교체합니다. `ATLAS_VERSION=3` (`32×32×2` = `256×256` RGBA, `25,110` bytes) 메타(`vf_atlas_version`), PNG `_IEND_TRAILER` CRC 확인, `PIL.Image.verify()`, 포맷/모드/`256×256` 크기 검증, `DecompressionBombError`/`IndexError` 방어. `build_radial_shadow_image`/`build_vignette_image`는 크기/RGB 경계를 클램프해 순수 `PIL.Image`로 메모리 생성합니다.
@@ -81,7 +84,7 @@
 - 자동 검증 테스트:
   - `tests/e2e/test_contracts_and_security.py` & `tests/e2e/test_gfx_phys_tier2.py` (AST 기반 보안·격리·적대적 입력·비직렬화 스캔)
   - `tests/e2e/test_content_integrity.py` (`EventKind` 커버리지, `tr()`/i18n 정합성, 레시피 보존)
-  - `tests/test_audit_regressions.py` (`SEC-F001~F004`, `IMP-F009`), `tests/test_windows_packaging.py` (`SEC-F005` 회전 로그·심링크 거부·Actions SHA 핀닝), `tests/test_turn4_audit_regressions.py` (`SEC-F006` `atlas.py`/`synth.py`/`SaveStore.__init__` 심볼릭 링크 거부 및 Turn 4 회귀), `tests/test_turn5_audit_regressions.py` (Turn 5 회귀), `tests/test_turn7_audit_regressions.py` (Turn 7 Windows 10 카메라·BGM·성능 회귀)
+  - `tests/test_audit_regressions.py` (`SEC-F001~F004`, `IMP-F009`), `tests/test_windows_packaging.py` (`SEC-F005` 회전 로그·심링크 거부·Actions SHA 핀닝), `tests/test_turn4_audit_regressions.py` (`SEC-F006` `atlas.py`/`synth.py`/`SaveStore.__init__` 심볼릭 링크 거부 및 Turn 4 회귀), `tests/test_turn5_audit_regressions.py` (Turn 5 회귀), `tests/test_turn7_audit_regressions.py` (Turn 7 Windows 10 카메라·BGM·성능 회귀), `tests/test_turn8_audit_regressions.py` (`SEC-F007` 및 Turn 8 실실행 종합 회귀)
   - `tests/test_m5_app_integration.py`, `tests/test_g1_physics_and_mesher.py`~`tests/test_g5_camera_hud_smoke.py`, `tests/test_gfx_phys_tier5_hardening.py` (저장 실패 토스트 비노출, `--no-save`, `MessageBoxW` 예외 원문 비노출, 물리/셰이더/VFX/카메라/비네트/영속성 적대적 입력 방어)
 
 ---

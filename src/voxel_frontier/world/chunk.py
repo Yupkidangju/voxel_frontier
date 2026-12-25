@@ -192,8 +192,8 @@ class WorldMap:
         `max_new_chunks`가 지정되면 플레이어 중앙 청크를 우선 보장한 뒤 가장 가까운 청크부터
         프레임당 최대 `max_new_chunks`개만 생성해 이동 중 청크 경계 스파이크를 분산한다.
         """
-        ccx, _ = floor_div_mod(int(round(center_x)), CHUNK_SIZE)
-        ccz, _ = floor_div_mod(int(round(center_z)), CHUNK_SIZE)
+        ccx, _ = floor_div_mod(math.floor(center_x), CHUNK_SIZE)
+        ccz, _ = floor_div_mod(math.floor(center_z), CHUNK_SIZE)
 
         missing: list[tuple[int, int, int]] = []
         for dz in range(-load_radius, load_radius + 1):

@@ -9,7 +9,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from voxel_frontier.core.types import ActionResult
+from voxel_frontier.core.types import ActionResult, ItemStack
 from voxel_frontier.data.catalog import ITEMS, RECIPE_MAP, STRUCTURES, RecipeDef
 from voxel_frontier.game.inventory import InventoryState
 
@@ -153,18 +153,17 @@ def execute_craft(
     if recipe.output_item not in ITEMS:
         return ActionResult(False, "toast.no_materials")
 
-    # 재료 차감 전 공간 검사: 간단히 추가 후 잔여 있으면 롤백
+    # 트랜잭션 스냅샷: 공간 부족(toast.inv_full) 시 원본 슬롯 위치·수량을 그대로 복원
+    hb_snap = [ItemStack(s.item_id, s.quantity) if s is not None else None for s in inv.hotbar]
+    bp_snap = [ItemStack(s.item_id, s.quantity) if s is not None else None for s in inv.backpack]
+
     for ing_id, ing_qty in recipe.ingredients:
         inv.remove_item(ing_id, ing_qty * count)
 
     leftover = inv.add_item(recipe.output_item, out_qty)
     if leftover > 0:
-        # 생성된 부분 회수 후 재료 복원
-        placed = out_qty - leftover
-        if placed > 0:
-            inv.remove_item(recipe.output_item, placed)
-        for ing_id, ing_qty in recipe.ingredients:
-            inv.add_item(ing_id, ing_qty * count)
+        inv.hotbar[:] = hb_snap
+        inv.backpack[:] = bp_snap
         return ActionResult(False, "toast.inv_full")
 
     return ActionResult(True, data={"item_id": recipe.output_item, "qty": out_qty})

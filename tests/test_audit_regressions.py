@@ -335,7 +335,10 @@ def test_sec_f002_corrupt_json_and_tampered_snapshot_sanitized(tmp_path: Path):
             },
         },
         deltas={"0,0": {"0,15,0": 9999, "bad_coord": 1}},
-        structures=[StructureInstance("bad_s", "evil_struct", 0, 18, 0)],
+        structures=[
+            StructureInstance("bad_s", "evil_struct", 0, 18, 0),
+            StructureInstance("c1", "chest", 1, 18, 0),
+        ],
         chests={"c1": [ItemStack("evil_item", 3), ItemStack("berry", 999)]},
         crops=[{"crop_id": "wheat", "x": 1, "y": 16, "z": 1, "growth": float("nan"), "stage": 9}],
         vehicles=[{"vehicle_id": "bad_v", "kind": "ufo", "pos": [0, 18, 0]}],
@@ -353,7 +356,7 @@ def test_sec_f002_corrupt_json_and_tampered_snapshot_sanitized(tmp_path: Path):
     assert all(s.struct_id != "bad_s" and s.structure_type != "evil_struct" for s in sim.structures.values())
     assert sim.chests["c1"][0] is None
     assert sim.chests["c1"][1] is not None and sim.chests["c1"][1].quantity == ITEMS["berry"].max_stack
-    assert sim.crops[(1, 16, 1)].growth == 0.0 and sim.crops[(1, 16, 1)].stage == 3
+    assert sim.crops[(1, 16, 1)].growth == 0.0 and sim.crops[(1, 16, 1)].stage == 0
     assert len(sim.vehicles) == 0
 
 

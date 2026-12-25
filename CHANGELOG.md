@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Turn 8 전 기능 실실행 종합 감사 보완 (`docs/audit/audit_report_8.md`, `9423bee`)
+- **`IMP-F017` (도끼 `weapon_axe` 근접 전투 우선화)**: `simulation.py:_handle_primary_secondary()`에 `_has_melee_target_in_arc()`·`_is_axe_mine_target()`을 도입해 `wood_axe`/`iron_axe` 좌클릭 시 전방 근접 타격 범위 내 몬스터가 존재하거나 비목재 지형 블록을 조준 중일 때 채굴 대신 근접 무기 공격(`perform_attack`)이 우선 발동하도록 수정했습니다(비전투 중 `WOOD_LOG`/`LEAVES`/`PLANKS`/구조물 벌목 유지).
+- **`DBG-F023` (Turn 7 `_tick_trophy_summary` 캐시 회귀 수정)**: `simulation.py:_mine_block()` 및 `_try_place_active()`에서 구조물 제거/추가 직후(`effective_max_hp()` 클램프 이전) `self._invalidate_step_caches()`를 즉시 호출하고 `lifestyle.py:update_survival()`에도 `p.hp > max_hp` 안전 클램프를 추가해 보스 제단 철거 시 초과 HP 잔존을 원천 차단했습니다.
+- **`DBG-F024` (낚시 동시 틱 자가 취소 해소)**: `lifestyle.py:find_nearby_water()`가 정수 오프셋 대신 플레이어 실수 좌표에서 타일 중심까지의 실제 2D 거리(`<= max_dist`)를 검사하도록 통일해 투척 가능 반경(`6.5`)이 `update_fishing()` 이탈 한계(`6.8`)의 엄격한 부분집합이 되도록 수정했습니다.
+- **`DBG-F025` (야간 습격 수면 유실 및 0마리 빈 습격 방지)**: `bosses.py:handle_day_cycle_events()`에 외곽 반경 `[14.0, 21.0]` 16각도 재샘플링 및 다중 반경 안전 지상 폴백을 도입해 강 지형 시드(`seed=13, day=1` 포함)의 습격자 수면 유실을 해소하고, 실제 스폰 수(`spawned_count > 0`)로 `RAID_START`를 발행(0마리 시 `raid_active`/`raid_spawned_today` 초기화)하도록 수정했습니다.
+- **`IMP-F018` (모닥불 최초 활성화 `+20 HP` 회복 복원)**: `simulation.py:_try_place_active()`에서 신규 배치 `campfire`를 미활성(`activated=False`)으로 초기화해 `spec.md` §10의 최초 `F` 점화·`+20 HP` 회복(`toast.campfire_healed`) 계약을 실게임과 일치시켰습니다.
+- **`DBG-F026` (유적 HP 불변식 & 웨이포인트 텔레포트 선로드)**: `landmarks.py`에서 유적 횃불(`hp=40, max_hp=40`)과 전리품 상자(`hp=180, max_hp=180`) HP를 명시하고, `transport.py:teleport_to_waypoint()`에서 `collides_aabb()` 이전에 목적지 청크 로드·`_populate_chunk_landmarks()`를 선행하도록 순서를 수정했습니다.
+- **`DBG-F027` (나룻배·광산 수레 고체 벽 충돌 검사)**: `transport.py`에 `_has_rowboat_clearance()`(`water_y+1..+2`)·`_has_minecart_clearance()`(`rail_y..rail_y+1`)를 추가해 고체 블록 내부 배치 및 석벽 관통 항해/주행을 차단했습니다.
+- **`DBG-F028` (제작 `inv_full` 원자적 롤백 & 보스 AoE 수직 거리 제한)**: `crafting.py:execute_craft()`에 핫바/백팩 슬롯 스냅샷 복원을 적용해 `toast.inv_full` 실패 시 슬롯 배치를 100% 보존하고, `bosses.py:update_boss_special()` 3대 보스 AoE·2페이즈 충격파에 수직 `abs(p.pos.y - mob.pos.y) <= 3.5` 제한을 추가했습니다.
+- **`SEC-F007` (변조 세이브·인벤토리 경계 강화 & `chunk.py` `floor` 정렬)**: `entities.py`에서 `CropState.from_dict`의 `0 <= y < WORLD_HEIGHT`·`VALID_CROP_IDS`·`growth` 기반 `stage` 정규화와 `VehicleEntity`/`GravestoneEntity` 빈 ID 거부를 강제하고, `persistence.py:restore_snapshot()`에서 대응 상자 구조물이 없는 고아 `sim.chests` 키를 정리하며, `inventory.py:add_item`/`remove_item`의 `bool`·`<= 0` 수량을 거부하도록 보강했습니다(`world/chunk.py:update_loaded_chunks()` 중심 청크 `math.floor()` 정렬 포함).
+- **`IMP-F019` (문서 정합화) & `XPF-F006` 회귀 테스트**: 잔여 `SYNTH_VERSION=2`/`v2`(`spec.md`, `designs.md`, `BUILD_GUIDE.md`, `README.md`), 피치 `38°`(`designs.md`), 상단 배너 및 모듈 LOC를 동기화하고, 통합 `SimulationEngine.step()` 기반 회귀 테스트 `tests/test_turn8_audit_regressions.py`(`9`건)를 추가했습니다.
+
 ### Turn 7 Windows 10 실기기 집중 감사 보완 (`docs/audit/audit_report_7.md`, `7e4bfb2`)
 - **`DBG-F019` / `XPF-F005` (2.5D 아이소메트릭 카메라 롤 제거 및 4방향 `Q`/`E`·`WASD` 정합화)**:
   - `app.py`에서 시작 시 `-16.23°` 롤과 `Q`/`E` 90° 회전 시 최대 `+177.48°` 상하 반전 롤을 누적하던 `camera.look_at()` 호출을 완전 제거하고, 제로-롤 명시 회전 `camera.rotation = (35.2644°, self.cam_yaw, 0.0)` 및 평행이동 전용 트라우마 셰이크로 교체했습니다.

@@ -578,7 +578,7 @@ def test_t2_nan_inf_sanitization_and_crop_stage_compat() -> None:
     assert math.isfinite(meta.time_of_day) and 0.0 <= meta.time_of_day < 1.0
     assert meta.play_seconds == 0.0
     crop = CropState.from_dict({"x": 0, "y": 1, "z": 0, "growth": float("nan"), "stage": 9})
-    assert crop.growth == 0.0 and crop.stage == 3
+    assert crop.growth == 0.0 and crop.stage == 0
 
     # PlayerState 다중 필드 NaN/Inf 정제 검증
     nan_snap = WorldSnapshot(
