@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 
-from voxel_frontier.core.math_utils import fbm2d, hash2f, hash3f, lerp, clamp
+from voxel_frontier.core.math_utils import clamp, fbm2d, gradient_noise_2d, hash2f, hash3f, lerp
 from voxel_frontier.core.types import BiomeId, BlockId, CHUNK_SIZE, SEA_LEVEL, WORLD_HEIGHT
 
 
@@ -19,8 +19,6 @@ class WorldGenerator:
 
     def _mountain_noise_oct3_and_oct4(self, wx: int, wz: int) -> tuple[float, float]:
         """seed+53 산악 fBm의 3옥타브(능선)와 4옥타브(바이옴)를 단일 패스로 계산해 중복 노이즈를 제거한다."""
-        from voxel_frontier.core.math_utils import gradient_noise_2d
-
         x = wx * 0.011
         z = wz * 0.011
         seed = self.seed + 53

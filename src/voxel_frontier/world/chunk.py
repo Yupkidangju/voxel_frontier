@@ -14,6 +14,7 @@ from voxel_frontier.core.types import (
     BlockId,
     CHUNK_SIZE,
     LOAD_RADIUS,
+    SEA_LEVEL,
     UNLOAD_RADIUS,
     WORLD_HEIGHT,
 )
@@ -380,8 +381,6 @@ class WorldMap:
         biome = chunk.biomes[c_idx]
         h = chunk.surfaces[c_idx]
         # SEA_LEVEL 아래이면 강/수역
-        from voxel_frontier.core.types import SEA_LEVEL
-
         is_water = h <= SEA_LEVEL and chunk.get(lx, min(SEA_LEVEL, WORLD_HEIGHT - 1), lz) == BlockId.WATER
         return biome, h, is_water
 

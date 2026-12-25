@@ -246,6 +246,7 @@ def test_t1_raycast_voxel_extra_targets_and_include_water() -> None:
     assert hit_extra is not None and hit_extra.block_pos == (2, sy, 0)
 
     wx, wy, wz = SEED_4242_WATER_SURFACE
+    wm.ensure_chunk(wx >> 4, wz >> 4)
     hit_no_water = raycast_voxel(
         Vec3(wx + 0.5, wy + 2.5, wz + 0.5),
         Vec3(0.0, -1.0, 0.0),

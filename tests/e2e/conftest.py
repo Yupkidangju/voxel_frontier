@@ -64,8 +64,26 @@ SEED_4242_ORES = {
 }
 
 _ORIG_GENERATE_CHUNK_BLOCKS = WorldGenerator.generate_chunk_blocks
+_ORIG_GENERATE_CHUNK_DATA = WorldGenerator.generate_chunk_data
 _CHUNK_CACHE: dict[tuple[int, int, int], bytes] = {}
+_CHUNK_DATA_CACHE: dict[tuple[int, int, int], tuple[bytes, tuple[Any, ...], tuple[int, ...]]] = {}
 _CACHE_BYPASS = False
+
+
+def _cached_generate_chunk_data(self: WorldGenerator, cx: int, cz: int) -> tuple[bytearray, list[Any], list[int]]:
+    """결정론적 청크 데이터(블록·바이옴·지표면)를 불변 복사 캐싱하고 새 가변 복사본을 반환한다."""
+    if _CACHE_BYPASS:
+        return _ORIG_GENERATE_CHUNK_DATA(self, cx, cz)
+    key = (int(self.seed), int(cx), int(cz))
+    cached = _CHUNK_DATA_CACHE.get(key)
+    if cached is None:
+        blocks, biomes, surfaces = _ORIG_GENERATE_CHUNK_DATA(self, cx, cz)
+        raw = bytes(blocks)
+        _CHUNK_CACHE[key] = raw
+        _CHUNK_DATA_CACHE[key] = (raw, tuple(biomes), tuple(surfaces))
+        return blocks, biomes, surfaces
+    raw, biomes_t, surfaces_t = cached
+    return bytearray(raw), list(biomes_t), list(surfaces_t)
 
 
 def _cached_generate_chunk_blocks(self: WorldGenerator, cx: int, cz: int) -> bytearray:
@@ -75,10 +93,8 @@ def _cached_generate_chunk_blocks(self: WorldGenerator, cx: int, cz: int) -> byt
     key = (int(self.seed), int(cx), int(cz))
     raw = _CHUNK_CACHE.get(key)
     if raw is None:
-        generated = _ORIG_GENERATE_CHUNK_BLOCKS(self, cx, cz)
-        raw = bytes(generated)
-        _CHUNK_CACHE[key] = raw
-        return generated
+        blocks, _, _ = _cached_generate_chunk_data(self, cx, cz)
+        return blocks
     return bytearray(raw)
 
 
@@ -106,11 +122,14 @@ def pytest_configure(config: pytest.Config) -> None:
 def _install_chunk_copy_cache() -> Generator[None, None, None]:
     """세션 동안 불변 청크 복사 캐시를 활성화하고 종료 시 복원한다."""
     WorldGenerator.generate_chunk_blocks = _cached_generate_chunk_blocks  # type: ignore[method-assign]
+    WorldGenerator.generate_chunk_data = _cached_generate_chunk_data  # type: ignore[method-assign]
     try:
         yield
     finally:
         WorldGenerator.generate_chunk_blocks = _ORIG_GENERATE_CHUNK_BLOCKS  # type: ignore[method-assign]
+        WorldGenerator.generate_chunk_data = _ORIG_GENERATE_CHUNK_DATA  # type: ignore[method-assign]
         _CHUNK_CACHE.clear()
+        _CHUNK_DATA_CACHE.clear()
 
 
 @pytest.fixture(autouse=True)
