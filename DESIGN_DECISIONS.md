@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 설계 의사결정 기록 (`DESIGN_DECISIONS.md`)
 
-> 문서 버전: `0.6.0` (`[Unreleased]` Turn 7·8 감사 보완 반영) | 기준 문서: `spec.md`
+> 문서 버전: `0.7.0` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 7·8 감사 보완 반영) | 기준 문서: `spec.md`
 
 ---
 
@@ -106,3 +106,17 @@
   2. **멀티바 화성 진행·아르페지오·멜로디 BGM (`SYNTH_VERSION=3`)**: 웨이브테이블 시퀀서(`_music_loop`)로 6개 상황별 12.8~16.0초 무심(wrap-around) 루프를 생성하고, `AudioPlayer._apply_ambient_volume()`에 `_last_ambient_applied_vol` dirty-check를 두어 60Hz 중복 OpenAL 호출을 제거한다.
   3. **Windows 10 핫 패스 병목 제거**: HUD 24~26개 위젯 dirty-check 및 유휴 `_hurt_flash` 비활성화, 미니맵 4블록 양자화 + `Chunk` `biomes`/`surfaces` O(1) 캐시 + `nearest_biome_direction` 청크 캐시 + `cam_yaw` 시야 화살표(`MINIMAP_ARROW_RGBA`), `CropState.hydrated` (`edit_version` + 1.5s) 캐시, `raycast_voxel` 로드 전용 조회, 보행 중 청크 생성 버짓(`max_new_chunks=2`), Panda3D `y-up-left` 전면 와인딩 교정 및 청크 `double_sided=False`, `FLOWER_PATCH`/`BERRY_BUSH` `-84%` 경량화, `shaders.py` 벡터 클래스 캐시, VFX/플로팅 텍스트 엔티티 풀링, 정적 구조물 `flatten_strong()` 병합, 정지 그림자·영웅 장비 dirty-check를 일괄 적용한다.
 - **결과**: Windows 10 실기기 및 Linux `xvfb-run` 모두에서 수평이 완벽히 맞고 `Q`/`E` 4방향 회전·WASD·미니맵 화살표가 일관되게 동작하며, 프레임 드랍과 0.5초 프리징을 구조적으로 제거했다.
+
+## ADR-014: 절차적 거점·도로망·아치형 다리·포탈·제로-차익거래 상점·14점 안전지대 아키텍처 (`v0.7.0`)
+- **맥락**: 무한 복셀 월드에 시작 지점 인근 및 원거리 거점(도시·마을·길가 여관), 거점 간 사실적 도로와 다리, 도시·마을 포탈 이동, 채집 재료 구매 및 생산물 판매 상점, 전투·몬스터 침입 차단 안전지대를 추가하면서도 기존 `v0.6.0` + Turn 7·8의 모든 계약(`BlockId == 21`, `EventKind == 34`, `SYNTH_VERSION == 3`/`29` WAV, `CURRENT_SCHEMA_VERSION == 3`, `STRUCTURES == 20`, `list_waypoints()`, 4개 frozen 데이터클래스, `WorldGenerator.sample_column()` 시드 호환, `5`개 렌더 스텁 로더, Mesa `llvmpipe` 안정성)을 100% 보존해야 한다.
+- **결정**:
+  1. **스폰 보호 구역 & Option A 결정론적 공간 계획 (`world/settlements.py`, LRU-32)**: 원시 지형 `WorldGenerator.sample_column()`을 비트 동일 유지하고, 스폰 보호 구역(`x ∈ [-12, 18], z ∈ [-5, 17]`)과 `SEED_4242_*` 8개 유적 청크를 제외한 4-레이어 `ChunkOverlay`(정지·복셀·표면 캐시·수관 억제)를 `generate_chunk_data()` 마지막에 적용한다. 시작 도시(`start_city`, `dist ∈ [22, 30]` + 진입로/이정표) + 다중 링 도시/마을 + 길가 여관(`2~4`)을 밀집 방지 최소 거리(`150/85/45/60`, 안전지대 `+6.0`)로 배치하고, MST + 루프 6블록 A* 도로(`|dy| ≤ 1`)와 강바닥 접지 교각·나룻배 통항(`y=15, 16`) 아치형 `BRIDGE_PLANK` 다리를 결정론적으로 생성한다.
+  2. **계약 보존 경제·포탈·여관·비순환 9-서브모듈 DAG (`game/economy.py`, `game/settlements_runtime.py`)**: 골드를 `ITEMS` 자원이 아닌 `PlayerState.gold`(`default=50`, 사망 시 비드랍, `0..1_000_000_000`)로 분리해 자원/드랍/죽음 회귀를 차단하고, 도시·마을 포탈을 `waypoint_obelisk`/`list_waypoints()`와 완전히 분리된 전용 레지스트리로 관리한다. 구매 `22`종·판매 `73`종·보호 `6`종 가격표는 정확 유리수(`fractions.Fraction`) 벨만-포드 검증으로 79아이템·57레시피·21블록 전체에서 수학적 제로-차익거래(최대 비율 `61/87 ≈ 0.7011`)를 보장한다. `game/economy.py`와 `game/settlements_runtime.py`는 런타임에 `simulation.py`를 import하지 않는 리프 서브모듈로 구성해 비순환 9-서브모듈 DAG를 유지한다.
+  3. **14점 안전지대 봉쇄 & 여관 아침 스킵 무임승차 차단**: 스폰/야간 습격/보스 소환·복원 재배치/어그로 해제/경계 밀어내기/공격·공격 스킬(`vital_surge` 허용)/투사체 2D 선분-원 관통 차단/포탑·함정·공성/거점·다리 보호 블록(`is_protected_block`)/아사 클램프 및 화로 회복을 14개 경로 전수에 적용하고, `DayNightClock.advance_to_morning()`은 `raids_survived`/`flawless_raid` 보상을 부여하지 않는다.
+  4. **렌더·HUD 격리 및 스텁·미니맵 호환**: `VoxelWorldRenderer.settlement_nodes`/`_settlement_anim`과 `EntityRenderer.npc_nodes`/`_npc_shadows`를 기존 `struct_nodes`/`crop_nodes`/`grave_nodes`와 엄격히 분리하고 거점 등불을 6슬롯 `PointLight` 풀에 통합한다. `HudController` 신규 모달(`show_shop`/`show_portal`/`show_inn`)은 `show_waypoint` 이후·`update_hud` 이전에 배치해 `show_storage..show_waypoint` 소스 분할·Z-순서·Pause 8버튼·기본값 `None` 콜백 호환을 보존하며, 미니맵 외곽 방향 핍은 종류별 최인접 1개씩만 그려 `seed=42` 기존 픽셀 단언(`(3, 0)` `water_sample`)을 침범하지 않는다.
+- **검토한 대안 및 기각 사유**:
+  - `sample_column()` 직접 평탄화: 기존 시드 지형·유적·스폰 불변식 테스트가 연쇄 파손되므로 기각.
+  - 포탈을 `waypoint_obelisk`로 삽입: `sim.list_waypoints()` 개수·웨이포인트 마일스톤 및 구조물 패리티를 오염시키므로 기각.
+  - 골드를 `ITEMS` `kind="resource"`로 추가: 인벤토리 슬롯 점유·사망 35% 묘비 드랍·미사용 자원 무결성 검사와 충돌하므로 기각.
+  - `CURRENT_SCHEMA_VERSION = 4` 상향: 선택 필드 기본값으로 `v1–v3` 완벽 호환이 가능하므로 불필요한 스키마 분리 기각.
+- **결과**: 기존 595개 회귀 테스트·5개 스텁 로더·Mesa `llvmpipe` 오프스크린 스모크를 무손상 유지하면서도 9개 사용자 요구사항(거점·도로·다리·포탈·상점·안전지대)을 유기적으로 통합하고, Final `F16` Tier 5 화이트박스 강화(전 모달 실엔진 Ursina 8.x `_click_kw()` 정합, `1e7` 영속성-런타임 상한 일치, `_in_reach` 엄격 정수 검증, `>4,300`자리 정수/`±1e308`/float32 클램프, `tests/test_settlement_tier5_hardening.py` `25`건)까지 `800/800` 통과로 마감했다.

@@ -28,8 +28,31 @@ if TYPE_CHECKING:
 
 LANDMARK_DISCOVERY_RADIUS: float = 18.0
 LANDMARK_MIN_SPAWN_DIST: float = 28.0
+LANDMARK_SETTLEMENT_MARGIN: int = 6
 
 _CORNER_OFFSETS: tuple[tuple[int, int], ...] = ((-2, -2), (2, -2), (-2, 2), (2, 2))
+
+
+def _conflicts_with_settlement_or_road(plan: object | None, wx: int, wz: int) -> bool:
+    """유적 중심 (wx, wz)가 안전지대 내부이거나 거점 부지·도로로부터 6블록 이내인지 판정한다."""
+    if plan is None:
+        return False
+    is_safe = getattr(plan, "is_in_safe_zone", None)
+    if callable(is_safe) and is_safe(float(wx), float(wz)):
+        return True
+    for rec in getattr(plan, "settlements", ()):
+        fp_limit = int(rec.footprint_radius) + LANDMARK_SETTLEMENT_MARGIN
+        if abs(wx - int(rec.center_x)) <= fp_limit and abs(wz - int(rec.center_z)) <= fp_limit:
+            return True
+    road_kind = getattr(plan, "road_cell_kind", None)
+    if callable(road_kind):
+        r = LANDMARK_SETTLEMENT_MARGIN
+        r2 = r * r
+        for dz in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                if dx * dx + dz * dz <= r2 and road_kind(wx + dx, wz + dz) is not None:
+                    return True
+    return False
 
 # 바이옴별 차별화된 보물 상자 전리품 (초원 유적에서 철 광석 초반 스킵 제거)
 BIOME_LOOT_TABLES: dict[BiomeId, tuple[tuple[str, int], ...]] = {
@@ -104,6 +127,7 @@ def _build_biome_ruin(
 
 def populate_chunk_landmarks(sim: SimulationEngine, added_chunks: list[tuple[int, int]]) -> None:
     """새로 로드된 청크 중 조건을 만족하는 지형에 바이옴별 유적과 보물 상자를 배치한다."""
+    plan = getattr(sim.world, "settlement_plan", None)
     for cx, cz in added_chunks:
         ckey = f"{cx},{cz}"
         if ckey in sim.claimed_landmarks:
@@ -113,6 +137,8 @@ def populate_chunk_landmarks(sim: SimulationEngine, added_chunks: list[tuple[int
         if math.hypot(wx, wz) < LANDMARK_MIN_SPAWN_DIST:
             continue
         if hash2i(cx, cz, sim.meta.seed + 4099) % 10 != 0:
+            continue
+        if _conflicts_with_settlement_or_road(plan, wx, wz):
             continue
         sy = sim.world.get_terrain_surface_y(wx, wz)
         if sy < 1 or sy >= WORLD_HEIGHT - 6 or sim.world.is_water(wx, sy, wz):
@@ -200,15 +226,40 @@ def populate_chunk_landmarks(sim: SimulationEngine, added_chunks: list[tuple[int
         sim.chests[chest_id] = slots
 
 
+def _is_valid_xz(x: object, z: object) -> bool:
+    if isinstance(x, bool) or isinstance(z, bool):
+        return False
+    if not isinstance(x, (int, float)) or not isinstance(z, (int, float)):
+        return False
+    try:
+        fx, fz = float(x), float(z)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return math.isfinite(fx) and math.isfinite(fz) and max(abs(fx), abs(fz)) <= 1e7
+
+
 def update_landmark_discovery(
     sim: SimulationEngine,
     events: list[GameEvent],
     radius: float = LANDMARK_DISCOVERY_RADIUS,
 ) -> None:
     """플레이어가 유적 보물 상자 근처에 접근했을 때 1회 발견 알림을 발행한다."""
+    if isinstance(radius, bool) or not isinstance(radius, (int, float)):
+        return
+    try:
+        rad = float(radius)
+    except (TypeError, ValueError, OverflowError):
+        return
+    if not math.isfinite(rad) or rad <= 0.0:
+        return
     p = sim.player
+    if not _is_valid_xz(p.pos.x, p.pos.z):
+        return
+    px, pz = float(p.pos.x), float(p.pos.z)
     for st in sim.structures.values():
         if not st.struct_id.startswith("loot_"):
+            continue
+        if not _is_valid_xz(st.x, st.z):
             continue
         try:
             cx_s, cz_s = st.struct_id[5:].rsplit("_", 1)
@@ -217,6 +268,6 @@ def update_landmark_discovery(
             continue
         if ckey in p.discovered_landmarks:
             continue
-        if math.hypot(st.x + 0.5 - p.pos.x, st.z + 0.5 - p.pos.z) <= radius:
+        if math.hypot(float(st.x) + 0.5 - px, float(st.z) + 0.5 - pz) <= rad:
             p.discovered_landmarks.append(ckey)
             events.append(make_event(EventKind.TOAST, text=tr("toast.landmark_found", x=st.x, z=st.z)))

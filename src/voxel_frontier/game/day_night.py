@@ -142,6 +142,18 @@ class DayNightClock:
             dawn_trigger = True
         return raid_trigger, dawn_trigger
 
+    def advance_to_morning(self) -> int:
+        """여관 숙박으로 다음 날 아침(0.08, 낮)으로 시간을 넘긴다(습격 생존·새벽 보너스 미유발)."""
+        cur_day = _coerce_day(self.day_number)
+        base_day = cur_day if cur_day is not None else 1
+        self.day_number = min(MAX_DAY_NUMBER, base_day + 1)
+        self.time_of_day = 0.08
+        self.raid_active = False
+        self.raid_spawned_today = False
+        self.raid_damage_taken = 0.0
+        self.dusk_warned_today = False
+        return self.day_number
+
     def to_dict(self) -> dict[str, Any]:
         """일차·시각·습격 진행 상태를 직렬화한다."""
         tod = _finite_float(self.time_of_day, 0.0) % 1.0

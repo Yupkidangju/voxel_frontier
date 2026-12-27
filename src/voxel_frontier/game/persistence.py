@@ -10,6 +10,8 @@ import math
 from typing import TYPE_CHECKING, Any
 
 from voxel_frontier.core.types import (
+    DayPhase,
+    GameMode,
     ItemStack,
     MAX_DAY_NUMBER,
     StructureInstance,
@@ -27,6 +29,7 @@ from voxel_frontier.data.catalog import (
     STRUCTURES,
 )
 from voxel_frontier.core.types import HOTBAR_SIZE
+from voxel_frontier.game.bosses import repel_monster_out_of_safe_zone
 from voxel_frontier.game.day_night import DayNightClock
 from voxel_frontier.game.entities import (
     CropState,
@@ -48,7 +51,7 @@ _MAX_DROP_TTL = 180.0
 _MAX_BUFF_MULT = 5.0
 _MAX_BUFF_TIMER = 3600.0
 _MAX_SKILL_CD = 600.0
-_MAX_COORD_ABS = 1_000_000_000
+_MAX_COORD_ABS = 10_000_000
 _MAX_STRUCT_HP = 1_000_000
 _MAX_LEVEL = 1_000
 _MAX_COUNTER = 1_000_000_000
@@ -308,6 +311,17 @@ def _restore_player(sim: SimulationEngine, pd: dict[str, Any]) -> tuple[PlayerSt
     defeated_bosses = _sanitize_str_list(pd.get("defeated_bosses", []), allow_set=boss_allow)
     completed_milestones = _sanitize_str_list(pd.get("completed_milestones", []), allow_set=MILESTONE_MAP)
     discovered_landmarks = _sanitize_str_list(pd.get("discovered_landmarks", []))
+    plan = getattr(sim.world, "settlement_plan", None)
+    settlement_allow = plan.settlement_by_id if plan is not None else None
+    discovered_settlements = _sanitize_str_list(
+        pd.get("discovered_settlements", []),
+        allow_set=settlement_allow,
+    )
+    raw_gold_val = pd.get("gold", 0)
+    if isinstance(raw_gold_val, bool) or not isinstance(raw_gold_val, int):
+        gold = 0
+    else:
+        gold = max(0, min(_MAX_COUNTER, raw_gold_val))
 
     buff_atk_mult = max(1.0, min(_MAX_BUFF_MULT, _finite_float(pd.get("buff_attack_mult", 1.0), 1.0)))
     buff_spd_mult = max(1.0, min(_MAX_BUFF_MULT, _finite_float(pd.get("buff_speed_mult", 1.0), 1.0)))
@@ -367,6 +381,8 @@ def _restore_player(sim: SimulationEngine, pd: dict[str, Any]) -> tuple[PlayerSt
         crops_harvested=_counter("crops_harvested"),
         fish_caught=_counter("fish_caught"),
         raids_survived=_counter("raids_survived"),
+        gold=gold,
+        discovered_settlements=discovered_settlements,
     )
     return player, raw_hp
 
@@ -384,6 +400,17 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
     defeated_bosses = _sanitize_str_list(list(p.defeated_bosses), allow_set=boss_allow)
     completed_milestones = _sanitize_str_list(list(p.completed_milestones), allow_set=MILESTONE_MAP)
     discovered_landmarks = _sanitize_str_list(list(p.discovered_landmarks))
+    plan = getattr(sim.world, "settlement_plan", None)
+    settlement_allow = plan.settlement_by_id if plan is not None else None
+    discovered_settlements = _sanitize_str_list(
+        list(p.discovered_settlements),
+        allow_set=settlement_allow,
+    )
+    raw_gold_val = p.gold
+    if isinstance(raw_gold_val, bool) or not isinstance(raw_gold_val, int):
+        safe_gold = 0
+    else:
+        safe_gold = max(0, min(_MAX_COUNTER, raw_gold_val))
 
     atk_timer = max(0.0, min(_MAX_BUFF_TIMER, _finite_float(p.buff_attack_timer, 0.0)))
     spd_timer = max(0.0, min(_MAX_BUFF_TIMER, _finite_float(p.buff_speed_timer, 0.0)))
@@ -435,6 +462,8 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
         "crops_harvested": max(0, min(_MAX_COUNTER, _safe_int(p.crops_harvested, 0) or 0)),
         "fish_caught": max(0, min(_MAX_COUNTER, _safe_int(p.fish_caught, 0) or 0)),
         "raids_survived": max(0, min(_MAX_COUNTER, _safe_int(p.raids_survived, 0) or 0)),
+        "gold": safe_gold,
+        "discovered_settlements": discovered_settlements,
         "inventory": sim.inventory.to_dict(),
     }
 
@@ -521,6 +550,11 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
         sid: [ItemStack(s.item_id, s.quantity) if s is not None else None for s in slots]
         for sid, slots in sim.chests.items()
     }
+    day_night_state = sim.clock.to_dict()
+    day_night_state["raid_sheltered"] = bool(
+        (sim.clock.raid_active or sim.clock.raid_spawned_today)
+        and getattr(sim, "_raid_sheltered_in_safe_zone", False)
+    )
     return WorldSnapshot(
         player=player_data,
         deltas=sim.world.export_deltas(),
@@ -530,7 +564,7 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
         crops=[c.to_dict() for c in sim.crops.values()],
         vehicles=[v.to_dict() for v in sim.vehicles.values()],
         claimed_landmarks=sorted(sim.claimed_landmarks),
-        day_night_state=sim.clock.to_dict(),
+        day_night_state=day_night_state,
         drops=drops_data,
         active_boss=active_boss_data,
         riding_vehicle_id=riding_id,
@@ -548,7 +582,13 @@ def restore_snapshot(sim: SimulationEngine, snap: WorldSnapshot) -> None:
     sim.monsters.clear()
     sim.projectiles.clear()
     sim.claimed_landmarks.clear()
+    sim.mode = GameMode.PLAYING
     sim.active_chest_id = None
+    sim.active_settlement_id = None
+    sim._portal_cooldown = 0.0
+    sim._safe_zone_toast_cd = 0.0
+    sim._raid_sheltered_in_safe_zone = False
+    sim._last_safe_zone_id = None
     ignore_map = getattr(sim, "_proj_ignore_cells", None)
     if isinstance(ignore_map, dict):
         ignore_map.clear()
@@ -642,6 +682,7 @@ def restore_snapshot(sim: SimulationEngine, snap: WorldSnapshot) -> None:
     if snap.active_boss is not None:
         boss, sim._mob_seq = _sanitize_active_boss(snap.active_boss, sim._mob_seq)
         if boss is not None:
+            repel_monster_out_of_safe_zone(sim, boss, extra_margin=2.0)
             sim.monsters.append(boss)
 
     # 제단 가호가 포함된 유효 최대 체력 범위로 원본 HP를 최종 클램프
@@ -654,3 +695,17 @@ def restore_snapshot(sim: SimulationEngine, snap: WorldSnapshot) -> None:
         sim.player.pos = Vec3(veh.pos.x, veh.pos.y + 0.35, veh.pos.z)
     else:
         sim.player.riding_vehicle_id = None
+
+    raw_dn = snap.day_night_state
+    raw_sheltered = raw_dn.get("raid_sheltered", False) if isinstance(raw_dn, dict) else False
+    restored_sheltered = raw_sheltered if isinstance(raw_sheltered, bool) else False
+
+    cur_sz = sim.safe_zone_at() if callable(getattr(sim, "safe_zone_at", None)) else None
+    sim._last_safe_zone_id = cur_sz.settlement_id if cur_sz is not None else None
+    raid_ongoing = bool(
+        sim.clock.raid_active
+        or (sim.clock.raid_spawned_today and sim.clock.phase == DayPhase.NIGHT)
+    )
+    sim._raid_sheltered_in_safe_zone = bool(
+        raid_ongoing and (restored_sheltered or cur_sz is not None)
+    )

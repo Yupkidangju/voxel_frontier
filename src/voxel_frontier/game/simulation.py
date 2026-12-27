@@ -24,23 +24,28 @@ from voxel_frontier.data.catalog import (
     BLOCKS, ITEMS, MAX_UPGRADE_LEVEL, RECIPE_MAP, RecipeDef, STRUCTURES, UPGRADE_COSTS,
     get_surface_material, tr,
 )
-from voxel_frontier.game import bosses, defense, landmarks, lifestyle, milestones, persistence, transport
+from voxel_frontier.game import (
+    bosses, defense, economy, landmarks, lifestyle, milestones, persistence, settlements_runtime, transport,
+)
 from voxel_frontier.game.combat import (
     DASH_COOLDOWN, DASH_DURATION, DASH_INV_DURATION, DASH_SPEED, DASH_STAMINA_COST, compute_mine_time, in_melee_arc,
 )
 from voxel_frontier.game.crafting import CraftAvailability, craft_availability as compute_craft_availability, execute_craft
 from voxel_frontier.game.day_night import DayNightClock
+from voxel_frontier.game.economy import ShopEntry
 from voxel_frontier.game.entities import (
-    CropState, DropEntity, FishingState, GravestoneEntity, MonsterEntity,
+    CropState, DropEntity, FishingState, GravestoneEntity, MonsterEntity, NpcEntity,
     PlayerState, ProjectileEntity, VehicleEntity, xp_to_next_level,
 )
 from voxel_frontier.game.inventory import InventoryState, make_empty_chest, transfer_from_chest, transfer_to_chest
 from voxel_frontier.game.save_store import WorldSnapshot
+from voxel_frontier.game.settlements_runtime import PortalInfo, SettlementSummary
 from voxel_frontier.world.chunk import WorldMap
 from voxel_frontier.world.physics import (
     collides_aabb, compute_submersion, default_solid_query, is_in_water,
     move_and_collide, move_and_collide_detailed, sample_water_wave,
 )
+from voxel_frontier.world.settlements import SettlementRecord
 
 __all__ = [
     "MAX_UPGRADE_LEVEL", "UPGRADE_COSTS", "MAX_PHYSICS_CUES_PER_TICK",
@@ -84,14 +89,25 @@ def _is_finite_real(v: object) -> bool:
         return False
 
 
-def _is_valid_pos(pos: object) -> bool:
+def _is_valid_xyz(x: object, y: object, z: object) -> bool:
     return (
-        isinstance(pos, Vec3)
-        and _is_finite_real(pos.x)
-        and _is_finite_real(pos.y)
-        and _is_finite_real(pos.z)
-        and max(abs(float(pos.x)), abs(float(pos.y)), abs(float(pos.z))) <= _MAX_PLAYER_COORD
+        _is_finite_real(x)
+        and _is_finite_real(y)
+        and _is_finite_real(z)
+        and max(abs(float(x)), abs(float(y)), abs(float(z))) <= _MAX_PLAYER_COORD
     )
+
+
+def _is_valid_block_xyz(x: object, y: object, z: object) -> bool:
+    max_c = int(_MAX_PLAYER_COORD)
+    return all(
+        isinstance(v, int) and not isinstance(v, bool) and abs(v) <= max_c
+        for v in (x, y, z)
+    )
+
+
+def _is_valid_pos(pos: object) -> bool:
+    return isinstance(pos, Vec3) and _is_valid_xyz(pos.x, pos.y, pos.z)
 
 
 def _resolve_action_probe(
@@ -176,7 +192,13 @@ class SimulationEngine:
         self.monsters: list[MonsterEntity] = []
         self.projectiles: list[ProjectileEntity] = []
         self.drops: list[DropEntity] = []
+        self.npcs: dict[str, NpcEntity] = settlements_runtime.hydrate_npcs(self.world.settlement_plan)
         self.active_chest_id: str | None = None
+        self.active_settlement_id: str | None = None
+        self._portal_cooldown: float = 0.0
+        self._safe_zone_toast_cd: float = 0.0
+        self._raid_sheltered_in_safe_zone: bool = False
+        self._last_safe_zone_id: str | None = None
         self._mob_spawn_timer = 4.0
         self._starvation_warn_cd = 0.0
         self._autosave_timer = 0.0
@@ -200,6 +222,11 @@ class SimulationEngine:
         else:
             spawn_pos = Vec3(0.5, float(self.world.get_surface_y(0, 0)) + 0.05, 0.5)
             self.player = PlayerState(pos=spawn_pos, respawn_anchor=spawn_pos.copy())
+            plan = self.world.settlement_plan
+            if "start_city" in plan.settlement_by_id and "start_city" not in self.player.discovered_settlements:
+                self.player.discovered_settlements.append("start_city")
+            cur_sz = plan.safe_zone_at(self.player.pos.x, self.player.pos.z)
+            self._last_safe_zone_id = cur_sz.settlement_id if cur_sz is not None else None
             self.inventory = InventoryState()
             self.inventory.fill_starter_kit()
             bosses.seed_initial_mobs(self)
@@ -288,18 +315,17 @@ class SimulationEngine:
         return out
 
     def _stairs_step_query(self) -> Callable[[int, int, int], bool] | None:
+        plan = self.world.settlement_plan
         stairs = {
             pos for pos, st in self.structures.items()
             if st.structure_type == "wood_stairs"
         }
         if not stairs:
-            return None
-        return lambda x, y, z: (x, y, z) in stairs
+            return plan.is_road_step
+        return lambda x, y, z: (x, y, z) in stairs or plan.is_road_step(x, y, z)
 
     def _ground_surface_material(self, pos: Vec3) -> SurfaceMaterial:
-        if not (math.isfinite(pos.x) and math.isfinite(pos.y) and math.isfinite(pos.z)):
-            return get_surface_material(BlockId.STONE)
-        if max(abs(pos.x), abs(pos.y), abs(pos.z)) > 1e7:
+        if not _is_valid_pos(pos):
             return get_surface_material(BlockId.STONE)
         bx = math.floor(pos.x)
         by = math.floor(pos.y - 0.15)
@@ -390,7 +416,14 @@ class SimulationEngine:
 
     def _in_reach(self, bpos: tuple[int, int, int]) -> bool:
         p = self.player
-        return math.hypot(bpos[0] + 0.5 - p.pos.x, bpos[1] + 0.5 - (p.pos.y + 1.0), bpos[2] + 0.5 - p.pos.z) <= REACH_DIST
+        if not _is_valid_pos(p.pos):
+            return False
+        if not isinstance(bpos, (tuple, list)) or len(bpos) != 3:
+            return False
+        bx, by, bz = bpos
+        if not _is_valid_block_xyz(bx, by, bz):
+            return False
+        return math.hypot(float(bx) + 0.5 - p.pos.x, float(by) + 0.5 - (p.pos.y + 1.0), float(bz) + 0.5 - p.pos.z) <= REACH_DIST
 
     def _clear_mining(self) -> None:
         self.player.mining_target = None
@@ -459,11 +492,17 @@ class SimulationEngine:
         return 1.0, "none"
 
     def near_station(self, station_type: str) -> bool:
+        if not isinstance(station_type, str):
+            return False
         p = self.player.pos
-        return any(
-            st.structure_type == station_type and math.hypot(st.x + 0.5 - p.x, st.y - p.y, st.z + 0.5 - p.z) <= STATION_RADIUS
-            for st in self.structures.values()
-        )
+        if not _is_valid_pos(p):
+            return False
+        for st in self.structures.values():
+            if st.structure_type != station_type or not _is_valid_xyz(st.x, st.y, st.z):
+                continue
+            if math.hypot(st.x + 0.5 - p.x, st.y - p.y, st.z + 0.5 - p.z) <= STATION_RADIUS:
+                return True
+        return station_type in self.world.settlement_plan.nearby_station_types(p.x, p.y, p.z, STATION_RADIUS)
 
     def near_stations(self) -> frozenset[str]:
         return frozenset(sid for sid, sdef in STRUCTURES.items() if sdef.is_station and self.near_station(sid))
@@ -495,6 +534,8 @@ class SimulationEngine:
             x, y, z = block_pos
             if y < 1 or y >= WORLD_HEIGHT - 1 or (idef.place_structure is not None and idef.place_structure not in STRUCTURES):
                 return False
+            if (idef.place_block_id is not None or idef.place_structure is not None) and self.world.settlement_plan.is_protected_block(x, y, z):
+                return False
             is_solid_place = (idef.place_block_id is not None and BLOCKS[idef.place_block_id].solid) or (
                 idef.place_structure is not None and STRUCTURES[idef.place_structure].solid
             )
@@ -509,6 +550,7 @@ class SimulationEngine:
             x, y, z = probe
             return (
                 self.world.get_block(x, y, z) in (BlockId.GRASS, BlockId.DIRT)
+                and not self.world.settlement_plan.is_protected_block(x, y, z)
                 and self.world.get_block(x, y + 1, z) in (BlockId.AIR, BlockId.FLOWER_PATCH)
                 and (x, y + 1, z) not in self.structures and (x, y + 1, z) not in self.crops
             )
@@ -533,6 +575,8 @@ class SimulationEngine:
         try:
             target = biome_id if isinstance(biome_id, BiomeId) else BiomeId(biome_id)
         except ValueError:
+            return None
+        if not _is_valid_pos(self.player.pos):
             return None
         px, pz = math.floor(self.player.pos.x), math.floor(self.player.pos.z)
         if self.world.get_biome(px, pz) == target:
@@ -561,22 +605,29 @@ class SimulationEngine:
 
     def nearest_interactable(self, max_dist: float = 4.2) -> InteractPrompt | None:
         """interact_nearest와 동일한 우선순위·거리 한도로 상호작용 프롬프트를 반환한다."""
-        if not math.isfinite(max_dist) or max_dist <= 0.0:
+        if not _is_finite_real(max_dist) or float(max_dist) <= 0.0:
+            return None
+        max_dist = float(max_dist)
+        p = self.player
+        if not _is_valid_pos(p.pos):
             return None
         if self.fishing.active:
             return InteractPrompt("fishing", tr("label.fishing_bite_prompt") if self.fishing.phase == "bite" else tr("label.fishing_reel"), "F")
-        p = self.player
         if p.riding_vehicle_id is not None and p.riding_vehicle_id in self.vehicles:
             return InteractPrompt("vehicle", tr(f"label.riding_{self.vehicles[p.riding_vehicle_id].kind}"), "F")
         for stone in self.gravestones:
+            if not _is_valid_pos(stone.pos):
+                continue
             if math.hypot(stone.pos.x - p.pos.x, stone.pos.z - p.pos.z) <= min(3.5, max_dist):
                 return InteractPrompt("gravestone", tr("label.gravestone"), "F")
         for veh in self.vehicles.values():
+            if not _is_valid_pos(veh.pos):
+                continue
             if math.hypot(veh.pos.x - p.pos.x, veh.pos.z - p.pos.z) <= min(3.2, max_dist):
                 return InteractPrompt("vehicle", tr(f"item.{veh.kind}"), "F")
         crop_lim = min(3.6, max_dist)
         for crop in self.crops.values():
-            if crop.stage >= 3 and math.hypot(crop.x + 0.5 - p.pos.x, crop.y - p.pos.y, crop.z + 0.5 - p.pos.z) <= crop_lim:
+            if crop.stage >= 3 and _is_valid_xyz(crop.x, crop.y, crop.z) and math.hypot(crop.x + 0.5 - p.pos.x, crop.y - p.pos.y, crop.z + 0.5 - p.pos.z) <= crop_lim:
                 return InteractPrompt("crop", tr("item.wheat"), "F")
         best, best_dist = None, min(3.8, max_dist)
         for st in self.structures.values():
@@ -585,9 +636,14 @@ class SimulationEngine:
                 continue
             if st.structure_type == "farmland_plot" and (st.x, st.y, st.z) in self.crops:
                 continue
+            if not _is_valid_xyz(st.x, st.y, st.z):
+                continue
             d = math.hypot(st.x + 0.5 - p.pos.x, st.y - p.pos.y, st.z + 0.5 - p.pos.z)
             if d < best_dist:
                 best_dist, best = d, st
+        sett_cand = settlements_runtime.find_nearest_settlement_interactable(self, max_dist)
+        if sett_cand is not None and (best is None or sett_cand.distance < best_dist):
+            return InteractPrompt(sett_cand.target_kind, sett_cand.label, "F", station_tab=sett_cand.station_tab)
         if best is None:
             return None
         sdef = STRUCTURES[best.structure_type]
@@ -603,7 +659,41 @@ class SimulationEngine:
             return "ambient_boss"
         if self.clock.phase == DayPhase.NIGHT:
             return "ambient_night"
+        if not _is_valid_pos(self.player.pos):
+            return "ambient_meadow"
         return _AMBIENT_TRACK_MAP.get(self.world.get_biome(math.floor(self.player.pos.x), math.floor(self.player.pos.z)), "ambient_meadow")
+
+    def safe_zone_at(self, x: float | None = None, z: float | None = None) -> SettlementRecord | None:
+        """지정 좌표(생략 시 플레이어 현재 위치)가 속한 안전지대 거점을 반환한다."""
+        qx = self.player.pos.x if x is None else x
+        qz = self.player.pos.z if z is None else z
+        if not (_is_finite_real(qx) and _is_finite_real(qz)):
+            return None
+        fx, fz = float(qx), float(qz)
+        if max(abs(fx), abs(fz)) > _MAX_PLAYER_COORD:
+            return None
+        return self.world.settlement_plan.safe_zone_at(fx, fz)
+
+    def is_in_safe_zone(self, x: float | None = None, z: float | None = None) -> bool:
+        return self.safe_zone_at(x, z) is not None
+
+    def current_settlement(self) -> SettlementRecord | None:
+        return self.safe_zone_at()
+
+    def list_settlements(self) -> list[SettlementSummary]:
+        return settlements_runtime.list_settlements(self)
+
+    def nearest_settlement(self, kind: str | None = None) -> SettlementSummary | None:
+        return settlements_runtime.nearest_settlement(self, kind=kind)
+
+    def list_portals(self) -> list[PortalInfo]:
+        return settlements_runtime.list_portals(self)
+
+    def shop_catalog(self) -> list[ShopEntry]:
+        return economy.shop_catalog()
+
+    def shop_sell_price(self, item_id: str) -> int:
+        return economy.shop_sell_price(item_id)
 
     # ---------------- 플레이어 액션 API ----------------
 
@@ -684,9 +774,27 @@ class SimulationEngine:
     def teleport_to_waypoint(self, struct_id: str) -> tuple[ActionResult, list[GameEvent]]:
         return transport.teleport_to_waypoint(self, struct_id)
 
+    def teleport_to_portal(self, settlement_id: str) -> tuple[ActionResult, list[GameEvent]]:
+        return settlements_runtime.teleport_to_portal(self, settlement_id)
+
+    def shop_buy(self, item_id: str, qty: int = 1) -> tuple[ActionResult, list[GameEvent]]:
+        return economy.shop_buy(self, item_id, qty)
+
+    def shop_sell(self, item_id: str, qty: int = 1) -> tuple[ActionResult, list[GameEvent]]:
+        return economy.shop_sell(self, item_id, qty)
+
+    def rest_at_inn(
+        self,
+        settlement_id: str | None = None,
+        *,
+        advance_to_morning: bool = False,
+    ) -> tuple[ActionResult, list[GameEvent]]:
+        return settlements_runtime.rest_at_inn(self, settlement_id, advance_to_morning=advance_to_morning)
+
     def respawn_player(self) -> ActionResult:
         p = self.player
         p.riding_vehicle_id = None
+        self.active_settlement_id = None
         self._clear_mining()
         self._reset_fishing()
         self._reset_player_kinematics()
@@ -702,6 +810,8 @@ class SimulationEngine:
         p.in_water = (submersion > 0.08) or is_in_water(p.pos, PLAYER_HEIGHT, self.world)
         safe_hunger = _finite_float(p.hunger, 50.0)
         p.hp, p.stamina, p.hunger, p.hit_inv_timer = self.effective_max_hp(), p.max_stamina, max(50.0, safe_hunger), 1.5
+        cur_sz = self.safe_zone_at()
+        self._last_safe_zone_id = cur_sz.settlement_id if cur_sz is not None else None
         self.mode = GameMode.PLAYING
         return ActionResult(True)
 
@@ -719,7 +829,11 @@ class SimulationEngine:
                 transport.dismount_vehicle(self, events)
                 return ActionResult(True, data={"mounted": False}), events
             p.riding_vehicle_id = None
+        if not _is_valid_pos(p.pos):
+            return ActionResult(False, "toast.out_of_range"), events
         for idx, stone in enumerate(self.gravestones):
+            if not _is_valid_pos(stone.pos):
+                continue
             if math.hypot(stone.pos.x - p.pos.x, stone.pos.z - p.pos.z) <= 3.5:
                 remaining, recovered = [], 0
                 for stack in stone.items:
@@ -748,7 +862,7 @@ class SimulationEngine:
                 events.append(make_event(EventKind.TOAST, text=tr("toast.vehicle_mount", name=tr(f"item.{veh.kind}"))))
                 return ActionResult(True, data={"mounted": True, "kind": veh.kind}), events
         for cpos, crop in list(self.crops.items()):
-            if crop.stage >= 3 and math.hypot(crop.x + 0.5 - p.pos.x, crop.y - p.pos.y, crop.z + 0.5 - p.pos.z) <= 3.6:
+            if crop.stage >= 3 and _is_valid_xyz(crop.x, crop.y, crop.z) and math.hypot(crop.x + 0.5 - p.pos.x, crop.y - p.pos.y, crop.z + 0.5 - p.pos.z) <= 3.6:
                 lifestyle.harvest_crop(self, cpos, events)
                 return ActionResult(True, data={"harvested": True}), events
         best, best_dist = None, 3.8
@@ -756,6 +870,8 @@ class SimulationEngine:
         for st in self.structures.values():
             sdef = STRUCTURES.get(st.structure_type)
             if not sdef or (not sdef.interactable and st.structure_type not in bosses.PEDESTAL_BOSS_MAP):
+                continue
+            if not _is_valid_xyz(st.x, st.y, st.z):
                 continue
             d = math.hypot(st.x + 0.5 - p.pos.x, st.y - p.pos.y, st.z + 0.5 - p.pos.z)
             # 점유 농지보다 다른 상호작용 구조물을 우선해 HUD 프롬프트와 실행 대상을 일치시킴
@@ -765,6 +881,46 @@ class SimulationEngine:
                 continue
             if d < best_dist:
                 best_dist, best = d, st
+        sett_cand = settlements_runtime.find_nearest_settlement_interactable(self, 4.2)
+        if sett_cand is not None and (best is None or sett_cand.distance < best_dist):
+            if sett_cand.target_kind == "shop":
+                self.active_settlement_id = sett_cand.settlement_id
+                self.mode = GameMode.SHOP
+                return ActionResult(True, data={"station": "shop", "settlement_id": sett_cand.settlement_id}), events
+            if sett_cand.target_kind == "inn":
+                self.active_settlement_id = sett_cand.settlement_id
+                self.mode = GameMode.INN
+                return ActionResult(True, data={"station": "inn", "settlement_id": sett_cand.settlement_id}), events
+            if sett_cand.target_kind == "portal":
+                self.active_settlement_id = sett_cand.settlement_id
+                self.mode = GameMode.PORTAL
+                return ActionResult(True, data={"station": "portal", "settlement_id": sett_cand.settlement_id}), events
+            if sett_cand.target_kind == "station" and sett_cand.station_type in STRUCTURES:
+                sdef = STRUCTURES[sett_cand.station_type]
+                self.mode = GameMode.INVENTORY
+                events.append(make_event(EventKind.TOAST, text=tr("toast.station_ready", name=tr(sdef.name_key))))
+                return (
+                    ActionResult(
+                        True,
+                        data={
+                            "station": sett_cand.station_type,
+                            "station_tab": sdef.craft_category,
+                            "settlement_id": sett_cand.settlement_id,
+                        },
+                    ),
+                    events,
+                )
+            if sett_cand.target_kind == "npc":
+                npc = self.npcs.get(sett_cand.npc_id or "")
+                if npc is not None:
+                    events.append(make_event(EventKind.TOAST, text=settlements_runtime.npc_greeting_text(npc, self)))
+                    return (
+                        ActionResult(
+                            True,
+                            data={"npc_id": npc.npc_id, "role": npc.role, "settlement_id": npc.settlement_id},
+                        ),
+                        events,
+                    )
         if best is None:
             best = fallback_plot
         if best is None:
@@ -827,6 +983,7 @@ class SimulationEngine:
         dt = clamp(dt_f, 0.0, 0.05)
         if self.mode != GameMode.PLAYING:
             return events
+        self.active_settlement_id = None
         self._in_step = True
         self._invalidate_step_caches()
         try:
@@ -859,6 +1016,8 @@ class SimulationEngine:
             p.out_of_combat_timer = max(0.0, _finite_float(p.out_of_combat_timer, 0.0)) + dt
             for k in p.skill_cooldowns:
                 p.skill_cooldowns[k] = max(0.0, _finite_float(p.skill_cooldowns[k], 0.0) - dt)
+            self._portal_cooldown = max(0.0, _finite_float(self._portal_cooldown, 0.0) - dt)
+            self._safe_zone_toast_cd = max(0.0, _finite_float(self._safe_zone_toast_cd, 0.0) - dt)
             lifestyle.update_buff_timers(self, dt)
 
             was_raid_active, was_raid_spawned, pre_raid_damage = self.clock.raid_active, self.clock.raid_spawned_today, self.clock.raid_damage_taken
@@ -908,6 +1067,7 @@ class SimulationEngine:
             if added:
                 self._populate_chunk_landmarks(added, events)
             landmarks.update_landmark_discovery(self, events)
+            settlements_runtime.update_settlement_discovery(self, events)
             lifestyle.update_crops(self, dt)
             lifestyle.update_fishing(self, dt, events)
             transport.update_vehicles(self, dt)
@@ -1291,10 +1451,17 @@ class SimulationEngine:
     def _has_melee_target_in_arc(self, rng_dist: float, arc_deg: float) -> bool:
         """플레이어 전방 근접 타격 범위·호 안에 생존 몬스터가 있는지 판정한다."""
         p = self.player
+        if not (_is_valid_pos(p.pos) and _is_finite_real(rng_dist) and _is_finite_real(arc_deg)):
+            return False
+        px, py, pz = float(p.pos.x), float(p.pos.y), float(p.pos.z)
+        fx = float(p.facing_x) if _is_finite_real(p.facing_x) else 0.0
+        fz = float(p.facing_z) if _is_finite_real(p.facing_z) else 1.0
         for mob in self.monsters:
-            if mob.hp <= 0.0 or abs(mob.pos.y - p.pos.y) > 2.2:
+            if not _is_valid_pos(mob.pos):
                 continue
-            if in_melee_arc(p.pos.x, p.pos.z, p.facing_x, p.facing_z, mob.pos.x, mob.pos.z, rng_dist, arc_deg):
+            if not _is_finite_real(mob.hp) or float(mob.hp) <= 0.0 or abs(float(mob.pos.y) - py) > 2.2:
+                continue
+            if in_melee_arc(px, pz, fx, fz, float(mob.pos.x), float(mob.pos.z), float(rng_dist), float(arc_deg)):
                 return True
         return False
 
@@ -1310,13 +1477,18 @@ class SimulationEngine:
         if place_pos is None or not self._in_reach(place_pos):
             events.append(make_event(EventKind.TOAST, text=tr("toast.out_of_range")))
             return
-        if not self.can_place_active_at(place_pos):
-            return
         active = self.active_item_stack()
         idef = ITEMS.get(active.item_id) if active else None
         if not idef:
             return
         x, y, z = place_pos
+        if (idef.place_block_id is not None or idef.place_structure is not None) and self.world.settlement_plan.is_protected_block(x, y, z):
+            if _finite_float(self._safe_zone_toast_cd, 0.0) <= 0.0:
+                events.append(make_event(EventKind.TOAST, text=tr("toast.settlement_protected")))
+                self._safe_zone_toast_cd = settlements_runtime.SAFE_ZONE_TOAST_COOLDOWN_SEC
+            return
+        if not self.can_place_active_at(place_pos):
+            return
         p = self.player
         if idef.place_block_id is not None:
             self.world.set_block(x, y, z, idef.place_block_id, record_delta=True)
@@ -1379,6 +1551,11 @@ class SimulationEngine:
         x, y, z = bpos
         bid = self.world.get_block(x, y, z)
         if bid in (BlockId.AIR, BlockId.WATER) or y <= 0:
+            return False
+        if self.world.settlement_plan.is_protected_block(x, y, z):
+            if _finite_float(self._safe_zone_toast_cd, 0.0) <= 0.0:
+                events.append(make_event(EventKind.TOAST, text=tr("toast.settlement_protected")))
+                self._safe_zone_toast_cd = settlements_runtime.SAFE_ZONE_TOAST_COOLDOWN_SEC
             return False
         bdef = BLOCKS[bid]
         affinity = 2.5 if (bdef.preferred_tool == "pickaxe" and tool_kind == "tool_pickaxe") else (2.2 if (bdef.preferred_tool == "axe" and tool_kind == "weapon_axe") else 1.0)
@@ -1464,6 +1641,7 @@ class SimulationEngine:
     def _handle_player_death(self, events: list[GameEvent]) -> None:
         p = self.player
         p.riding_vehicle_id = None
+        self.active_settlement_id = None
         self._clear_mining()
         self._reset_fishing()
         self._reset_player_kinematics()

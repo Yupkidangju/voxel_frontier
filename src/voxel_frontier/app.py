@@ -265,6 +265,10 @@ class VoxelFrontierApp:
             on_toggle_fps=self.toggle_fps,
             on_use_skill=self.use_skill,
             on_graphics_quality=self.set_graphics_quality,
+            on_shop_buy=self.shop_buy,
+            on_shop_sell=self.shop_sell,
+            on_portal_travel=self.teleport_portal,
+            on_inn_rest=self.rest_at_inn,
         )
 
         # 단발 입력 버퍼
@@ -655,6 +659,8 @@ class VoxelFrontierApp:
             self._edges = {}
         self.mode = GameMode.PLAYING
         sim.mode = GameMode.PLAYING
+        if hasattr(sim, "active_settlement_id"):
+            sim.active_settlement_id = None
         show_playing = getattr(getattr(self, "hud", None), "show_playing", None)
         if callable(show_playing):
             show_playing()
@@ -685,6 +691,8 @@ class VoxelFrontierApp:
         reset_fx = getattr(hud, "reset_screen_fx", None)
         if callable(reset_fx):
             reset_fx()
+        if hud is not None and hasattr(hud, "_minimap_timer"):
+            hud._minimap_timer = 0.0
         wr_sync = getattr(getattr(self, "world_renderer", None), "sync", None)
         if callable(wr_sync):
             wr_sync(sim, initial_burst=True)
@@ -793,9 +801,147 @@ class VoxelFrontierApp:
         self._update_camera(0.0, snap=True)
         self.world_renderer.cam_yaw = self.cam_yaw
         self.world_renderer.sync(self.sim, initial_burst=True)
+        hud = getattr(self, "hud", None)
+        if hud is not None and hasattr(hud, "_minimap_timer"):
+            hud._minimap_timer = 0.0
         self.audio.set_ambient(self.sim.active_ambient_track())
         self.entity_renderer.handle_events(evs)
         self._dispatch_events(evs)
+        self.resume_playing(play_sfx=False)
+
+    def shop_buy(self, item_id: str, qty: int = 1) -> None:
+        sim = getattr(self, "sim", None)
+        if sim is None:
+            return
+        audio = getattr(self, "audio", None)
+        hud = getattr(self, "hud", None)
+        er = getattr(self, "entity_renderer", None)
+        res, evs = sim.shop_buy(item_id, qty)
+        if res.ok:
+            er_handle = getattr(er, "handle_events", None)
+            if callable(er_handle):
+                er_handle(evs)
+            self._dispatch_events(evs)
+            if getattr(self, "mode", None) == GameMode.SHOP:
+                show_shop = getattr(hud, "show_shop", None)
+                if callable(show_shop):
+                    show_shop(sim)
+            return
+        audio_play = getattr(audio, "play", None)
+        if callable(audio_play):
+            audio_play("error")
+        if evs:
+            self._dispatch_events(evs)
+        else:
+            reason = tr(res.reason) if (isinstance(res.reason, str) and res.reason.startswith("toast.")) else _ACTION_FALLBACK_TOAST
+            hud_toast = getattr(hud, "show_toast", None)
+            if callable(hud_toast):
+                hud_toast(reason)
+
+    def shop_sell(self, item_id: str, qty: int = 1) -> None:
+        sim = getattr(self, "sim", None)
+        if sim is None:
+            return
+        audio = getattr(self, "audio", None)
+        hud = getattr(self, "hud", None)
+        er = getattr(self, "entity_renderer", None)
+        res, evs = sim.shop_sell(item_id, qty)
+        if res.ok:
+            audio_play = getattr(audio, "play", None)
+            if callable(audio_play):
+                audio_play("pickup")
+            er_handle = getattr(er, "handle_events", None)
+            if callable(er_handle):
+                er_handle(evs)
+            self._dispatch_events(evs)
+            if getattr(self, "mode", None) == GameMode.SHOP:
+                show_shop = getattr(hud, "show_shop", None)
+                if callable(show_shop):
+                    show_shop(sim)
+            return
+        audio_play = getattr(audio, "play", None)
+        if callable(audio_play):
+            audio_play("error")
+        if evs:
+            self._dispatch_events(evs)
+        else:
+            reason = tr(res.reason) if (isinstance(res.reason, str) and res.reason.startswith("toast.")) else _ACTION_FALLBACK_TOAST
+            hud_toast = getattr(hud, "show_toast", None)
+            if callable(hud_toast):
+                hud_toast(reason)
+
+    def teleport_portal(self, settlement_id: str) -> None:
+        sim = getattr(self, "sim", None)
+        if sim is None:
+            return
+        audio = getattr(self, "audio", None)
+        hud = getattr(self, "hud", None)
+        er = getattr(self, "entity_renderer", None)
+        wr = getattr(self, "world_renderer", None)
+        res, evs = sim.teleport_to_portal(settlement_id)
+        if not res.ok:
+            audio_play = getattr(audio, "play", None)
+            if callable(audio_play):
+                audio_play("error")
+            if evs:
+                self._dispatch_events(evs)
+            else:
+                reason = tr(res.reason) if (isinstance(res.reason, str) and res.reason.startswith("toast.")) else _ACTION_FALLBACK_TOAST
+                hud_toast = getattr(hud, "show_toast", None)
+                if callable(hud_toast):
+                    hud_toast(reason)
+            return
+        self._reset_camera_and_fx_state(reset_focus=True)
+        self._drain_sim_physics_cues()
+        self._update_camera(0.0, snap=True)
+        if wr is not None:
+            wr.cam_yaw = self.cam_yaw
+            wr_sync = getattr(wr, "sync", None)
+            if callable(wr_sync):
+                wr_sync(sim, initial_burst=True)
+        if hud is not None and hasattr(hud, "_minimap_timer"):
+            hud._minimap_timer = 0.0
+        set_ambient = getattr(audio, "set_ambient", None)
+        if callable(set_ambient):
+            set_ambient(sim.active_ambient_track())
+        er_handle = getattr(er, "handle_events", None)
+        if callable(er_handle):
+            er_handle(evs)
+        self._dispatch_events(evs)
+        self.resume_playing(play_sfx=False)
+
+    def rest_at_inn(self, settlement_id: str | None = None, advance_to_morning: bool = False) -> None:
+        sim = getattr(self, "sim", None)
+        if sim is None:
+            return
+        audio = getattr(self, "audio", None)
+        hud = getattr(self, "hud", None)
+        er = getattr(self, "entity_renderer", None)
+        sleep_morning = bool(advance_to_morning)
+        res, evs = sim.rest_at_inn(settlement_id, advance_to_morning=sleep_morning)
+        if not res.ok:
+            audio_play = getattr(audio, "play", None)
+            if callable(audio_play):
+                audio_play("error")
+            if evs:
+                self._dispatch_events(evs)
+            else:
+                reason = tr(res.reason) if (isinstance(res.reason, str) and res.reason.startswith("toast.")) else _ACTION_FALLBACK_TOAST
+                hud_toast = getattr(hud, "show_toast", None)
+                if callable(hud_toast):
+                    hud_toast(reason)
+            return
+        audio_play = getattr(audio, "play", None)
+        if callable(audio_play):
+            audio_play("milestone" if sleep_morning else "eat")
+        er_handle = getattr(er, "handle_events", None)
+        if callable(er_handle):
+            er_handle(evs)
+        self._dispatch_events(evs)
+        if sleep_morning:
+            set_ambient = getattr(audio, "set_ambient", None)
+            if callable(set_ambient):
+                set_ambient(sim.active_ambient_track())
         self.resume_playing(play_sfx=False)
 
     def _populate_demo_showcase(self) -> None:
@@ -870,7 +1016,14 @@ class VoxelFrontierApp:
             return
 
         if key == "escape":
-            if mode in (GameMode.INVENTORY, GameMode.STORAGE, GameMode.WAYPOINT):
+            if mode in (
+                GameMode.INVENTORY,
+                GameMode.STORAGE,
+                GameMode.WAYPOINT,
+                GameMode.SHOP,
+                GameMode.PORTAL,
+                GameMode.INN,
+            ):
                 self.resume_playing()
             elif mode == GameMode.PAUSED:
                 if getattr(hud, "_keybinds_open", False):
@@ -1560,6 +1713,24 @@ class VoxelFrontierApp:
                 show_wp = getattr(hud, "show_waypoint", None)
                 if callable(show_wp):
                     show_wp(sim)
+            elif sim.mode == GameMode.SHOP:
+                self.mode = GameMode.SHOP
+                edges.clear()
+                show_shop = getattr(hud, "show_shop", None)
+                if callable(show_shop):
+                    show_shop(sim)
+            elif sim.mode == GameMode.PORTAL:
+                self.mode = GameMode.PORTAL
+                edges.clear()
+                show_portal = getattr(hud, "show_portal", None)
+                if callable(show_portal):
+                    show_portal(sim)
+            elif sim.mode == GameMode.INN:
+                self.mode = GameMode.INN
+                edges.clear()
+                show_inn = getattr(hud, "show_inn", None)
+                if callable(show_inn):
+                    show_inn(sim)
             elif sim.mode == GameMode.DEAD:
                 self.mode = GameMode.DEAD
                 edges.clear()

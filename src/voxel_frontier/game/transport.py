@@ -6,7 +6,7 @@ Spec: spec.md §10, PROJECT.md §3 #12, §5.5
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 import uuid
 
 from voxel_frontier.core.events import EventKind, GameEvent, make_event
@@ -732,41 +732,59 @@ def list_waypoints(sim: SimulationEngine) -> list[StructureInstance]:
     ]
 
 
-def teleport_to_waypoint(sim: SimulationEngine, struct_id: str) -> tuple[ActionResult, list[GameEvent]]:
-    """안전한 착지 지점을 찾아 웨이포인트 석상으로 순간이동한다."""
-    events: list[GameEvent] = []
-    target = next((st for st in list_waypoints(sim) if st.struct_id == struct_id), None)
-    if target is None:
-        return ActionResult(False, "toast.out_of_range"), events
-
+def _teleport_player_to(
+    sim: SimulationEngine,
+    target_x: int,
+    target_y: int,
+    target_z: int,
+    events: list[GameEvent],
+    *,
+    toast_text: str,
+    extra_payload: dict[str, Any] | None = None,
+    prefer_center: bool = False,
+) -> Vec3:
+    """목적지 청크를 선로드하고 AABB 충돌 자유 착지 지점을 찾아 플레이어를 순간이동시킨다."""
     origin = sim.player.pos.to_list()
-    sim.player.riding_vehicle_id = None
+    if sim.player.riding_vehicle_id is not None:
+        veh = sim.vehicles.get(sim.player.riding_vehicle_id)
+        if veh is not None:
+            veh.vel_x = 0.0
+            veh.vel_z = 0.0
+            veh.speed = 0.0
+            events.append(make_event(EventKind.VEHICLE_TOGGLE, kind=veh.kind, mounted=False))
+        sim.player.riding_vehicle_id = None
+    sim.player.dash_inv_timer = 0.0
     sim.player.mining_target = None
     sim.player.mining_progress = 0.0
     sim.player.mining_needed = 0.0
     sim.fishing.reset()
 
     # 착지 충돌 검사(ensure_chunk 호출) 이전에 목적지 청크를 먼저 로드해 랜드마크 생성 누락 방지
-    added_pre, _ = sim.world.update_loaded_chunks(target.x + 0.5, target.z + 0.5, load_radius=LOAD_RADIUS)
+    added_pre, _ = sim.world.update_loaded_chunks(target_x + 0.5, target_z + 0.5, load_radius=LOAD_RADIUS)
     if added_pre:
         sim._populate_chunk_landmarks(added_pre, events)
 
     blocked = sim._blocked_structure_cells()
     is_solid = default_solid_query(sim.world, blocked)
     landing: Vec3 | None = None
-    for ox, oz in ((0.0, 1.5), (0.0, -1.5), (1.5, 0.0), (-1.5, 0.0)):
-        cand = Vec3(target.x + 0.5 + ox, float(target.y) + 0.05, target.z + 0.5 + oz)
+    offsets = (
+        ((0.0, 0.0), (0.0, 1.5), (0.0, -1.5), (1.5, 0.0), (-1.5, 0.0))
+        if prefer_center
+        else ((0.0, 1.5), (0.0, -1.5), (1.5, 0.0), (-1.5, 0.0))
+    )
+    for ox, oz in offsets:
+        cand = Vec3(target_x + 0.5 + ox, float(target_y) + 0.05, target_z + 0.5 + oz)
         if not collides_aabb(cand, _PLAYER_HALF_W, _PLAYER_HEIGHT, is_solid):
             landing = cand
             break
     if landing is None:
-        for y in range(target.y + 1, WORLD_HEIGHT):
-            cand = Vec3(target.x + 0.5, float(y) + 0.05, target.z + 0.5)
+        for y in range(target_y + 1, WORLD_HEIGHT):
+            cand = Vec3(target_x + 0.5, float(y) + 0.05, target_z + 0.5)
             if not collides_aabb(cand, _PLAYER_HALF_W, _PLAYER_HEIGHT, is_solid):
                 landing = cand
                 break
     if landing is None:
-        landing = Vec3(target.x + 0.5, float(WORLD_HEIGHT) + 0.05, target.z + 0.5)
+        landing = Vec3(target_x + 0.5, float(WORLD_HEIGHT) + 0.05, target_z + 0.5)
 
     sim.player.pos = landing
     sim.player.vel = Vec3(0.0, 0.0, 0.0)
@@ -797,6 +815,37 @@ def teleport_to_waypoint(sim: SimulationEngine, struct_id: str) -> tuple[ActionR
     sim.player.swim_submersion = submersion
     sim.player.in_water = (submersion > 0.08) or is_in_water(sim.player.pos, _PLAYER_HEIGHT, sim.world)
     sim.mode = GameMode.PLAYING
-    events.append(make_event(EventKind.TELEPORT, origin=origin, target=sim.player.pos.to_list()))
-    events.append(make_event(EventKind.TOAST, text=tr("toast.teleport_done")))
+    if hasattr(sim, "active_settlement_id"):
+        sim.active_settlement_id = None
+    payload: dict[str, Any] = {"origin": origin, "target": sim.player.pos.to_list()}
+    if extra_payload:
+        payload.update(extra_payload)
+    events.append(make_event(EventKind.TELEPORT, **payload))
+    if toast_text:
+        events.append(make_event(EventKind.TOAST, text=toast_text))
+    return landing
+
+
+def teleport_to_waypoint(sim: SimulationEngine, struct_id: str) -> tuple[ActionResult, list[GameEvent]]:
+    """안전한 착지 지점을 찾아 웨이포인트 석상으로 순간이동한다."""
+    events: list[GameEvent] = []
+    target = next((st for st in list_waypoints(sim) if st.struct_id == struct_id), None)
+    if target is None:
+        return ActionResult(False, "toast.out_of_range"), events
+    if not (
+        _is_finite_real(target.x)
+        and _is_finite_real(target.y)
+        and _is_finite_real(target.z)
+        and max(abs(float(target.x)), abs(float(target.y)), abs(float(target.z))) <= _MAX_VEHICLE_COORD
+    ):
+        return ActionResult(False, "toast.out_of_range"), events
+    _teleport_player_to(
+        sim,
+        int(target.x),
+        int(target.y),
+        int(target.z),
+        events,
+        toast_text=tr("toast.teleport_done"),
+        prefer_center=False,
+    )
     return ActionResult(True), events

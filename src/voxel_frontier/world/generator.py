@@ -6,9 +6,13 @@ Spec: spec.md §10, §14
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING
 
 from voxel_frontier.core.math_utils import clamp, fbm2d, gradient_noise_2d, hash2f, hash3f, lerp
 from voxel_frontier.core.types import BiomeId, BlockId, CHUNK_SIZE, SEA_LEVEL, WORLD_HEIGHT
+
+if TYPE_CHECKING:
+    from voxel_frontier.world.settlements import SettlementPlan
 
 
 class WorldGenerator:
@@ -16,6 +20,15 @@ class WorldGenerator:
 
     def __init__(self, seed: int) -> None:
         self.seed = int(seed)
+        self._settlement_plan: SettlementPlan | None = None
+
+    @property
+    def settlement_plan(self) -> SettlementPlan:
+        if self._settlement_plan is None:
+            from voxel_frontier.world.settlements import build_settlement_plan
+
+            self._settlement_plan = build_settlement_plan(self.seed, self)
+        return self._settlement_plan
 
     def _mountain_noise_oct3_and_oct4(self, wx: int, wz: int) -> tuple[float, float]:
         """seed+53 산악 fBm의 3옥타브(능선)와 4옥타브(바이옴)를 단일 패스로 계산해 중복 노이즈를 제거한다."""
@@ -144,8 +157,43 @@ class WorldGenerator:
                     for y in range(h + 1, SEA_LEVEL + 1):
                         blocks[y * 256 + col_base] = BlockId.WATER
 
-        # 청크 내부 장식/자원 배치 (나무, 꽃, 산딸기 덤불, 수정 기둥)
-        self._populate_features(blocks, base_x, base_z, columns)
+        # 청크 내부 장식/자원 배치 + 거점/도로/다리 오버레이 적용 (영향 없는 청크는 O(1) 패스트패스)
+        overlay = self.settlement_plan.affected_chunks.get((cx, cz))
+        if overlay is None:
+            self._populate_features(blocks, base_x, base_z, columns)
+            return blocks, biomes, surfaces
+
+        self._populate_features(
+            blocks,
+            base_x,
+            base_z,
+            columns,
+            no_foliage_mask=overlay.no_foliage,
+        )
+
+        # 1) 지형 정지·기초 석축 스커트 (자연 surfaces[col_idx] 재활용, y=0 기반암 보호)
+        for lx, lz, floor_y, clear_top_y, fill_bid in overlay.column_grades:
+            col_idx = lz * CHUNK_SIZE + lx
+            nat_h = surfaces[col_idx]
+            if fill_bid != 0 and nat_h < floor_y:
+                start_y = max(1, nat_h + 1)
+                end_y = min(WORLD_HEIGHT - 1, floor_y)
+                for y in range(start_y, end_y + 1):
+                    blocks[y * 256 + col_idx] = fill_bid
+            top_clear = min(WORLD_HEIGHT - 1, max(nat_h, clear_top_y))
+            for y in range(max(1, floor_y + 1), top_clear + 1):
+                blocks[y * 256 + col_idx] = BlockId.AIR
+
+        # 2) 거점·도로·다리 복셀 스탬핑 (y=0 기반암 보호)
+        for lx, y, lz, bid in overlay.voxels:
+            if 1 <= y < WORLD_HEIGHT and 0 <= lx < CHUNK_SIZE and 0 <= lz < CHUNK_SIZE:
+                blocks[(y * CHUNK_SIZE + lz) * CHUNK_SIZE + lx] = bid
+
+        # 3) 건조 정지 지형용 surfaces 갱신 (수상 다리는 미갱신해 미니맵 수면 유지)
+        for lx, lz, sy in overlay.surface_overrides:
+            if 0 <= lx < CHUNK_SIZE and 0 <= lz < CHUNK_SIZE:
+                surfaces[lz * CHUNK_SIZE + lx] = sy
+
         return blocks, biomes, surfaces
 
     def generate_chunk_blocks(self, cx: int, cz: int) -> bytearray:
@@ -208,6 +256,7 @@ class WorldGenerator:
         base_x: int,
         base_z: int,
         columns: list[tuple[BiomeId, int, bool]],
+        no_foliage_mask: frozenset[int] | None = None,
     ) -> None:
         def set_local(lx: int, y: int, lz: int, bid: int, overwrite: bool = False) -> None:
             if 0 <= lx < CHUNK_SIZE and 0 <= lz < CHUNK_SIZE and 1 <= y < WORLD_HEIGHT:
@@ -220,7 +269,10 @@ class WorldGenerator:
             wz = base_z + lz
             for lx in range(CHUNK_SIZE):
                 wx = base_x + lx
-                biome, h, is_river = columns[lz * CHUNK_SIZE + lx]
+                col_idx = lz * CHUNK_SIZE + lx
+                if no_foliage_mask is not None and col_idx in no_foliage_mask:
+                    continue
+                biome, h, is_river = columns[col_idx]
                 if is_river or h <= SEA_LEVEL or h >= WORLD_HEIGHT - 8:
                     continue
                 if math.hypot(wx, wz) < 3.5:

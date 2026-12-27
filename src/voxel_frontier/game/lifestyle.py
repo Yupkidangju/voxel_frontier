@@ -30,6 +30,48 @@ _MAX_FISHING_COORD: float = 1e7
 
 _MAX_STEP_DT: float = 0.25
 _MAX_WATER_SEARCH_DIST: float = 32.0
+_SETTLEMENT_HEARTH_RADIUS: float = 6.0
+_SETTLEMENT_HEARTH_REGEN: float = 1.2
+
+
+def _safe_zone_record(sim: SimulationEngine, x: float, z: float) -> object | None:
+    if not (_is_finite_real(x) and _is_finite_real(z)):
+        return None
+    fx, fz = float(x), float(z)
+    if max(abs(fx), abs(fz)) > _MAX_FISHING_COORD:
+        return None
+    fn = getattr(sim, "safe_zone_at", None)
+    if callable(fn):
+        return fn(fx, fz)
+    plan = getattr(getattr(sim, "world", None), "settlement_plan", None)
+    if plan is not None:
+        return plan.safe_zone_at(fx, fz)
+    return None
+
+
+def _near_settlement_hearth(rec: object, px: float, py: float, pz: float) -> bool:
+    if not (
+        _is_finite_real(px)
+        and _is_finite_real(py)
+        and _is_finite_real(pz)
+        and max(abs(float(px)), abs(float(py)), abs(float(pz))) <= _MAX_FISHING_COORD
+    ):
+        return False
+    fpx, fpy, fpz = float(px), float(py), float(pz)
+    cx = getattr(rec, "center_x", None)
+    cz = getattr(rec, "center_z", None)
+    if _is_finite_real(cx) and _is_finite_real(cz):
+        if math.hypot(fpx - float(cx), fpz - float(cz)) <= _SETTLEMENT_HEARTH_RADIUS:
+            return True
+    for fac in getattr(rec, "facilities", ()):
+        if getattr(fac, "kind", "") == "inn":
+            fx = getattr(fac, "x", None)
+            fy = getattr(fac, "y", None)
+            fz = getattr(fac, "z", None)
+            if _is_finite_real(fx) and _is_finite_real(fy) and _is_finite_real(fz):
+                if math.hypot((float(fx) + 0.5) - fpx, float(fy) - fpy, (float(fz) + 0.5) - fpz) <= _SETTLEMENT_HEARTH_RADIUS:
+                    return True
+    return False
 
 
 def _is_finite_real(v: object) -> bool:
@@ -137,10 +179,11 @@ def update_survival(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
     drain = 0.22 + (0.08 if p.dash_timer > 0.0 else 0.0)
     p.hunger = max(0.0, min(p.max_hunger, p.hunger - drain * safe_dt))
 
+    safe_rec = _safe_zone_record(sim, p.pos.x, p.pos.z)
     if p.hunger >= 60.0 and p.out_of_combat_timer >= 5.0 and 0.0 < p.hp < max_hp:
         p.hp = min(max_hp, p.hp + 1.0 * safe_dt)
     elif p.hunger <= 0.0:
-        if p.hp > 5.0:
+        if safe_rec is None and p.hp > 5.0:
             p.hp = max(5.0, p.hp - 1.5 * safe_dt)
         sim._starvation_warn_cd = max(0.0, (float(sim._starvation_warn_cd) if _is_finite_real(sim._starvation_warn_cd) else 0.0) - safe_dt)
         if sim._starvation_warn_cd <= 0.0:
@@ -150,9 +193,17 @@ def update_survival(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
     if p.hunger > 10.0:
         sim._starvation_warn_cd = 0.0
 
-    # 모닥불 근처 온기 회복 (제단 보너스 포함 최대 체력 상한)
-    if sim.near_station("campfire") and 0.0 < p.hp < max_hp:
-        p.hp = min(max_hp, p.hp + 2.2 * safe_dt)
+    # 모닥불 또는 거점 여관/광장 화로 온기 회복 (제단 보너스 포함 최대 체력 상한)
+    if 0.0 < p.hp < max_hp:
+        if sim.near_station("campfire"):
+            p.hp = min(max_hp, p.hp + 2.2 * safe_dt)
+        elif (
+            safe_rec is not None
+            and p.hunger > 0.0
+            and _is_finite_vec3(p.pos)
+            and _near_settlement_hearth(safe_rec, p.pos.x, p.pos.y, p.pos.z)
+        ):
+            p.hp = min(max_hp, p.hp + _SETTLEMENT_HEARTH_REGEN * safe_dt)
 
 
 def consume_active_food(sim: SimulationEngine, events: list[GameEvent]) -> bool:
@@ -223,6 +274,12 @@ def try_till_soil(sim: SimulationEngine, bpos: tuple[int, int, int] | None, even
         events.append(make_event(EventKind.TOAST, text=tr("toast.out_of_range")))
         return False
     x, y, z = bpos
+    plan = getattr(getattr(sim, "world", None), "settlement_plan", None)
+    if plan is not None and plan.is_protected_block(x, y, z):
+        if _clean_timer(getattr(sim, "_safe_zone_toast_cd", 0.0)) <= 0.0:
+            events.append(make_event(EventKind.TOAST, text=tr("toast.settlement_protected")))
+            sim._safe_zone_toast_cd = 2.0
+        return False
     bid = sim.world.get_block(x, y, z)
     if bid not in (BlockId.GRASS, BlockId.DIRT):
         return False

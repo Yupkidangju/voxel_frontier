@@ -82,6 +82,8 @@ class PlayerState:
     crops_harvested: int = 0
     fish_caught: int = 0
     raids_survived: int = 0
+    gold: int = 50
+    discovered_settlements: list[str] = field(default_factory=list)
 
     # 부활 기준점
     respawn_anchor: Vec3 = field(default_factory=lambda: Vec3(0.5, 18.0, 0.5))
@@ -193,7 +195,7 @@ class CropState:
         cx = _safe_int(data.get("x"))
         cy = _safe_int(data.get("y"))
         cz = _safe_int(data.get("z"))
-        if cx is None or cy is None or cz is None or max(abs(cx), abs(cz)) > 1_000_000_000:
+        if cx is None or cy is None or cz is None or max(abs(cx), abs(cz)) > 10_000_000:
             raise ValueError("CropState 좌표 형식이 올바르지 않습니다.")
         if cy < 0 or cy >= WORLD_HEIGHT:
             raise ValueError(f"CropState y 좌표가 월드 범위를 벗어났습니다: {cy}")
@@ -366,3 +368,14 @@ class GravestoneEntity:
             pos=Vec3.from_list(data["pos"]),
             items=[s for raw in data.get("items", []) if (s := ItemStack.from_dict(raw)) is not None],
         )
+
+
+@dataclass(slots=True)
+class NpcEntity:
+    npc_id: str
+    settlement_id: str
+    role: str                 # "shopkeeper" | "innkeeper" | "portal_keeper" | "villager" | "guard"
+    name_key: str             # ko.json label.npc_* key
+    pos: Vec3
+    yaw: float = 0.0
+    facility_kind: str = ""   # "shop" | "inn" | "portal" | ""

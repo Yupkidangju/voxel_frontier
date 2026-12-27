@@ -118,6 +118,192 @@ def _emit_cue(sim: SimulationEngine, cue: PhysicsCue) -> None:
     if callable(emit):
         emit(cue)
 
+
+SAFE_ZONE_TOAST_COOLDOWN: float = 1.5
+_SAFE_ZONE_MOB_BUFFER: float = 0.5
+_MOB_REGULAR_HALF_W: float = 0.36
+
+
+def _safe_zone_at(sim: SimulationEngine, x: float, z: float) -> Any | None:
+    if not (_is_finite_real(x) and _is_finite_real(z)):
+        return None
+    fx, fz = float(x), float(z)
+    if max(abs(fx), abs(fz)) > _MAX_ENTITY_COORD:
+        return None
+    fn = getattr(sim, "safe_zone_at", None)
+    if callable(fn):
+        return fn(fx, fz)
+    plan = getattr(getattr(sim, "world", None), "settlement_plan", None)
+    if plan is not None:
+        return plan.safe_zone_at(fx, fz)
+    return None
+
+
+def _is_in_safe_zone(sim: SimulationEngine, x: float, z: float) -> bool:
+    return _safe_zone_at(sim, x, z) is not None
+
+
+def _safe_zone_with_margin(sim: SimulationEngine, x: float, z: float, margin: float = 0.0) -> Any | None:
+    if not (_is_finite_real(x) and _is_finite_real(z)):
+        return None
+    fx, fz = float(x), float(z)
+    if max(abs(fx), abs(fz)) > _MAX_ENTITY_COORD:
+        return None
+    m = max(0.0, float(margin)) if _is_finite_real(margin) else 0.0
+    plan = getattr(getattr(sim, "world", None), "settlement_plan", None)
+    if plan is None:
+        return _safe_zone_at(sim, fx, fz)
+    for rec in plan.settlements:
+        if math.hypot(fx - rec.center_x, fz - rec.center_z) <= rec.safe_radius + m:
+            return rec
+    return None
+
+
+def _segment_enters_safe_zone(
+    sim: SimulationEngine,
+    x0: float,
+    z0: float,
+    x1: float,
+    z1: float,
+) -> bool:
+    """선분 (x0, z0)->(x1, z1)이 어떤 거점의 안전지대 원과 교차하는지 터널링 없이 검사한다."""
+    if not (_is_finite_real(x0) and _is_finite_real(z0) and _is_finite_real(x1) and _is_finite_real(z1)):
+        return False
+    fx0, fz0, fx1, fz1 = float(x0), float(z0), float(x1), float(z1)
+    if max(abs(fx0), abs(fz0), abs(fx1), abs(fz1)) > _MAX_ENTITY_COORD:
+        return False
+    plan = getattr(getattr(sim, "world", None), "settlement_plan", None)
+    if plan is None:
+        return _is_in_safe_zone(sim, fx0, fz0) or _is_in_safe_zone(sim, fx1, fz1)
+    dx = fx1 - fx0
+    dz = fz1 - fz0
+    seg_len2 = dx * dx + dz * dz
+    for rec in plan.settlements:
+        r = rec.safe_radius
+        if seg_len2 <= 1e-12:
+            if math.hypot(fx0 - rec.center_x, fz0 - rec.center_z) <= r:
+                return True
+            continue
+        t = clamp(((rec.center_x - fx0) * dx + (rec.center_z - fz0) * dz) / seg_len2, 0.0, 1.0)
+        cx = fx0 + dx * t
+        cz = fz0 + dz * t
+        if math.hypot(cx - rec.center_x, cz - rec.center_z) <= r:
+            return True
+    return False
+
+
+def _emit_safe_zone_no_combat_toast(sim: SimulationEngine, events: list[GameEvent], *, force: bool = False) -> None:
+    cd = _finite_or(getattr(sim, "_safe_zone_toast_cd", 0.0), 0.0)
+    if force or cd <= 0.0:
+        events.append(make_event(EventKind.TOAST, text=tr("toast.safe_zone_no_combat")))
+        sim._safe_zone_toast_cd = SAFE_ZONE_TOAST_COOLDOWN
+
+
+def repel_monster_out_of_safe_zone(
+    sim: SimulationEngine,
+    mob: MonsterEntity,
+    *,
+    extra_margin: float = _SAFE_ZONE_MOB_BUFFER,
+) -> bool:
+    """몬스터·보스가 안전지대(반경 + half_w + extra_margin) 내부에 있으면 바깥으로 방사 밀어낸다."""
+    if not _is_finite_vec3(mob.pos):
+        return False
+    edef = ENEMIES.get(mob.enemy_id)
+    if edef is None:
+        return False
+    half_w = min(0.95, max(0.36, edef.size[0] * 0.36)) if edef.is_boss else _MOB_REGULAR_HALF_W
+    margin = half_w + max(0.0, _finite_or(extra_margin, _SAFE_ZONE_MOB_BUFFER))
+    rec = _safe_zone_with_margin(sim, mob.pos.x, mob.pos.z, margin)
+    if rec is None:
+        return False
+
+    dx = mob.pos.x - float(rec.center_x)
+    dz = mob.pos.z - float(rec.center_z)
+    dist = math.hypot(dx, dz)
+    if not math.isfinite(dist) or dist < 1e-6:
+        ux, uz = 1.0, 0.0
+    else:
+        ux, uz = dx / dist, dz / dist
+
+    target_r = rec.safe_radius + margin + 0.05
+    _, _, motion_style = get_mob_physics(mob.enemy_id)
+    height = float(edef.size[1])
+    max_y = float(WORLD_HEIGHT) - height - 0.5
+    blocked = sim._blocked_structure_cells()
+    is_solid = _loaded_solid_query(sim.world, blocked)
+
+    base_ang = math.atan2(uz, ux)
+    cand_angles = (0.0, 0.26, -0.26, 0.52, -0.52, 0.78, -0.78, 1.05, -1.05, 1.57, -1.57, 2.35, -2.35, math.pi)
+    chosen_x = float(rec.center_x) + ux * target_r
+    chosen_z = float(rec.center_z) + uz * target_r
+    chosen_ux, chosen_uz = ux, uz
+    chosen_sy = sim.world.get_terrain_surface_y(math.floor(chosen_x), math.floor(chosen_z))
+
+    clear_y: float | None = None
+    if motion_style != "hover":
+        first_dry: tuple[float, float, float, float, int] | None = None
+        for da in cand_angles:
+            ang = base_ang + da
+            cux, cuz = math.cos(ang), math.sin(ang)
+            cx = float(rec.center_x) + cux * target_r
+            cz = float(rec.center_z) + cuz * target_r
+            if _safe_zone_with_margin(sim, cx, cz, margin) is not None:
+                continue
+            bx, bz = math.floor(cx), math.floor(cz)
+            sy = sim.world.get_terrain_surface_y(bx, bz)
+            if sy >= 1 and not sim.world.is_water(bx, sy, bz):
+                if first_dry is None:
+                    first_dry = (cx, cz, cux, cuz, sy)
+                for dy in (0, 1, 2, 3, 4):
+                    cand_y = clamp(float(sy + dy) + 0.05, 1.0, max_y)
+                    if not collides_aabb(Vec3(cx, cand_y, cz), half_w, height, is_solid):
+                        chosen_x, chosen_z = cx, cz
+                        chosen_ux, chosen_uz = cux, cuz
+                        chosen_sy = sy
+                        clear_y = cand_y
+                        break
+                if clear_y is not None:
+                    break
+        if clear_y is None and first_dry is not None:
+            chosen_x, chosen_z, chosen_ux, chosen_uz, chosen_sy = first_dry
+
+    if motion_style == "hover":
+        base_hover = 0.95 if edef.is_boss else 0.65
+        new_y = clamp(max(float(mob.pos.y), float(chosen_sy) + base_hover), 1.0, max_y)
+    elif clear_y is not None:
+        new_y = clear_y
+    else:
+        new_y = clamp(float(chosen_sy) + 0.05, 1.0, max_y)
+        for dy in (0, 1, 2, 3, 4):
+            cand_y = clamp(float(chosen_sy + dy) + 0.05, 1.0, max_y)
+            if not collides_aabb(Vec3(chosen_x, cand_y, chosen_z), half_w, height, is_solid):
+                new_y = cand_y
+                break
+
+    mob.pos = Vec3(chosen_x, new_y, chosen_z)
+    if _is_finite_vec3(mob.vel):
+        v_in = mob.vel.x * chosen_ux + mob.vel.z * chosen_uz
+        if v_in < 0.0:
+            mob.vel.x -= v_in * chosen_ux
+            mob.vel.z -= v_in * chosen_uz
+        if motion_style != "hover" and mob.vel.y < 0.0:
+            mob.vel.y = 0.0
+    else:
+        mob.vel = Vec3(0.0, 0.0, 0.0)
+    kb_x = _finite_or(mob.kb_vel_x, 0.0)
+    kb_z = _finite_or(mob.kb_vel_z, 0.0)
+    kb_in = kb_x * chosen_ux + kb_z * chosen_uz
+    if kb_in < 0.0:
+        mob.kb_vel_x = kb_x - kb_in * chosen_ux
+        mob.kb_vel_z = kb_z - kb_in * chosen_uz
+    wx = _finite_or(mob.wander_x, 0.0)
+    wz = _finite_or(mob.wander_z, 0.0)
+    w_in = wx * chosen_ux + wz * chosen_uz
+    if w_in < 0.0:
+        mob.wander_x = wx - 2.0 * w_in * chosen_ux
+        mob.wander_z = wz - 2.0 * w_in * chosen_uz
+    return True
+
 # 카탈로그에서 동적으로 보스 집합·제단 매핑을 파생 (하드코딩 방지)
 BOSS_IDS: frozenset[str] = frozenset(eid for eid, edef in ENEMIES.items() if edef.is_boss)
 
@@ -226,13 +412,19 @@ def aim_velocity_3d(
 
 
 def seed_initial_mobs(sim: SimulationEngine) -> None:
-    """초기 스폰 주변에 친숙한 초원 슬라임을 배치한다."""
+    """초기 스폰 주변(안전지대 외부)에 친숙한 초원 슬라임을 배치한다."""
+    offsets = (0.0, -0.55, 0.55, -1.1, 1.1, -1.65, 1.65, -2.2, 2.2, math.pi)
     for _ in range(3):
-        angle = sim.rng.uniform(0.0, math.tau)
+        base_angle = sim.rng.uniform(0.0, math.tau)
         dist = sim.rng.uniform(11.0, 17.0)
-        mx = int(round(math.cos(angle) * dist))
-        mz = int(round(math.sin(angle) * dist))
-        spawn_monster(sim, "slime", mx, mz, is_raider=False)
+        for delta in offsets:
+            angle = base_angle + delta
+            mx = int(round(math.cos(angle) * dist))
+            mz = int(round(math.sin(angle) * dist))
+            if _safe_zone_with_margin(sim, mx + 0.5, mz + 0.5, _MOB_REGULAR_HALF_W + _SAFE_ZONE_MOB_BUFFER) is not None:
+                continue
+            if spawn_monster(sim, "slime", mx, mz, is_raider=False) is not None:
+                break
 
 
 def spawn_monster(
@@ -242,9 +434,21 @@ def spawn_monster(
     wz: int,
     is_raider: bool,
 ) -> MonsterEntity | None:
-    """지형 실제 지표면 높이(수목 제외)에 수중 여부를 검증한 뒤 일반 몬스터를 스폰한다."""
+    """지형 실제 지표면 높이(수목 제외)에 수중·안전지대 여부를 검증한 뒤 일반 몬스터를 스폰한다."""
     edef = ENEMIES.get(enemy_id)
     if edef is None or edef.is_boss:
+        return None
+    max_c = int(_MAX_ENTITY_COORD)
+    if (
+        isinstance(wx, bool)
+        or isinstance(wz, bool)
+        or not isinstance(wx, int)
+        or not isinstance(wz, int)
+        or abs(wx) > max_c
+        or abs(wz) > max_c
+    ):
+        return None
+    if _safe_zone_with_margin(sim, wx + 0.5, wz + 0.5, _MOB_REGULAR_HALF_W + _SAFE_ZONE_MOB_BUFFER) is not None:
         return None
     sy = sim.world.get_terrain_surface_y(wx, wz)
     if sim.world.is_water(wx, sy, wz):
@@ -291,58 +495,75 @@ def handle_day_cycle_events(
         events.append(make_event(EventKind.DUSK_WARNING, day=sim.clock.day_number))
 
     if raid_trigger:
-        wave = compute_raid_composition(sim.clock.day_number)
-        anchor = (
-            p.respawn_anchor
-            if math.hypot(p.respawn_anchor.x - p.pos.x, p.respawn_anchor.z - p.pos.z) < 28.0
-            else p.pos
-        )
-        spawned_count = 0
-        for enemy_id in wave:
-            mob = None
-            base_ang = sim.rng.uniform(0.0, math.tau)
-            # 1차: 규정 외곽 반경 [14.0, 21.0]에서 수면을 피해 최대 16회 각도/반경 재시도
-            for attempt in range(16):
-                ang = base_ang + attempt * (math.tau / 16.0) + sim.rng.uniform(-0.12, 0.12)
-                dist = sim.rng.uniform(14.0, 21.0)
-                sx = int(round(anchor.x + math.cos(ang) * dist))
-                sz = int(round(anchor.z + math.sin(ang) * dist))
-                mob = spawn_monster(sim, enemy_id, sx, sz, is_raider=True)
-                if mob is not None:
-                    break
-            # 2차 폴백: 강·호수 밀집 지형에서 인접 안전 지상 반경 탐색
-            if mob is None:
-                for radius in (12.0, 10.0, 23.0, 8.0, 26.0, 6.0):
-                    for step_i in range(16):
-                        ang = base_ang + step_i * (math.tau / 16.0)
-                        sx = int(round(anchor.x + math.cos(ang) * radius))
-                        sz = int(round(anchor.z + math.sin(ang) * radius))
-                        mob = spawn_monster(sim, enemy_id, sx, sz, is_raider=True)
-                        if mob is not None:
-                            break
-                    if mob is not None:
-                        break
-            if mob is not None:
-                spawned_count += 1
-        if spawned_count > 0:
-            events.append(make_event(EventKind.RAID_START, day=sim.clock.day_number, count=spawned_count))
-            events.append(make_event(EventKind.TOAST, text=tr("toast.raid_start", day=sim.clock.day_number, count=spawned_count)))
-        else:
+        if not _is_finite_vec3(p.pos) or _is_in_safe_zone(sim, p.pos.x, p.pos.z):
             sim.clock.raid_active = False
             sim.clock.raid_spawned_today = False
+            sim._raid_sheltered_in_safe_zone = False
+        else:
+            sim._raid_sheltered_in_safe_zone = False
+            wave = compute_raid_composition(sim.clock.day_number)
+            use_anchor = (
+                _is_finite_vec3(p.respawn_anchor)
+                and not _is_in_safe_zone(sim, p.respawn_anchor.x, p.respawn_anchor.z)
+                and math.hypot(p.respawn_anchor.x - p.pos.x, p.respawn_anchor.z - p.pos.z) < 28.0
+            )
+            anchor = p.respawn_anchor if use_anchor else p.pos
+            spawned_count = 0
+            for enemy_id in wave:
+                mob = None
+                base_ang = sim.rng.uniform(0.0, math.tau)
+                # 1차: 규정 외곽 반경 [14.0, 21.0]에서 수면·안전지대를 피해 최대 16회 각도/반경 재시도
+                for attempt in range(16):
+                    ang = base_ang + attempt * (math.tau / 16.0) + sim.rng.uniform(-0.12, 0.12)
+                    dist = sim.rng.uniform(14.0, 21.0)
+                    sx = int(round(anchor.x + math.cos(ang) * dist))
+                    sz = int(round(anchor.z + math.sin(ang) * dist))
+                    mob = spawn_monster(sim, enemy_id, sx, sz, is_raider=True)
+                    if mob is not None:
+                        break
+                # 2차 폴백: 강·호수·거점 밀집 지형에서 인접 안전 지상 반경 탐색
+                if mob is None:
+                    for radius in (12.0, 10.0, 23.0, 8.0, 26.0, 6.0):
+                        for step_i in range(16):
+                            ang = base_ang + step_i * (math.tau / 16.0)
+                            sx = int(round(anchor.x + math.cos(ang) * radius))
+                            sz = int(round(anchor.z + math.sin(ang) * radius))
+                            mob = spawn_monster(sim, enemy_id, sx, sz, is_raider=True)
+                            if mob is not None:
+                                break
+                        if mob is not None:
+                            break
+                if mob is not None:
+                    spawned_count += 1
+            if spawned_count > 0:
+                events.append(make_event(EventKind.RAID_START, day=sim.clock.day_number, count=spawned_count))
+                events.append(make_event(EventKind.TOAST, text=tr("toast.raid_start", day=sim.clock.day_number, count=spawned_count)))
+            else:
+                sim.clock.raid_active = False
+                sim.clock.raid_spawned_today = False
+
+    if sim.clock.raid_active and _is_in_safe_zone(sim, p.pos.x, p.pos.z):
+        sim._raid_sheltered_in_safe_zone = True
 
     if dawn_trigger:
         # 새벽이 오면 보스를 제외한 모든 습격 몬스터를 퇴각시킨다
         sim.monsters = [m for m in sim.monsters if not m.is_raider or m.enemy_id in BOSS_IDS]
-        if was_raid_active or was_raid_spawned:
+        sheltered = bool(getattr(sim, "_raid_sheltered_in_safe_zone", False)) or _is_in_safe_zone(
+            sim, p.pos.x, p.pos.z
+        )
+        sim._raid_sheltered_in_safe_zone = False
+        if (was_raid_active or was_raid_spawned) and not sheltered:
             p.raids_survived += 1
             if pre_raid_damage == 0.0:
                 grant_dawn_flawless_bonus(sim, events)
 
 
 def update_ambient_spawns(sim: SimulationEngine, dt: float) -> None:
-    """카탈로그의 EnemyDef.biome 데이터를 기반으로 주변 몬스터를 스폰한다."""
-    sim._mob_spawn_timer -= dt
+    """카탈로그의 EnemyDef.biome 데이터를 기반으로 안전지대 외부에 주변 몬스터를 스폰한다."""
+    safe_dt = _clamp_dt(dt)
+    if safe_dt is None:
+        return
+    sim._mob_spawn_timer = _finite_or(sim._mob_spawn_timer, 0.0) - safe_dt
     if sim._mob_spawn_timer > 0.0:
         return
     is_night = sim.clock.phase == DayPhase.NIGHT
@@ -351,10 +572,22 @@ def update_ambient_spawns(sim: SimulationEngine, dt: float) -> None:
     if len(sim.monsters) >= cap:
         return
     p = sim.player
-    ang = sim.rng.uniform(0.0, math.tau)
-    dist = sim.rng.uniform(16.0, 26.0)
-    wx = int(round(p.pos.x + math.cos(ang) * dist))
-    wz = int(round(p.pos.z + math.sin(ang) * dist))
+    if not _is_finite_vec3(p.pos) or _is_in_safe_zone(sim, p.pos.x, p.pos.z):
+        return
+    base_ang = sim.rng.uniform(0.0, math.tau)
+    wx = wz = 0
+    found = False
+    for attempt in range(6):
+        ang = base_ang + attempt * (math.tau / 6.0)
+        dist = sim.rng.uniform(16.0, 26.0)
+        cand_x = int(round(p.pos.x + math.cos(ang) * dist))
+        cand_z = int(round(p.pos.z + math.sin(ang) * dist))
+        if _safe_zone_with_margin(sim, cand_x + 0.5, cand_z + 0.5, _MOB_REGULAR_HALF_W + _SAFE_ZONE_MOB_BUFFER) is None:
+            wx, wz = cand_x, cand_z
+            found = True
+            break
+    if not found:
+        return
     biome = sim.world.get_biome(wx, wz)
 
     if is_night and biome == BiomeId.MEADOW_RIVER:
@@ -396,6 +629,8 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
         return
     dt = safe_dt
     p = sim.player
+    player_pos_ok = _is_finite_vec3(p.pos)
+    player_safe = _is_in_safe_zone(sim, p.pos.x, p.pos.z) if player_pos_ok else False
     blocked = sim._blocked_structure_cells()
     is_solid = _loaded_solid_query(sim.world, blocked)
     is_water_loaded = getattr(sim.world, "is_water_if_loaded", None) or sim.world.is_water
@@ -412,9 +647,9 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
         if not _is_finite_vec3(mob.pos):
             sim.monsters.remove(mob)
             continue
-        try:
-            dist_p = math.hypot(p.pos.x - mob.pos.x, p.pos.z - mob.pos.z)
-        except (TypeError, ValueError, OverflowError):
+        if player_pos_ok:
+            dist_p = math.hypot(float(p.pos.x) - float(mob.pos.x), float(p.pos.z) - float(mob.pos.z))
+        else:
             dist_p = math.inf
         if not (dist_p <= 52.0) and not mob.is_raider and not edef.is_boss:
             sim.monsters.remove(mob)
@@ -426,7 +661,7 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
         mob.kb_vel_x = clamp(float(mob.kb_vel_x), -64.0, 64.0) if _is_finite_real(mob.kb_vel_x) else 0.0
         mob.kb_vel_z = clamp(float(mob.kb_vel_z), -64.0, 64.0) if _is_finite_real(mob.kb_vel_z) else 0.0
 
-        if edef.is_boss:
+        if edef.is_boss and player_pos_ok:
             update_boss_ai(sim, mob, edef, dt, dist_p, events)
 
         _mass, _poise, motion_style = get_mob_physics(mob.enemy_id)
@@ -456,10 +691,11 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
         blocking_struct = None
         ai_vx = 0.0
         ai_vz = 0.0
+        mob_in_safe = _is_in_safe_zone(sim, mob.pos.x, mob.pos.z)
         if mob.hurt_flash > 0.0:
             ai_vx, ai_vz = 0.0, 0.0
-        elif dist_p <= edef.aggro_range or mob.is_raider or edef.is_boss:
-            nx, nz = normalize_2d(p.pos.x - mob.pos.x, p.pos.z - mob.pos.z)
+        elif player_pos_ok and not player_safe and not mob_in_safe and (dist_p <= edef.aggro_range or mob.is_raider or edef.is_boss):
+            nx, nz = normalize_2d(float(p.pos.x) - float(mob.pos.x), float(p.pos.z) - float(mob.pos.z))
             mob.facing_x, mob.facing_z = nx, nz
             if mob.is_raider and not edef.is_boss:
                 blocking_struct = find_blocking_defense_structure(sim, mob, nx, nz, edef.attack_range)
@@ -505,12 +741,46 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
                     mob.wander_z = math.sin(ang) * edef.move_speed * 0.4
                 else:
                     mob.wander_x, mob.wander_z = 0.0, 0.0
+            near_rec = _safe_zone_with_margin(sim, mob.pos.x, mob.pos.z, half_w + 2.5)
+            if near_rec is not None:
+                ndx = mob.pos.x - float(near_rec.center_x)
+                ndz = mob.pos.z - float(near_rec.center_z)
+                ndist = math.hypot(ndx, ndz)
+                nux, nuz = (ndx / ndist, ndz / ndist) if (math.isfinite(ndist) and ndist >= 1e-6) else (1.0, 0.0)
+                w_in = mob.wander_x * nux + mob.wander_z * nuz
+                if w_in < 0.0:
+                    mob.wander_x -= 2.0 * w_in * nux
+                    mob.wander_z -= 2.0 * w_in * nuz
             water_drag_mult = 0.70 if in_water else 1.0
             ai_vx = mob.wander_x * water_drag_mult
             ai_vz = mob.wander_z * water_drag_mult
 
         mob.vel.x = ai_vx + mob.kb_vel_x
         mob.vel.z = ai_vz + mob.kb_vel_z
+
+        pred_x = mob.pos.x + mob.vel.x * dt
+        pred_z = mob.pos.z + mob.vel.z * dt
+        border_margin = half_w + _SAFE_ZONE_MOB_BUFFER
+        border_rec = _safe_zone_with_margin(sim, pred_x, pred_z, border_margin)
+        if border_rec is not None:
+            bdx = mob.pos.x - float(border_rec.center_x)
+            bdz = mob.pos.z - float(border_rec.center_z)
+            bdist = math.hypot(bdx, bdz)
+            bux, buz = (bdx / bdist, bdz / bdist) if (math.isfinite(bdist) and bdist >= 1e-6) else (1.0, 0.0)
+            ai_in = ai_vx * bux + ai_vz * buz
+            if ai_in < 0.0:
+                ai_vx -= ai_in * bux
+                ai_vz -= ai_in * buz
+            kb_in = mob.kb_vel_x * bux + mob.kb_vel_z * buz
+            if kb_in < 0.0:
+                mob.kb_vel_x -= kb_in * bux
+                mob.kb_vel_z -= kb_in * buz
+            w_in = mob.wander_x * bux + mob.wander_z * buz
+            if w_in < 0.0:
+                mob.wander_x -= 2.0 * w_in * bux
+                mob.wander_z -= 2.0 * w_in * buz
+            mob.vel.x = ai_vx + mob.kb_vel_x
+            mob.vel.z = ai_vz + mob.kb_vel_z
 
         if motion_style == "hover":
             phase_seed = sum(ord(ch) for ch in mob.entity_id) * 0.17
@@ -637,12 +907,21 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
                     radius=half_w * 1.4,
                 ),
             )
+        repel_monster_out_of_safe_zone(sim, mob, extra_margin=_SAFE_ZONE_MOB_BUFFER)
 
 
 def use_summon_item(sim: SimulationEngine, boss_id: str, events: list[GameEvent]) -> None:
-    """보스 소환 아이템을 소비해 보스를 소환한다(이미 활성 보스가 있으면 차단)."""
+    """보스 소환 아이템을 소비해 보스를 소환한다(안전지대·이미 활성 보스가 있으면 차단)."""
+    if not _is_finite_vec3(sim.player.pos):
+        return
+    edef = ENEMIES.get(boss_id)
+    if edef is None or not edef.is_boss:
+        return
     if any(m.enemy_id in BOSS_IDS for m in sim.monsters):
         events.append(make_event(EventKind.TOAST, text=tr("toast.boss_already_active")))
+        return
+    if _is_in_safe_zone(sim, sim.player.pos.x, sim.player.pos.z):
+        _emit_safe_zone_no_combat_toast(sim, events, force=True)
         return
     if not sim.inventory.consume_slot("hotbar", sim.player.active_hotbar, 1):
         return
@@ -655,13 +934,28 @@ def _find_clear_boss_spawn(
     target_z: int,
     edef: EnemyDef,
 ) -> Vec3:
-    """보스 실제 AABB(half_w, height)가 나뭇잎·지형·구조물과 겹치지 않는 소환 좌표를 탐색한다."""
+    """보스 실제 AABB(half_w, height)가 나뭇잎·지형·구조물·안전지대와 겹치지 않는 소환 좌표를 탐색한다."""
     half_w = min(0.95, max(0.36, edef.size[0] * 0.36))
     height = float(edef.size[1])
     max_spawn_y = float(WORLD_HEIGHT) - height - 0.5
     blocked = sim._blocked_structure_cells()
     is_solid = default_solid_query(sim.world, blocked)
     _, _, motion_style = get_mob_physics(edef.enemy_id)
+
+    safe_margin = half_w + _SAFE_ZONE_MOB_BUFFER
+    rec = _safe_zone_with_margin(sim, target_x + 0.5, target_z + 0.5, safe_margin + 0.5)
+    if rec is not None:
+        dx = (target_x + 0.5) - float(rec.center_x)
+        dz = (target_z + 0.5) - float(rec.center_z)
+        dist = math.hypot(dx, dz)
+        if not math.isfinite(dist) or dist < 1e-6:
+            dx = sim.player.pos.x - float(rec.center_x)
+            dz = sim.player.pos.z - float(rec.center_z)
+            dist = math.hypot(dx, dz)
+        ux, uz = (dx / dist, dz / dist) if (math.isfinite(dist) and dist >= 1e-6) else (1.0, 0.0)
+        push_r = rec.safe_radius + half_w + 2.0
+        target_x = int(round(rec.center_x + ux * push_r))
+        target_z = int(round(rec.center_z + uz * push_r))
 
     offsets: list[tuple[int, int]] = []
     for dz in range(-6, 7):
@@ -675,6 +969,8 @@ def _find_clear_boss_spawn(
         for dx, dz in offsets:
             cx = target_x + dx
             cz = target_z + dz
+            if _safe_zone_with_margin(sim, cx + 0.5, cz + 0.5, safe_margin) is not None:
+                continue
             sy = sim.world.get_terrain_surface_y(cx, cz)
             if not allow_water and sim.world.is_water(cx, sy, cz):
                 continue
@@ -691,6 +987,8 @@ def _find_clear_boss_spawn(
     for dx, dz in offsets:
         cx = target_x + dx
         cz = target_z + dz
+        if _safe_zone_with_margin(sim, cx + 0.5, cz + 0.5, safe_margin) is not None:
+            continue
         sy = sim.world.get_terrain_surface_y(cx, cz)
         for dy in range(2, max_dy + 1):
             cand_y = float(sy + dy) + 0.1
@@ -710,8 +1008,16 @@ def summon_boss(sim: SimulationEngine, boss_id: str, events: list[GameEvent]) ->
     if edef is None or not edef.is_boss:
         return None
     p = sim.player
-    bx = int(round(p.pos.x + p.facing_x * 12.0))
-    bz = int(round(p.pos.z + p.facing_z * 12.0))
+    if not _is_finite_vec3(p.pos):
+        return None
+    if _is_in_safe_zone(sim, p.pos.x, p.pos.z):
+        _emit_safe_zone_no_combat_toast(sim, events)
+        return None
+    fx, fz = normalize_2d(_finite_or(p.facing_x, 0.0), _finite_or(p.facing_z, 1.0))
+    if not (math.isfinite(fx) and math.isfinite(fz)) or (fx == 0.0 and fz == 0.0):
+        fx, fz = 0.0, 1.0
+    bx = int(round(float(p.pos.x) + fx * 12.0))
+    bz = int(round(float(p.pos.z) + fz * 12.0))
     spawn_pos = _find_clear_boss_spawn(sim, bx, bz, edef)
     sim._mob_seq += 1
     boss = MonsterEntity(
@@ -759,7 +1065,14 @@ def update_boss_ai(
     dt = safe_dt
     dist_p = float(dist_p)
     p = sim.player
-    dy_p = abs(p.pos.y - mob.pos.y)
+    if not (_is_finite_vec3(p.pos) and _is_finite_vec3(mob.pos)):
+        return
+    if _is_in_safe_zone(sim, p.pos.x, p.pos.z) or _safe_zone_with_margin(sim, mob.pos.x, mob.pos.z, 0.0) is not None:
+        mob.telegraph_timer = 0.0
+        mob.telegraph_radius = 0.0
+        mob.attack_windup = 0.0
+        return
+    dy_p = abs(float(p.pos.y) - float(mob.pos.y))
     if mob.boss_phase == 1 and mob.hp <= mob.max_hp * 0.5:
         mob.boss_phase = 2
         mob.boss_skill_timer = 1.5
@@ -815,7 +1128,9 @@ def update_boss_ai(
             sim._damage_player(edef.atk * 1.25, events, src_x=mob.pos.x, src_z=mob.pos.z, knock=7.5)
         if mob.boss_phase == 2 and len(sim.monsters) < 16:
             for offset_x in (-3, 3):
-                spawn_monster(sim, "goblin" if offset_x > 0 else "slime", int(mob.pos.x) + offset_x, int(mob.pos.z), is_raider=True)
+                minion_id = "goblin" if offset_x > 0 else "slime"
+                if spawn_monster(sim, minion_id, int(mob.pos.x) + offset_x, int(mob.pos.z), is_raider=True) is None:
+                    spawn_monster(sim, minion_id, int(mob.pos.x) - offset_x, int(mob.pos.z), is_raider=True)
     elif mob.enemy_id == "mountain_golem_boss":
         events.append(make_event(EventKind.BOSS_AOE, enemy_id=mob.enemy_id, pos=mob.pos.to_list(), radius=4.2))
         if dist_p <= 4.2 and dy_p <= 3.5:
@@ -869,7 +1184,8 @@ def update_boss_ai(
             p.impulse_x = clamp(base_ix + kx * 6.5, -16.0, 16.0)
             p.impulse_z = clamp(base_iz + kz * 6.5, -16.0, 16.0)
         if mob.boss_phase == 2 and len(sim.monsters) < 16:
-            spawn_monster(sim, "crystal_wisp", int(mob.pos.x) + 4, int(mob.pos.z), is_raider=True)
+            if spawn_monster(sim, "crystal_wisp", int(mob.pos.x) + 4, int(mob.pos.z), is_raider=True) is None:
+                spawn_monster(sim, "crystal_wisp", int(mob.pos.x) - 4, int(mob.pos.z), is_raider=True)
 
 
 def active_boss(sim: SimulationEngine, max_dist: float = 60.0) -> MonsterEntity | None:
@@ -989,6 +1305,11 @@ def kill_monster(sim: SimulationEngine, mob: MonsterEntity, events: list[GameEve
 def perform_attack(sim: SimulationEngine, is_heavy: bool, events: list[GameEvent]) -> None:
     """근접 콤보 부채꼴 또는 원거리 투사체 공격을 수행한다."""
     p = sim.player
+    if not _is_finite_vec3(p.pos):
+        return
+    if _is_in_safe_zone(sim, p.pos.x, p.pos.z):
+        _emit_safe_zone_no_combat_toast(sim, events)
+        return
     if p.attack_cooldown > 0.0:
         return
     weapon_atk, kind, speed, rng_dist, stam_cost = sim.effective_weapon()
@@ -1005,18 +1326,21 @@ def perform_attack(sim: SimulationEngine, is_heavy: bool, events: list[GameEvent
     events.append(make_event(EventKind.ATTACK_SWING, weapon_kind=kind, combo_step=step, is_heavy=is_heavy))
 
     atk_buff = p.buff_attack_mult if p.buff_attack_timer > 0.0 else 1.0
+    fx, fz = normalize_2d(_finite_or(p.facing_x, 0.0), _finite_or(p.facing_z, 1.0))
+    if fx == 0.0 and fz == 0.0:
+        fx, fz = 0.0, 1.0
     if kind in ("weapon_bow", "weapon_staff"):
         raw_dmg = float(p.base_attack + weapon_atk) * combo_mult * atk_mult * atk_buff
         is_bow = kind == "weapon_bow"
         spd = 20.0 if is_bow else 14.0
-        spawn_pos = Vec3(p.pos.x + p.facing_x * 0.7, p.pos.y + 1.15, p.pos.z + p.facing_z * 0.7)
+        spawn_pos = Vec3(float(p.pos.x) + fx * 0.7, float(p.pos.y) + 1.15, float(p.pos.z) + fz * 0.7)
         sim._proj_seq += 1
         sim.projectiles.append(
             ProjectileEntity(
                 proj_id=f"p_{sim._proj_seq}",
                 owner="player",
                 pos=spawn_pos,
-                vel=Vec3(p.facing_x * spd, 0.90 if is_bow else 0.0, p.facing_z * spd),
+                vel=Vec3(fx * spd, 0.90 if is_bow else 0.0, fz * spd),
                 damage=max(1, round(raw_dmg)),
                 ttl=rng_dist / spd,
                 splash_radius=0.0 if is_bow else 1.6,
@@ -1034,21 +1358,29 @@ def perform_attack(sim: SimulationEngine, is_heavy: bool, events: list[GameEvent
     arc_deg = 140.0 if kind == "weapon_axe" else 120.0
     hit_stop = COMBO_HIT_STOP[step]
     knock = COMBO_KNOCKBACK[step] * (1.25 if is_heavy else 1.0)
+    px, py, pz = float(p.pos.x), float(p.pos.y), float(p.pos.z)
     for mob in list(sim.monsters):
-        if abs(mob.pos.y - p.pos.y) > 2.2:
+        if not _is_finite_vec3(mob.pos):
             continue
-        if in_melee_arc(p.pos.x, p.pos.z, p.facing_x, p.facing_z, mob.pos.x, mob.pos.z, rng_dist, arc_deg):
+        if abs(float(mob.pos.y) - py) > 2.2:
+            continue
+        if in_melee_arc(px, pz, fx, fz, float(mob.pos.x), float(mob.pos.z), rng_dist, arc_deg):
             dmg = compute_damage(
                 p.base_attack, weapon_atk, ENEMIES[mob.enemy_id].defense,
                 combo_mult=combo_mult, attack_type_mult=atk_mult, buff_mult=atk_buff,
             )
-            damage_monster(sim, mob, dmg, knock, p.pos.x, p.pos.z, hit_stop, step == 2 or is_heavy, events)
+            damage_monster(sim, mob, dmg, knock, px, pz, hit_stop, step == 2 or is_heavy, events)
 
 
 def cast_skill(sim: SimulationEngine, skill_id: str, events: list[GameEvent]) -> None:
     """전투 스킬을 발동한다(vital_surge는 독립 공격/이동 버프 타이머 갱신)."""
     sdef = SKILLS[skill_id]
     p = sim.player
+    if not _is_finite_vec3(p.pos):
+        return
+    if sdef.damage_mult > 0.0 and _is_in_safe_zone(sim, p.pos.x, p.pos.z):
+        _emit_safe_zone_no_combat_toast(sim, events)
+        return
     if p.skill_cooldowns.get(skill_id, 0.0) > 0.0:
         events.append(make_event(EventKind.TOAST, text=tr("toast.skill_cd")))
         return
@@ -1074,6 +1406,8 @@ def cast_skill(sim: SimulationEngine, skill_id: str, events: list[GameEvent]) ->
     weapon_atk = sim.effective_weapon()[0]
     atk_buff = p.buff_attack_mult if p.buff_attack_timer > 0.0 else 1.0
     for mob in list(sim.monsters):
+        if not _is_finite_vec3(mob.pos):
+            continue
         dist = math.hypot(mob.pos.x - p.pos.x, mob.pos.z - p.pos.z)
         if dist <= sdef.radius and abs(mob.pos.y - p.pos.y) <= 2.6:
             dmg = compute_damage(
@@ -1107,6 +1441,10 @@ def damage_monster(
 ) -> None:
     """몬스터에 피해·질량/강인도 기반 넉백을 적용하고 처치 시 kill_monster를 호출한다."""
     if not _is_finite_real(dmg):
+        return
+    if _is_finite_vec3(mob.pos) and _is_in_safe_zone(sim, mob.pos.x, mob.pos.z):
+        return
+    if _is_finite_real(src_x) and _is_finite_real(src_z) and _is_in_safe_zone(sim, float(src_x), float(src_z)):
         return
     if not _is_finite_real(mob.hp):
         mob.hp = 0.0
@@ -1164,6 +1502,16 @@ def damage_player(
     if not _is_finite_real(raw_atk):
         return
     p = sim.player
+    if _is_in_safe_zone(sim, p.pos.x, p.pos.z):
+        return
+    if (
+        src_x is not None
+        and src_z is not None
+        and _is_finite_real(src_x)
+        and _is_finite_real(src_z)
+        and _is_in_safe_zone(sim, float(src_x), float(src_z))
+    ):
+        return
     if p.dash_inv_timer > 0.0 or p.hit_inv_timer > 0.0:
         return
     dmg = compute_damage(raw_atk, 0.0, sim.effective_armor_defense())
@@ -1175,16 +1523,18 @@ def damage_player(
         sim.clock.raid_damage_taken += dmg
     payload: dict[str, Any] = {"damage": dmg, "pos": p.pos.to_list()}
     if (
-        src_x is not None
-        and src_z is not None
+        src_x is not None and src_z is not None
         and _is_finite_real(src_x)
         and _is_finite_real(src_z)
         and _is_finite_real(knock)
         and float(knock) > 0.0
     ):
-        kx, kz = normalize_2d(p.pos.x - float(src_x), p.pos.z - float(src_z))
+        if _is_finite_real(p.pos.x) and _is_finite_real(p.pos.z):
+            kx, kz = normalize_2d(float(p.pos.x) - float(src_x), float(p.pos.z) - float(src_z))
+        else:
+            kx, kz = 0.0, 0.0
         if kx == 0.0 and kz == 0.0:
-            kx, kz = normalize_2d(-p.facing_x, -p.facing_z)
+            kx, kz = normalize_2d(-_finite_or(p.facing_x, 0.0), -_finite_or(p.facing_z, 0.0))
             if kx == 0.0 and kz == 0.0:
                 kx, kz = 1.0, 0.0
         eff_k = clamp(float(knock), 0.0, 14.0)
@@ -1249,6 +1599,12 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
         proj.pos.y += move_y
         proj.pos.z += move_z
         if not _is_finite_vec3(proj.pos):
+            if has_ignore_map:
+                ignore_map.pop(proj_key, None)
+            if proj in sim.projectiles:
+                sim.projectiles.remove(proj)
+            continue
+        if _segment_enters_safe_zone(sim, prev_pos.x, prev_pos.z, proj.pos.x, proj.pos.z):
             if has_ignore_map:
                 ignore_map.pop(proj_key, None)
             if proj in sim.projectiles:
@@ -1440,6 +1796,8 @@ def update_drops(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> N
         return
     dt = safe_dt
     p = sim.player
+    if not _is_finite_vec3(p.pos):
+        return
     is_solid = _loaded_solid_query(sim.world, sim._blocked_structure_cells())
     for drop in list(sim.drops):
         if not _is_finite_real(drop.ttl) or not _is_finite_vec3(drop.pos):

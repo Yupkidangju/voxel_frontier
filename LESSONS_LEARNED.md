@@ -1,8 +1,8 @@
 # 복셀 프론티어 (Voxel Frontier) — 교훈 및 엔지니어링 회고 (`LESSONS_LEARNED.md`)
 
-> 문서 버전: `0.6.0` (`[Unreleased]` Turn 7·8 감사 보완 반영) | 기준 문서: `spec.md`, `DESIGN_DECISIONS.md`, `CHANGELOG.md`
+> 문서 버전: `0.7.0` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 7·8 감사 보완 반영) | 기준 문서: `spec.md`, `DESIGN_DECISIONS.md`, `CHANGELOG.md`
 
-본 문서는 Phase 1~4 개발, Turn 1~8 독립 감사(`docs/audit/audit_report_1.md`~`audit_report_8.md`), Windows PyInstaller 패키징(`c799600`), `v0.5.0` 유기적 연결성·완성도 업그레이드(M1~M5 + E2E + Final F22), 그리고 `v0.6.0` 그래픽·물리 표현 업그레이드(G1~G5 + E2E `gfx-phys-v1` + Final `F18`) 및 Turn 4~8 감사 보완 과정에서 실제로 발견·해결한 핵심 엔지니어링 교훈을 정리합니다.
+본 문서는 Phase 1~4 개발, Turn 1~8 독립 감사(`docs/audit/audit_report_1.md`~`audit_report_8.md`), Windows PyInstaller 패키징(`c799600`), `v0.5.0` 유기적 연결성·완성도 업그레이드(M1~M5 + E2E + Final F22), `v0.6.0` 그래픽·물리 표현 업그레이드(G1~G5 + E2E `gfx-phys-v1` + Final `F18`), 그리고 `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드(S1~S4 + E2E + Final `F16`) 및 Turn 4~8 감사 보완 과정에서 실제로 발견·해결한 핵심 엔지니어링 교훈을 정리합니다.
 
 ---
 
@@ -16,7 +16,7 @@
 ## 2. 대형 도메인 모듈 분해와 비순환 DAG
 - **문제**: `game/simulation.py`가 `1,761` LOC까지 비대해지며 농사·방어·탈것·보스·유적·직렬화가 한 파일에 강결합되어 변경 영향 범위 추적이 어려웠습니다.
 - **교훈**:
-  - 도메인 경계(`persistence.py`, `landmarks.py`, `lifestyle.py`, `defense.py`, `transport.py`, `bosses.py`, `milestones.py`)로 순수 함수/헬퍼를 분리하고, `if TYPE_CHECKING:` 타입 참조로 순환 import 없는 DAG를 유지했습니다(`v0.5.0` 기준 `simulation.py` `1,761 → 888` LOC, `-49.6%`; 이후 G2 운동학/`PhysicsCue`, F18 Tier 5 강화 및 Turn 4~8 보완 후 `1,482` LOC로 여전히 비순환 DAG 유지).
+  - 도메인 경계(`persistence.py`, `landmarks.py`, `lifestyle.py`, `defense.py`, `transport.py`, `bosses.py`, `milestones.py`, `economy.py`, `settlements_runtime.py` — 총 9개 서브모듈)로 순수 함수/헬퍼를 분리하고, `if TYPE_CHECKING:` 타입 참조로 순환 import 없는 DAG를 유지했습니다(`v0.5.0` 기준 `simulation.py` `1,761 → 888` LOC, `-49.6%`; 이후 G2 운동학/`PhysicsCue`, Turn 4~8 보완 및 `v0.7.0` 거점·경제·안전지대·Final `F16` 강화 후 `1,660` LOC로 여전히 비순환 DAG 유지).
   - UI/렌더러가 내부 상태를 직접 뒤지지 않도록 `UpgradeInfo`, `InteractPrompt`, `BossStatus`, `MilestoneStatus` 등 읽기 전용 프레젠테이션 쿼리 헬퍼를 계약화하면 헤드리스 테스트와 UI 연동이 모두 단순해집니다.
 
 ## 3. 경계 조건 · 부동소수점 · Python `bool` 함정
@@ -84,3 +84,19 @@
   - 신규 `render/{shaders,mesh_builders,vfx}.py`는 최상위 엔진 import를 두지 않고 지연 import로 격리하며, `app.py`와 `hud.py`는 이 모듈들을 직접 import하지 않습니다(`hud.py`는 순수 PIL인 `atlas.build_vignette_image`만 import). 모든 신규 필드·메서드는 `getattr(..., default)`/`callable(...)`로 방어합니다.
   - 플레이어 이동은 목표 속도 비례 지수 감쇠 + 해제 시 표면 마찰 감속(`SURFACE_MATERIALS`) 모델을 사용해 첫 틱 `2.0x` 버프 비율과 자연스러운 제동감을 동시에 만족합니다.
   - `world/physics.py:WATER_WAVE_PARAMS`를 CPU `sample_water_wave()`와 GPU 수면 셰이더의 단일 진실 원천으로 공유하고, 3D 파편은 `world.is_solid` 스윕 충돌과 정착 후 재낙하 검사로 지형 정합성을 유지합니다.
+
+## 10. 절차적 거점·도로·다리·경제·안전지대 설계 교훈 (`v0.7.0`)
+- **원시 지형 불변성과 오버레이 계층 분리 (Option A)**:
+  - `WorldGenerator.sample_column()`을 직접 평탄화하면 시드 기반 기존 테스트·유적·스폰 불변식이 연쇄 파손됩니다.
+  - 스폰 보호 구역(`x ∈ [-12, 18], z ∈ [-5, 17]`)을 명시적으로 비우고 4-레이어 `ChunkOverlay`(정지·복셀·표면 캐시·수관 억제)를 `generate_chunk_data()` 마지막에 적용하면 `world_delta` 비대화 없이 기존 시드 호환과 사실적 거점·도로·다리를 동시에 달성할 수 있습니다.
+- **지형-물리-수송 교차 검증**:
+  - 다리 높이만 올리면 경사로에 1블록 초과 단차가 생기고, 낮추면 나룻배 통항(`y=15, 16`)이 막히며, 교각이 강바닥에 접지되지 않거나 `is_road_step`이 건물 벽에 오탐되면 플레이어가 벽을 타고 오르는 결함이 발생합니다. 실제 `move_and_collide_detailed()`와 `transport._has_rowboat_clearance()`를 멀티 시드(30~96시드) 청크 생성 위에서 직접 교차 검증해야 합니다.
+- **정확 유리수(`Fraction`) 제로-차익거래 & 14점 안전지대 봉쇄**:
+  - 경제 시스템은 부동소수점 근사 대신 `fractions.Fraction` 벨만-포드 검증으로 모든 79아이템·57레시피·21블록 보너스 드랍 조합의 차익거래 부재를 수학적으로 증명해야 합니다.
+  - 안전지대는 스폰만 막으면 투사체 터널링·사전 몹 피격·여관 아침 스킵 습격 무임승차·보스 세이브 복원 우회가 생기므로 14개 경로 전수 매트릭스 테스트가 필수적입니다.
+- **스텁 격리·광원 풀 통합·HUD/미니맵 경계 보존**:
+  - 3D 거점 시설과 NPC를 추가할 때도 `world_renderer.settlement_nodes`/`entity_renderer.npc_nodes`를 기존 계약 구조체(`struct_nodes`/`crop_nodes`/`grave_nodes`)와 엄격히 분리하고 6슬롯 `PointLight` 풀을 결정론적 점수로 통합했습니다.
+  - `hud.py` 신규 모달(`show_shop`/`show_portal`/`show_inn`)은 `show_waypoint` 이후·`update_hud` 이전에 배치해 기존 소스 분할·Z-순서·Pause 8버튼 계약을 보존하고, 미니맵 외곽 방향 핍은 종류별 최인접 1개씩만 그려 `seed=42` 기존 픽셀 단언(`(3, 0)` `water_sample`) 충돌을 예방했습니다.
+- **Final `F16` Tier 5 화이트박스 적대적 검증 교훈**:
+  - **스텁이 가리는 실엔진 Ursina 8.3 계약**: 스텁 `Button`이 `on_click=None`을 묵묵히 허용하면 `show_inventory`·`show_title`·`show_paused`·`show_dead`의 실제 Ursina 8.3 `TypeError`가 단위 테스트에서 가려집니다. 모든 nullable `on_click`에 `_click_kw()`를 일관 적용하고 `_StrictUrsina8Button`으로 회귀를 고정해야 합니다.
+  - **Python 3.11+ `4,300`자리 정수 제한 · `±1e308` 뺄셈 오버플로 · Panda3D float32 `TransformState`**: `10**5000` 정수는 `str()`/`f"{v:,}"` 단계에서 `ValueError`, `10**400` XP는 `int / int` 나눗셈에서 `OverflowError`, 양극단 `±1e308` 뺄셈은 `inf`, `1e308` 3D 좌표는 Panda3D C++ float32 `TransformState` `AssertionError`를 유발합니다. HUD 정수/골드/XP 상한 클램프, 미니맵 델타 유한 검사, 렌더러 `[-1e6, 1e6]` 좌표 클램프, 영속성-런타임 단일 `1e7` 상한 일치로 전 경계를 닫아야 합니다.

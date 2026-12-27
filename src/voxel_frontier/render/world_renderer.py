@@ -14,7 +14,7 @@ from panda3d.core import Filename
 from ursina import AmbientLight, DirectionalLight, Entity, Mesh, PointLight, Texture, Vec3 as UVec3, color, destroy, scene, window
 
 from voxel_frontier.core.math_utils import floor_div_mod
-from voxel_frontier.core.types import BiomeId, CHUNK_SIZE, StructureInstance
+from voxel_frontier.core.types import BiomeId, CHUNK_SIZE, SEA_LEVEL, StructureInstance
 from voxel_frontier.data.catalog import BIOMES, STRUCTURES
 from voxel_frontier.game.day_night import compute_ambient_rgb
 from voxel_frontier.game.entities import GravestoneEntity
@@ -68,6 +68,20 @@ _BOSS_TINTS: dict[str, tuple[float, float, float]] = {
 _FLAME_STRUCTURES = ("campfire", "torch", "furnace", "cooking_pot")
 _PULSE_STRUCTURES = ("forest_pedestal", "mountain_pedestal", "crystal_pedestal", "waypoint_obelisk")
 
+_SETTLEMENT_ACTIVATE_DIST = 72.0
+_SETTLEMENT_EVICT_DIST = 88.0
+_STATIC_SETTLEMENT_KINDS = frozenset({"workbench", "alchemy_bench", "signpost"})
+# (cutoff_dist, sort_penalty, y_offset, z_offset_from_center, radius, rgb, intensity, freq, amp)
+_SETTLEMENT_LIGHT_SPECS: dict[
+    str,
+    tuple[float, float, float, float, float, tuple[float, float, float], float, float, float],
+] = {
+    "portal": (24.0, 0.0, 1.70, -1.0, 13.0, (0.26, 0.84, 1.00), 1.50, 3.0, 0.10),
+    "inn": (24.0, 0.0, 2.05, 0.0, 12.5, (1.00, 0.74, 0.34), 1.50, 7.5, 0.10),
+    "shop": (24.0, 0.2, 2.15, 0.0, 11.5, (1.00, 0.84, 0.44), 1.40, 6.0, 0.08),
+    "boundary_post": (13.5, 3.5, 1.80, 0.0, 8.5, (0.30, 0.88, 0.66), 1.10, 2.5, 0.08),
+}
+
 
 def _lerp(a: float, b: float, t: float) -> float:
     return a + (b - a) * t
@@ -95,6 +109,11 @@ def _safe_finite(v: object, fallback: float) -> float:
     if not math.isfinite(fv):
         return fallback
     return fv
+
+
+def _clamp_world_coord(v: object, fallback: float = 0.0, limit: float = 1e6) -> float:
+    """Panda3D float32 TransformState 오버플로를 막기 위해 좌표를 [-limit, limit]로 제한한다."""
+    return max(-limit, min(limit, _safe_finite(v, fallback)))
 
 
 def _safe_set_transparency(ent: Any, enabled: bool = True) -> None:
@@ -223,11 +242,14 @@ class VoxelWorldRenderer:
         self.struct_nodes: dict[str, tuple[Entity, tuple[str, int, int, int, int, bool, bool]]] = {}
         self.crop_nodes: dict[tuple[int, int, int], tuple[Entity, int, bool]] = {}
         self.grave_nodes: dict[str, Entity] = {}
+        self.settlement_nodes: dict[str, Entity] = {}
 
-        # 프레임별 경량 애니메이션 핸들 (구조물/작물/묘비 재생성 없이 동적 표현 유지)
+        # 프레임별 경량 애니메이션 핸들 (구조물/작물/묘비/거점 재생성 없이 동적 표현 유지)
         self._struct_anim: dict[str, dict[str, Any]] = {}
         self._crop_stalks: dict[tuple[int, int, int], list[tuple[Entity, int]]] = {}
         self._grave_anim: dict[str, dict[str, Any]] = {}
+        self._settlement_anim: dict[str, dict[str, Any]] = {}
+        self._settlement_plan_seed: int | None = None
         self._door_angles: dict[str, float] = {}
         self._turret_yaws: dict[str, float] = {}
         self._last_play_t: float | None = None
@@ -434,11 +456,18 @@ class VoxelWorldRenderer:
             for ent in grave_nodes.values():
                 destroy(ent)
             grave_nodes.clear()
+        settlement_nodes = getattr(self, "settlement_nodes", None)
+        if isinstance(settlement_nodes, dict):
+            for ent in settlement_nodes.values():
+                if ent is not None:
+                    destroy(ent)
+            settlement_nodes.clear()
 
-        for attr in ("_struct_anim", "_crop_stalks", "_grave_anim", "_door_angles", "_turret_yaws"):
+        for attr in ("_struct_anim", "_crop_stalks", "_grave_anim", "_settlement_anim", "_door_angles", "_turret_yaws"):
             d = getattr(self, attr, None)
             if isinstance(d, dict):
                 d.clear()
+        self._settlement_plan_seed = None
         self._last_play_t = None
         self._last_biome = BiomeId.MEADOW_RIVER
         self._last_intensity = 1.0
@@ -604,10 +633,11 @@ class VoxelWorldRenderer:
         for coord in pending[:budget]:
             self.rebuild_chunk_now(sim, coord)
 
-        # 4) 구조물·작물 및 묘비 동기화
+        # 4) 구조물·작물·묘비 및 거점 3D 시설 동기화
         self._sync_structures(getattr(sim, "structures", None) or {})
         self._sync_crops(getattr(sim, "crops", None) or {}, sim=sim)
         self._sync_gravestones(getattr(sim, "gravestones", None) or ())
+        self._sync_settlements(sim, px, pz)
 
         # 5) 낮/밤/바이옴/레이드/보스 하늘·광원 및 셰이더 유니폼 갱신
         self._sync_lighting(sim)
@@ -989,7 +1019,11 @@ class VoxelWorldRenderer:
                 grave_list = tuple(gravestones)
             except TypeError:
                 grave_list = ()
-        active = {g.stone_id for g in grave_list}
+        active = {
+            gid
+            for g in grave_list
+            if isinstance((gid := getattr(g, "stone_id", None)), str) and gid and getattr(g, "pos", None) is not None
+        }
         grave_anim = getattr(self, "_grave_anim", None)
         for gid in list(self.grave_nodes.keys()):
             if gid not in active:
@@ -997,10 +1031,14 @@ class VoxelWorldRenderer:
                 if isinstance(grave_anim, dict):
                     grave_anim.pop(gid, None)
         for g in grave_list:
-            if g.stone_id not in self.grave_nodes:
-                gx = _safe_finite(g.pos.x, 0.0)
-                gy = _safe_finite(g.pos.y, 0.0)
-                gz = _safe_finite(g.pos.z, 0.0)
+            gid = getattr(g, "stone_id", None)
+            gpos = getattr(g, "pos", None)
+            if not isinstance(gid, str) or not gid or gpos is None:
+                continue
+            if gid not in self.grave_nodes:
+                gx = _clamp_world_coord(getattr(gpos, "x", 0.0), 0.0)
+                gy = _clamp_world_coord(getattr(gpos, "y", 0.0), 0.0)
+                gz = _clamp_world_coord(getattr(gpos, "z", 0.0), 0.0)
                 root = Entity(parent=self.root, position=(gx, gy, gz))
                 self._attach_contact_shadow(root, 0.96, 0.72, alpha=86)
                 Entity(parent=root, model="cube", color=color.hex("#64748B"), scale=(0.56, 0.88, 0.22), position=(0.0, 0.44, 0.0))
@@ -1040,6 +1078,518 @@ class VoxelWorldRenderer:
                         "phase": gx * 1.13 + gz * 1.71,
                     }
 
+    def _sample_ward_ring_y(self, world: Any, wx: float, wz: float, fallback_base_y: float) -> float:
+        """안전지대 결계 링 정점의 지면 높이를 읽기 전용으로 조회한다(청크 변이 없음)."""
+        ix = math.floor(wx)
+        iz = math.floor(wz)
+        get_cached = getattr(world, "get_cached_column", None)
+        if callable(get_cached):
+            try:
+                col = get_cached(ix, iz)
+            except Exception:  # noqa: BLE001
+                col = None
+            if isinstance(col, tuple) and len(col) >= 3:
+                h_val = _safe_finite(col[1], fallback_base_y)
+                is_water = bool(col[2])
+                return (float(SEA_LEVEL) + 0.94) if is_water else (h_val + 1.06)
+        gen = getattr(world, "generator", None)
+        sample_col = getattr(gen, "sample_column", None) if gen is not None else None
+        if callable(sample_col):
+            try:
+                col = sample_col(ix, iz)
+            except Exception:  # noqa: BLE001
+                col = None
+            if isinstance(col, tuple) and len(col) >= 2:
+                h_val = _safe_finite(col[1], fallback_base_y)
+                return (float(SEA_LEVEL) + 0.94) if h_val < float(SEA_LEVEL) else (h_val + 1.06)
+        return fallback_base_y + 1.06
+
+    def _build_ward_ring(self, world: Any, rec: Any, ring_key: str) -> Entity:
+        """거점 안전지대 경계를 따라 지형에 밀착하는 저알파 가산 결계 링 1개를 생성한다."""
+        cx = _clamp_world_coord(getattr(rec, "center_x", 0.0), 0.0)
+        cz = _clamp_world_coord(getattr(rec, "center_z", 0.0), 0.0)
+        base_y = _clamp_world_coord(getattr(rec, "base_y", 16.0), 16.0)
+        safe_r = max(2.0, min(64.0, _safe_finite(getattr(rec, "safe_radius", 10.0), 10.0)))
+        root_y = _clamp_world_coord(base_y + 1.0, 17.0)
+        root = Entity(
+            parent=self.root,
+            name=f"settlement_{ring_key}",
+            position=(cx + 0.5, root_y, cz + 0.5),
+            scale=(1.0, 1.0, 1.0),
+        )
+
+        segments = 32
+        r_in = max(1.0, safe_r - 0.16)
+        r_out = safe_r + 0.16
+        verts: list[tuple[float, float, float]] = []
+        norms: list[tuple[float, float, float]] = []
+        uvs: list[tuple[float, float]] = []
+        cols: list[tuple[float, float, float, float]] = []
+        tris: list[tuple[int, int, int]] = []
+
+        for i in range(segments):
+            theta = (i / float(segments)) * math.tau
+            ct = math.cos(theta)
+            st = math.sin(theta)
+            u = i / float(segments)
+            wx_mid = cx + 0.5 + safe_r * ct
+            wz_mid = cz + 0.5 + safe_r * st
+            wy = self._sample_ward_ring_y(world, wx_mid, wz_mid, base_y)
+            ly = max(-12.0, min(16.0, wy - root_y))
+            verts.append((r_in * ct, ly, r_in * st))
+            verts.append((r_out * ct, ly, r_out * st))
+            norms.append((0.0, 1.0, 0.0))
+            norms.append((0.0, 1.0, 0.0))
+            uvs.append((u, 0.0))
+            uvs.append((u, 1.0))
+            cols.append((1.0, 1.0, 1.0, 0.35))
+            cols.append((1.0, 1.0, 1.0, 1.0))
+
+        for i in range(segments):
+            nxt = (i + 1) % segments
+            in0 = i * 2
+            out0 = in0 + 1
+            in1 = nxt * 2
+            out1 = in1 + 1
+            tris.append((in0, out0, out1))
+            tris.append((in0, out1, in1))
+
+        ring_mesh: Any = None
+        try:
+            candidate = Mesh(
+                vertices=verts,
+                triangles=tris,
+                normals=norms,
+                uvs=uvs,
+                colors=cols,
+                mode="triangle",
+            )
+            if candidate is not None and not isinstance(candidate, dict):
+                ring_mesh = candidate
+        except Exception:  # noqa: BLE001
+            ring_mesh = None
+
+        ring_col = color.rgba32(52, 211, 153, 44)
+        if ring_mesh is not None:
+            ring = Entity(
+                parent=root,
+                model=ring_mesh,
+                color=ring_col,
+                position=(0.0, 0.0, 0.0),
+                scale=(1.0, 1.0, 1.0),
+                unlit=True,
+                double_sided=True,
+            )
+        else:
+            ring = Entity(
+                parent=root,
+                model="cube",
+                color=ring_col,
+                position=(0.0, 0.06, 0.0),
+                scale=(safe_r * 2.0, 0.06, safe_r * 2.0),
+                unlit=True,
+                double_sided=True,
+            )
+        _safe_set_transparency(ring, True)
+        apply_additive_blend(ring)
+        apply_depth_write(ring, False)
+
+        settlement_anim = getattr(self, "_settlement_anim", None)
+        if isinstance(settlement_anim, dict):
+            settlement_anim[ring_key] = {
+                "kind": "ward_ring",
+                "ring": ring,
+                "phase": cx * 0.31 + cz * 0.47,
+            }
+        return root
+
+    def _build_settlement_fixture(self, fac: Any) -> Entity:
+        """거점 시설(포탈·상점·여관·공용 제작대·경계 기둥·이정표)의 3D 소품 엔티티를 생성한다."""
+        coords = _safe_struct_coords(fac)
+        fx, fy, fz = coords if coords is not None else (0.0, 0.0, 0.0)
+        yaw = _safe_finite(getattr(fac, "yaw", 0.0), 0.0)
+        if abs(yaw) > 360.0:
+            yaw = math.fmod(yaw, 360.0)
+        raw_fid = getattr(fac, "facility_id", None)
+        fid = (raw_fid if type(raw_fid) is str else str.__str__(raw_fid)) if isinstance(raw_fid, str) and raw_fid else "facility"
+        raw_kind = getattr(fac, "kind", "signpost")
+        kind = raw_kind if isinstance(raw_kind, str) else "signpost"
+        phase = fx * 1.37 + fz * 1.91 + fy * 0.67
+        settlement_anim = getattr(self, "_settlement_anim", None)
+
+        root = Entity(
+            parent=self.root,
+            name=f"settlement_{fid}",
+            position=(fx + 0.5, fy, fz + 0.5),
+            scale=(1.0, 1.0, 1.0),
+            rotation_y=yaw,
+        )
+
+        if kind == "portal":
+            # S1 복셀 포탈 아치는 z = cz - 2 (로컬 z = -1.0)에 배치되므로 아치 내부에 소용돌이와 룬 장식을 정렬한다
+            self._attach_contact_shadow(root, 2.50, 1.65, alpha=78)
+            pad = Entity(
+                parent=root,
+                model="quad",
+                rotation_x=90.0,
+                position=(0.0, 0.032, -0.55),
+                scale=(2.48, 1.56, 1.0),
+                color=color.rgba32(56, 224, 240, 68),
+                unlit=True,
+                double_sided=True,
+            )
+            _safe_set_transparency(pad, True)
+            apply_additive_blend(pad)
+            apply_depth_write(pad, False)
+
+            # 아치 내부 룬 발광 트림 (석재 기둥 ±1.5 안쪽, z-파이팅 방지)
+            Entity(parent=root, model="cube", color=color.hex("#38E0F0"), scale=(0.06, 2.86, 0.22), position=(-1.42, 1.48, -1.0), unlit=True)
+            Entity(parent=root, model="cube", color=color.hex("#38E0F0"), scale=(0.06, 2.86, 0.22), position=(1.42, 1.48, -1.0), unlit=True)
+            Entity(parent=root, model="cube", color=color.hex("#C084FC"), scale=(2.82, 0.06, 0.22), position=(0.0, 2.93, -1.0), unlit=True)
+
+            # 외곽 반투명 청록 소용돌이 막 + 내부 보라빛 비전 코어
+            outer = Entity(
+                parent=root,
+                model="cube",
+                color=color.rgba32(56, 224, 240, 110),
+                scale=(2.68, 2.74, 0.14),
+                position=(0.0, 1.48, -1.0),
+                unlit=True,
+                double_sided=True,
+            )
+            _safe_set_transparency(outer, True)
+            apply_additive_blend(outer)
+            apply_depth_write(outer, False)
+
+            inner = Entity(
+                parent=root,
+                model="cube",
+                color=color.rgba32(168, 85, 247, 92),
+                scale=(1.88, 2.06, 0.22),
+                position=(0.0, 1.48, -1.0),
+                unlit=True,
+                double_sided=True,
+            )
+            _safe_set_transparency(inner, True)
+            apply_additive_blend(inner)
+            apply_depth_write(inner, False)
+
+            # 중앙 부유 회전 수정 다이아몬드 + 상단 수정 키스톤 오라
+            diamond = Entity(
+                parent=root,
+                model="cube",
+                color=color.hex("#67E8F9"),
+                scale=(0.36, 0.54, 0.36),
+                position=(0.0, 1.52, -1.0),
+                rotation_y=45.0,
+                unlit=True,
+            )
+            keystone = Entity(
+                parent=root,
+                model="cube",
+                color=color.rgba32(56, 224, 240, 56),
+                scale=(1.14, 1.14, 1.14),
+                position=(0.0, 3.50, -1.0),
+                unlit=True,
+                double_sided=True,
+            )
+            _safe_set_transparency(keystone, True)
+            apply_additive_blend(keystone)
+            apply_depth_write(keystone, False)
+
+            if isinstance(settlement_anim, dict):
+                settlement_anim[fid] = {
+                    "kind": "portal",
+                    "phase": phase,
+                    "outer": outer,
+                    "inner": inner,
+                    "diamond": diamond,
+                    "keystone": keystone,
+                    "pad": pad,
+                }
+
+        elif kind == "shop":
+            # 상점 파빌리온 기둥(±3.0)·상인 NPC(+1.0, +1.0)과 간섭 없는 2.6×1.0m 목재 가판대
+            self._attach_contact_shadow(root, 2.55, 1.15, alpha=86)
+            Entity(parent=root, model="cube", color=color.hex("#92400E"), scale=(2.30, 0.78, 0.76), position=(0.0, 0.39, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#B47B44"), scale=(2.46, 0.12, 0.88), position=(0.0, 0.82, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#78350F"), scale=(0.12, 2.24, 0.12), position=(-1.14, 1.12, 0.34))
+            Entity(parent=root, model="cube", color=color.hex("#78350F"), scale=(0.12, 2.24, 0.12), position=(1.14, 1.12, 0.34))
+            # 진홍·크림 줄무늬 차양 캐노피
+            for idx in range(5):
+                stripe_x = -0.96 + idx * 0.48
+                stripe_col = color.hex("#DC2626") if idx % 2 == 0 else color.hex("#FEF3C7")
+                Entity(
+                    parent=root,
+                    model="cube",
+                    color=stripe_col,
+                    scale=(0.48, 0.10, 1.04),
+                    position=(stripe_x, 2.26, 0.04),
+                    rotation_x=10.0,
+                )
+            # 진열 상품 (포션 병 2종·금괴·빵)
+            Entity(parent=root, model="cube", color=color.hex("#38E0F0"), scale=(0.16, 0.24, 0.16), position=(-0.72, 1.00, 0.10), unlit=True)
+            Entity(parent=root, model="cube", color=color.hex("#F43F5E"), scale=(0.16, 0.22, 0.16), position=(-0.44, 0.99, -0.06), unlit=True)
+            Entity(parent=root, model="cube", color=color.hex("#FACC15"), scale=(0.28, 0.12, 0.16), position=(0.12, 0.94, 0.06))
+            Entity(parent=root, model="cube", color=color.hex("#D97706"), scale=(0.34, 0.16, 0.22), position=(0.66, 0.96, 0.02))
+            # 매달린 황금 동전 간판 + 따뜻한 등불 (부드러운 진자 흔들림)
+            lantern_pivot = Entity(parent=root, position=(0.96, 2.12, 0.36))
+            Entity(parent=lantern_pivot, model="cube", color=color.hex("#475569"), scale=(0.05, 0.26, 0.05), position=(0.0, -0.13, 0.0))
+            Entity(parent=lantern_pivot, model="cube", color=color.hex("#FACC15"), scale=(0.30, 0.30, 0.07), position=(-0.22, -0.26, 0.0), unlit=True)
+            Entity(parent=lantern_pivot, model="cube", color=color.hex("#FBBF24"), scale=(0.20, 0.24, 0.20), position=(0.0, -0.34, 0.0), unlit=True)
+            halo = Entity(
+                parent=lantern_pivot,
+                model="cube",
+                color=color.rgba32(251, 191, 36, 84),
+                scale=(0.42, 0.42, 0.42),
+                position=(0.0, -0.34, 0.0),
+                unlit=True,
+                double_sided=True,
+            )
+            _safe_set_transparency(halo, True)
+            apply_additive_blend(halo)
+            apply_depth_write(halo, False)
+            if isinstance(settlement_anim, dict):
+                settlement_anim[fid] = {
+                    "kind": "lantern",
+                    "phase": phase,
+                    "pivot": lantern_pivot,
+                    "halo": halo,
+                }
+
+        elif kind == "inn":
+            # 도시·마을·길가 여관 공통 컴팩트 간판 기둥 + 흔들리는 호박빛 등불 + 출입구 온기 패드
+            self._attach_contact_shadow(root, 1.15, 0.90, alpha=84)
+            Entity(parent=root, model="cube", color=color.hex("#78350F"), scale=(0.20, 2.38, 0.20), position=(-0.42, 1.19, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#92400E"), scale=(1.18, 0.14, 0.14), position=(0.12, 2.18, 0.0))
+            # 화로 문장 간판판
+            Entity(parent=root, model="cube", color=color.hex("#9F1239"), scale=(0.64, 0.44, 0.08), position=(0.06, 1.82, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#FEF3C7"), scale=(0.54, 0.34, 0.10), position=(0.06, 1.82, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#FBBF24"), scale=(0.22, 0.22, 0.12), position=(0.06, 1.82, 0.0), unlit=True)
+            # 흔들리는 등불 피벗
+            lantern_pivot = Entity(parent=root, position=(0.58, 2.10, 0.0))
+            Entity(parent=lantern_pivot, model="cube", color=color.hex("#475569"), scale=(0.05, 0.24, 0.05), position=(0.0, -0.12, 0.0))
+            Entity(parent=lantern_pivot, model="cube", color=color.hex("#334155"), scale=(0.26, 0.07, 0.26), position=(0.0, -0.24, 0.0))
+            Entity(parent=lantern_pivot, model="cube", color=color.hex("#FBBF24"), scale=(0.22, 0.28, 0.22), position=(0.0, -0.40, 0.0), unlit=True)
+            halo = Entity(
+                parent=lantern_pivot,
+                model="cube",
+                color=color.rgba32(251, 146, 60, 96),
+                scale=(0.48, 0.48, 0.48),
+                position=(0.0, -0.40, 0.0),
+                unlit=True,
+                double_sided=True,
+            )
+            _safe_set_transparency(halo, True)
+            apply_additive_blend(halo)
+            apply_depth_write(halo, False)
+
+            glow_pad = Entity(
+                parent=root,
+                model="quad",
+                rotation_x=90.0,
+                position=(0.0, 0.03, 0.12),
+                scale=(1.40, 0.90, 1.0),
+                color=color.rgba32(251, 191, 36, 48),
+                unlit=True,
+                double_sided=True,
+            )
+            _safe_set_transparency(glow_pad, True)
+            apply_additive_blend(glow_pad)
+            apply_depth_write(glow_pad, False)
+
+            if isinstance(settlement_anim, dict):
+                settlement_anim[fid] = {
+                    "kind": "lantern",
+                    "phase": phase,
+                    "pivot": lantern_pivot,
+                    "halo": halo,
+                }
+
+        elif kind == "workbench":
+            self._attach_contact_shadow(root, 1.18, 1.06, alpha=92)
+            Entity(parent=root, model="cube", color=color.hex("#B47B44"), scale=(0.94, 0.30, 0.84), position=(0.0, 0.72, 0.0))
+            for lx, lz in ((-0.34, -0.30), (0.34, -0.30), (-0.34, 0.30), (0.34, 0.30)):
+                Entity(parent=root, model="cube", color=color.hex("#7A4F2B"), scale=(0.16, 0.62, 0.16), position=(lx, 0.31, lz))
+            Entity(parent=root, model="cube", color=color.hex("#9CA3AF"), scale=(0.24, 0.08, 0.24), position=(0.2, 0.90, 0.1))
+
+        elif kind == "furnace":
+            self._attach_contact_shadow(root, 1.22, 1.22, alpha=96)
+            Entity(parent=root, model="cube", color=color.hex("#6B7280"), scale=(0.94, 0.94, 0.94), position=(0.0, 0.47, 0.0))
+            hearth = Entity(parent=root, model="cube", color=color.hex("#F97316"), scale=(0.44, 0.34, 0.12), position=(0.0, 0.32, 0.44), unlit=True)
+            ember = Entity(parent=root, model="cube", color=color.hex("#FDE047"), scale=(0.26, 0.16, 0.14), position=(0.0, 0.28, 0.45), unlit=True)
+            if isinstance(settlement_anim, dict):
+                settlement_anim[fid] = {"kind": "furnace", "phase": phase, "hearth": hearth, "ember": ember}
+
+        elif kind == "cooking_pot":
+            self._attach_contact_shadow(root, 1.06, 1.06, alpha=90)
+            Entity(parent=root, model="cube", color=color.hex("#374151"), scale=(0.76, 0.52, 0.76), position=(0.0, 0.46, 0.0))
+            broth = Entity(parent=root, model="cube", color=color.hex("#EA580C"), scale=(0.56, 0.14, 0.56), position=(0.0, 0.74, 0.0), unlit=True)
+            bubble = Entity(parent=root, model="cube", color=color.hex("#FDBA74"), scale=(0.12, 0.08, 0.12), position=(0.10, 0.83, -0.08), unlit=True)
+            fire_outer = Entity(parent=root, model="cube", color=color.hex("#F97316"), scale=(0.46, 0.18, 0.46), position=(0.0, 0.10, 0.0), unlit=True)
+            fire_inner = Entity(parent=root, model="cube", color=color.hex("#FDE047"), scale=(0.24, 0.14, 0.24), position=(0.0, 0.12, 0.0), unlit=True)
+            if isinstance(settlement_anim, dict):
+                settlement_anim[fid] = {
+                    "kind": "cooking_pot",
+                    "phase": phase,
+                    "flames": (fire_outer, fire_inner),
+                    "broth": broth,
+                    "bubble": bubble,
+                }
+
+        elif kind == "alchemy_bench":
+            self._attach_contact_shadow(root, 1.16, 1.02, alpha=90)
+            Entity(parent=root, model="cube", color=color.hex("#6D28D9"), scale=(0.92, 0.28, 0.78), position=(0.0, 0.68, 0.0))
+            for lx, lz in ((-0.32, -0.26), (0.32, -0.26), (-0.32, 0.26), (0.32, 0.26)):
+                Entity(parent=root, model="cube", color=color.hex("#4C1D95"), scale=(0.14, 0.58, 0.14), position=(lx, 0.29, lz))
+            Entity(parent=root, model="cube", color=color.hex("#38E0F0"), scale=(0.18, 0.28, 0.18), position=(-0.2, 0.94, 0.05), unlit=True)
+            Entity(parent=root, model="cube", color=color.hex("#F43F5E"), scale=(0.18, 0.24, 0.18), position=(0.2, 0.92, -0.05), unlit=True)
+
+        elif kind == "boundary_post":
+            # 성벽·울타리·언덕 경계와 간섭 없는 슬림 석재·황금 성역 등불 기둥 (scale_xz <= 0.62)
+            self._attach_contact_shadow(root, 0.76, 0.76, alpha=80)
+            Entity(parent=root, model="cube", color=color.hex("#475569"), scale=(0.56, 0.24, 0.56), position=(0.0, 0.12, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#64748B"), scale=(0.30, 1.24, 0.30), position=(0.0, 0.84, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#EAB308"), scale=(0.38, 0.10, 0.38), position=(0.0, 1.48, 0.0))
+            crystal = Entity(
+                parent=root,
+                model="cube",
+                color=color.hex("#4ADE80"),
+                scale=(0.26, 0.32, 0.26),
+                position=(0.0, 1.74, 0.0),
+                rotation_y=45.0,
+                unlit=True,
+            )
+            Entity(parent=root, model="cube", color=color.hex("#334155"), scale=(0.36, 0.08, 0.36), position=(0.0, 1.96, 0.0))
+            aura = Entity(
+                parent=root,
+                model="cube",
+                color=color.rgba32(56, 189, 248, 78),
+                scale=(0.48, 0.48, 0.48),
+                position=(0.0, 1.74, 0.0),
+                unlit=True,
+                double_sided=True,
+            )
+            _safe_set_transparency(aura, True)
+            apply_additive_blend(aura)
+            apply_depth_write(aura, False)
+            if isinstance(settlement_anim, dict):
+                settlement_anim[fid] = {
+                    "kind": "boundary_post",
+                    "phase": phase,
+                    "crystal": crystal,
+                    "aura": aura,
+                }
+
+        else:
+            # signpost (접근로 환영 이정표 포함)
+            self._attach_contact_shadow(root, 0.68, 0.68, alpha=76)
+            Entity(parent=root, model="cube", color=color.hex("#78350F"), scale=(0.18, 1.72, 0.18), position=(0.0, 0.86, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#92400E"), scale=(0.24, 0.10, 0.24), position=(0.0, 1.74, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#D97706"), scale=(0.78, 0.24, 0.08), position=(0.22, 1.46, 0.0), rotation_y=18.0)
+            Entity(parent=root, model="cube", color=color.hex("#B47B44"), scale=(0.68, 0.22, 0.08), position=(-0.18, 1.14, 0.0), rotation_y=-22.0)
+            Entity(parent=root, model="cube", color=color.hex("#64748B"), scale=(0.22, 0.08, 0.22), position=(0.0, 1.30, 0.0))
+
+        # 비애니메이션 정적 시설만 실엔진에서 flatten_strong 병합 (애니메이션 시설은 절대 병합 금지)
+        if kind in _STATIC_SETTLEMENT_KINDS:
+            clear_mn = getattr(root, "clear_model_nodes", None)
+            flatten_fn = getattr(root, "flatten_strong", None)
+            if callable(clear_mn) and callable(flatten_fn):
+                try:
+                    clear_mn()
+                    flatten_fn()
+                except Exception:  # noqa: BLE001
+                    pass
+        return root
+
+    def _sync_settlements(self, sim: SimulationEngine, px: float, pz: float) -> None:
+        """로드된 청크와 거리 히스테리시스 범위 내의 거점 3D 시설 및 안전지대 결계 링을 동기화한다."""
+        settlement_nodes = getattr(self, "settlement_nodes", None)
+        if not isinstance(settlement_nodes, dict) or getattr(self, "root", None) is None:
+            return
+        settlement_anim = getattr(self, "_settlement_anim", None)
+        world = getattr(sim, "world", None)
+        chunks = getattr(world, "chunks", None)
+        plan = getattr(world, "settlement_plan", None) if world is not None else None
+        raw_settlements = getattr(plan, "settlements", None) if plan is not None else None
+
+        # 시드가 바뀐 월드로 clear() 없이 전환된 경우 이전 거점 노드를 즉시 정리한다
+        raw_plan_seed = getattr(plan, "seed", None) if plan is not None else None
+        plan_seed = raw_plan_seed if (isinstance(raw_plan_seed, int) and not isinstance(raw_plan_seed, bool)) else None
+        prev_seed = getattr(self, "_settlement_plan_seed", None)
+        if plan_seed is not None and prev_seed is not None and plan_seed != prev_seed and settlement_nodes:
+            for ent in settlement_nodes.values():
+                if ent is not None:
+                    destroy(ent)
+            settlement_nodes.clear()
+            if isinstance(settlement_anim, dict):
+                settlement_anim.clear()
+        if plan_seed is not None:
+            self._settlement_plan_seed = plan_seed
+
+        active_keys: set[str] = set()
+        if isinstance(chunks, dict) and isinstance(raw_settlements, (list, tuple)):
+            for rec in raw_settlements:
+                if rec is None:
+                    continue
+                sid = getattr(rec, "settlement_id", None)
+                if not isinstance(sid, str) or not sid:
+                    continue
+                rcx = _safe_finite(getattr(rec, "center_x", None), math.nan)
+                rcz = _safe_finite(getattr(rec, "center_z", None), math.nan)
+                safe_r = _safe_finite(getattr(rec, "safe_radius", 10.0), 10.0)
+                if not (math.isfinite(rcx) and math.isfinite(rcz) and math.isfinite(safe_r)):
+                    continue
+                if max(abs(rcx), abs(rcz)) > 1e7:
+                    continue
+                sd = math.hypot(rcx + 0.5 - px, rcz + 0.5 - pz)
+                if not math.isfinite(sd) or sd > _SETTLEMENT_EVICT_DIST + max(0.0, safe_r):
+                    continue
+
+                facilities = getattr(rec, "facilities", None)
+                if isinstance(facilities, (list, tuple)):
+                    for fac in facilities:
+                        if fac is None:
+                            continue
+                        fid = getattr(fac, "facility_id", None)
+                        if not isinstance(fid, str) or not fid:
+                            continue
+                        coords = _safe_struct_coords(fac)
+                        if coords is None:
+                            continue
+                        fx, _fy, fz = coords
+                        fcx, _ = floor_div_mod(math.floor(fx), CHUNK_SIZE)
+                        fcz, _ = floor_div_mod(math.floor(fz), CHUNK_SIZE)
+                        if (fcx, fcz) not in chunks:
+                            continue
+                        fd = math.hypot(fx + 0.5 - px, fz + 0.5 - pz)
+                        if not math.isfinite(fd):
+                            continue
+                        max_d = _SETTLEMENT_EVICT_DIST if fid in settlement_nodes else _SETTLEMENT_ACTIVATE_DIST
+                        if fd > max_d:
+                            continue
+                        active_keys.add(fid)
+                        if fid not in settlement_nodes:
+                            settlement_nodes[fid] = self._build_settlement_fixture(fac)
+
+                ring_key = f"{sid}:ward_ring"
+                ccx, _ = floor_div_mod(math.floor(rcx), CHUNK_SIZE)
+                ccz, _ = floor_div_mod(math.floor(rcz), CHUNK_SIZE)
+                if (ccx, ccz) in chunks:
+                    max_sd = _SETTLEMENT_EVICT_DIST if ring_key in settlement_nodes else _SETTLEMENT_ACTIVATE_DIST
+                    if sd <= max_sd:
+                        active_keys.add(ring_key)
+                        if ring_key not in settlement_nodes:
+                            settlement_nodes[ring_key] = self._build_ward_ring(world, rec, ring_key)
+
+        for key in list(settlement_nodes.keys()):
+            if key not in active_keys:
+                ent = settlement_nodes.pop(key)
+                if ent is not None:
+                    destroy(ent)
+                if isinstance(settlement_anim, dict):
+                    settlement_anim.pop(key, None)
+
     def _sync_lighting(self, sim: SimulationEngine) -> None:
         """낮/밤 기본 조명에 바이옴·야간 레이드·보스(2페이즈 포함) 틴트, 개별 플리커 및 셰이더 유니폼을 적용한다."""
         tod = _safe_finite(sim.clock.time_of_day, 0.25) % 1.0
@@ -1054,7 +1604,8 @@ class VoxelWorldRenderer:
         )
 
         # 활성 바이옴 대기 틴트
-        p = sim.player.pos
+        player = getattr(sim, "player", None)
+        p = getattr(player, "pos", None)
         try:
             biome = sim.world.get_biome(math.floor(p.x), math.floor(p.z))
         except (AttributeError, TypeError, ValueError, OverflowError):
@@ -1074,10 +1625,10 @@ class VoxelWorldRenderer:
             sky = _blend_rgb(sky, raid_tint, 0.26)
             amb = _blend_rgb(amb, raid_tint, 0.22)
 
-        # 보스 활성 및 2페이즈 틴트 (비정상 초대형 좌표의 거리 계산 OverflowError 방어)
+        # 보스 활성 및 2페이즈 틴트 (비정상 초대형 좌표의 거리 계산 OverflowError 및 누락된 player 방어)
         try:
             boss = sim.active_boss()
-        except (TypeError, ValueError, OverflowError):
+        except (AttributeError, TypeError, ValueError, OverflowError):
             boss = None
         if boss is not None:
             boss_tint = _BOSS_TINTS.get(boss.enemy_id, (0.35, 0.18, 0.32))
@@ -1097,17 +1648,39 @@ class VoxelWorldRenderer:
         look_x = math.cos(sun_angle)
         look_y = -max(0.35, 1.4 * abs(math.sin(sun_angle * 0.5)) + 0.35)
         look_z = math.sin(sun_angle)
-        self.sun.look_at(UVec3(look_x, look_y, look_z))
-
+        sun = getattr(self, "sun", None)
         sun_mul = 0.25 + 0.75 * intensity
-        self.sun.color = color.rgb32(_clamp_byte(255.0 * sun_mul), _clamp_byte(244.0 * sun_mul), _clamp_byte(224.0 * sun_mul))
-        self.ambient.color = color.rgb32(_clamp_byte(amb[0] * 255.0), _clamp_byte(amb[1] * 255.0), _clamp_byte(amb[2] * 255.0))
+        if sun is not None:
+            sun.look_at(UVec3(look_x, look_y, look_z))
+            sun.color = color.rgb32(_clamp_byte(255.0 * sun_mul), _clamp_byte(244.0 * sun_mul), _clamp_byte(224.0 * sun_mul))
+        ambient = getattr(self, "ambient", None)
+        if ambient is not None:
+            ambient.color = color.rgb32(_clamp_byte(amb[0] * 255.0), _clamp_byte(amb[1] * 255.0), _clamp_byte(amb[2] * 255.0))
 
-        # 플레이어 근처 활성 광원 구조물 최대 6개 활성화 (미점화 모닥불 제외, 좌표 기반 위상 오프셋)
-        px = _safe_finite(p.x, 0.0)
-        py = _safe_finite(p.y, 10.0)
-        pz = _safe_finite(p.z, 0.0)
-        light_structs: list[tuple[float, StructureInstance]] = []
+        # 플레이어 근처 활성 광원 구조물 + 거점 등불 통합 최대 6개 활성화 (결정적 정렬, 스래싱 방지)
+        px = _safe_finite(getattr(p, "x", None), 0.0)
+        py = _safe_finite(getattr(p, "y", None), 10.0)
+        pz = _safe_finite(getattr(p, "z", None), 0.0)
+        # 9.5·7.5·6.0·3.0·2.5 모두 4π(2τ) 주기에 정확히 정렬되어 장시간/초대형 유한 값에서도 위상이 유지된다
+        play_sec_safe = _safe_finite(sim.play_seconds, 0.0)
+        play_t = play_sec_safe % (2.0 * math.tau)
+
+        # (sort_score, stable_id, lx, ly, lz, radius, rgb, intensity, fm, struct_or_none)
+        candidates: list[
+            tuple[
+                float,
+                str,
+                float,
+                float,
+                float,
+                float,
+                tuple[float, float, float],
+                float,
+                float,
+                StructureInstance | None,
+            ]
+        ] = []
+
         raw_structs = getattr(sim, "structures", None)
         struct_iter = raw_structs.values() if isinstance(raw_structs, dict) else ()
         for st in struct_iter:
@@ -1118,41 +1691,100 @@ class VoxelWorldRenderer:
                 coords = _safe_struct_coords(st)
                 if coords is None:
                     continue
-                sx, _sy, sz = coords
-                d = math.hypot(sx + 0.5 - px, sz + 0.5 - pz)
-                if d < 28.0:
-                    light_structs.append((d, st))
-        light_structs.sort(key=lambda pair: pair[0])
-
-        # 9.5·3.0 모두 4π(2τ) 주기에 정확히 정렬되어 장시간/초대형 유한 값에서도 위상이 유지된다
-        play_sec_safe = _safe_finite(sim.play_seconds, 0.0)
-        play_t = play_sec_safe % (2.0 * math.tau)
-        shader_point_lights: list[tuple[float, float, float, float, float, float, float, float]] = []
-        for i, pl in enumerate(self.light_pool):
-            if i < len(light_structs):
-                st = light_structs[i][1]
-                coords = _safe_struct_coords(st)
-                if coords is None:
-                    pl.enabled = False
-                    continue
                 sx, sy, sz = coords
-                sdef = STRUCTURES[st.structure_type]
+                d = math.hypot(sx + 0.5 - px, sz + 0.5 - pz)
+                if math.isfinite(d) and d < 28.0:
+                    phase = sx * 1.73 + sz * 2.31 + sy * 0.91
+                    if st.structure_type in _FLAME_STRUCTURES:
+                        fm = 0.88 + 0.12 * math.sin(play_t * 9.5 + phase)
+                    elif st.structure_type in _PULSE_STRUCTURES:
+                        fm = 0.92 + 0.08 * math.sin(play_t * 3.0 + phase)
+                    else:
+                        fm = 1.0
+                    candidates.append(
+                        (
+                            d - 0.5,
+                            f"s:{st.struct_id}",
+                            sx + 0.5,
+                            sy + 1.1,
+                            sz + 0.5,
+                            float(sdef.light_radius),
+                            (float(sdef.light_color[0]), float(sdef.light_color[1]), float(sdef.light_color[2])),
+                            1.55,
+                            fm,
+                            st,
+                        )
+                    )
+
+        world = getattr(sim, "world", None)
+        plan = getattr(world, "settlement_plan", None) if world is not None else None
+        raw_settlements = getattr(plan, "settlements", None) if plan is not None else None
+        if isinstance(raw_settlements, (list, tuple)):
+            for rec in raw_settlements:
+                if rec is None:
+                    continue
+                rcx = _safe_finite(getattr(rec, "center_x", None), math.nan)
+                rcz = _safe_finite(getattr(rec, "center_z", None), math.nan)
+                safe_r = _safe_finite(getattr(rec, "safe_radius", 10.0), 10.0)
+                if not (math.isfinite(rcx) and math.isfinite(rcz) and math.isfinite(safe_r)):
+                    continue
+                if max(abs(rcx), abs(rcz)) > 1e7:
+                    continue
+                sd = math.hypot(rcx + 0.5 - px, rcz + 0.5 - pz)
+                if not math.isfinite(sd) or sd > max(0.0, safe_r) + 26.0:
+                    continue
+                facilities = getattr(rec, "facilities", None)
+                if not isinstance(facilities, (list, tuple)):
+                    continue
+                for fac in facilities:
+                    if fac is None:
+                        continue
+                    raw_fid = getattr(fac, "facility_id", None)
+                    if not isinstance(raw_fid, str) or not raw_fid:
+                        continue
+                    fid = raw_fid if type(raw_fid) is str else str.__str__(raw_fid)
+                    fkind = getattr(fac, "kind", None)
+                    spec = _SETTLEMENT_LIGHT_SPECS.get(fkind) if isinstance(fkind, str) else None
+                    if spec is None:
+                        continue
+                    coords = _safe_struct_coords(fac)
+                    if coords is None:
+                        continue
+                    fx, fy, fz = coords
+                    cutoff, penalty, y_off, z_off, radius, rgb, l_intensity, freq, amp = spec
+                    d = math.hypot(fx + 0.5 - px, fz + 0.5 - pz)
+                    if not math.isfinite(d) or d >= cutoff:
+                        continue
+                    phase = fx * 1.37 + fz * 1.91 + fy * 0.67
+                    fm = (1.0 - amp) + amp * math.sin(play_t * freq + phase)
+                    candidates.append(
+                        (
+                            d + penalty,
+                            f"f:{fid}",
+                            fx + 0.5,
+                            fy + y_off,
+                            fz + 0.5 + z_off,
+                            radius,
+                            rgb,
+                            l_intensity,
+                            fm,
+                            None,
+                        )
+                    )
+
+        candidates.sort(key=lambda item: (item[0], item[1]))
+        chosen = candidates[:MAX_POINT_LIGHTS]
+
+        shader_point_lights: list[tuple[float, float, float, float, float, float, float, float]] = []
+        for i, pl in enumerate(getattr(self, "light_pool", ())):
+            if i < len(chosen):
+                _score, _sid, lx, ly, lz, radius, rgb, l_intensity, fm, _st = chosen[i]
                 pl.enabled = True
-                lx = sx + 0.5
-                ly = sy + 1.1
-                lz = sz + 0.5
                 pl.position = (lx, ly, lz)
-                phase = sx * 1.73 + sz * 2.31 + sy * 0.91
-                if st.structure_type in _FLAME_STRUCTURES:
-                    fm = 0.88 + 0.12 * math.sin(play_t * 9.5 + phase)
-                elif st.structure_type in _PULSE_STRUCTURES:
-                    fm = 0.92 + 0.08 * math.sin(play_t * 3.0 + phase)
-                else:
-                    fm = 1.0
                 pl.color = color.rgba32(
-                    _clamp_byte(sdef.light_color[0] * 255.0 * fm),
-                    _clamp_byte(sdef.light_color[1] * 255.0 * fm),
-                    _clamp_byte(sdef.light_color[2] * 255.0 * fm),
+                    _clamp_byte(rgb[0] * 255.0 * fm),
+                    _clamp_byte(rgb[1] * 255.0 * fm),
+                    _clamp_byte(rgb[2] * 255.0 * fm),
                     255,
                 )
                 shader_point_lights.append(
@@ -1160,22 +1792,22 @@ class VoxelWorldRenderer:
                         lx,
                         ly,
                         lz,
-                        float(sdef.light_radius),
-                        float(sdef.light_color[0] * fm),
-                        float(sdef.light_color[1] * fm),
-                        float(sdef.light_color[2] * fm),
-                        1.55,
+                        radius,
+                        rgb[0] * fm,
+                        rgb[1] * fm,
+                        rgb[2] * fm,
+                        l_intensity,
                     )
                 )
             else:
                 pl.enabled = False
 
-        # 프레임 애니메이션과 품질 토글이 참조할 최신 환경 상태 기록
+        # 프레임 애니메이션과 품질 토글이 참조할 최신 환경 상태 기록 (_last_light_structs는 실제 StructureInstance만 유지)
         self._last_biome = biome
         self._last_intensity = intensity
         self._last_tod = tod
         self._last_sky = sky
-        self._last_light_structs = [pair[1] for pair in light_structs[:MAX_POINT_LIGHTS]]
+        self._last_light_structs = [item[9] for item in chosen if item[9] is not None]
 
         # O(1)/프레임으로 world_root에 지형·수면 셰이더 유니폼 전파
         root = getattr(self, "root", None)
@@ -1213,14 +1845,16 @@ class VoxelWorldRenderer:
             dt_anim = max(0.008, min(0.25, raw_dt)) if (math.isfinite(raw_dt) and raw_dt > 0.0) else (1.0 / 30.0)
         self._last_play_t = play_sec
 
-        p = sim.player.pos
-        px = max(-1e6, min(1e6, _safe_finite(p.x, 0.0)))
-        py = max(-1e6, min(1e6, _safe_finite(p.y, 10.0)))
-        pz = max(-1e6, min(1e6, _safe_finite(p.z, 0.0)))
+        player = getattr(sim, "player", None)
+        p = getattr(player, "pos", None)
+        px = max(-1e6, min(1e6, _safe_finite(getattr(p, "x", None), 0.0)))
+        py = max(-1e6, min(1e6, _safe_finite(getattr(p, "y", None), 10.0)))
+        pz = max(-1e6, min(1e6, _safe_finite(getattr(p, "z", None), 0.0)))
 
         self._animate_structures(sim, anim_t, dt_anim)
         self._animate_crops(anim_t)
         self._animate_gravestones(anim_t)
+        self._animate_settlements(anim_t)
         self._animate_embers(anim_t)
         self._animate_biome_motes(anim_t, px, py, pz)
         self._animate_clouds_and_sky(anim_t, px, py, pz)
@@ -1372,6 +2006,79 @@ class VoxelWorldRenderer:
                 ang = anim_t * 1.8 + phase + idx * math.pi
                 rise = ((anim_t * 0.45 + idx * 0.5) % 1.0) * 2.4 + 0.8
                 mote.position = (math.cos(ang) * 0.38, rise, math.sin(ang) * 0.38)
+
+    def _animate_settlements(self, anim_t: float) -> None:
+        """포탈 소용돌이·여관/상점 등불·공용 화로/솥·경계 수정·결계 링의 프레임 애니메이션을 갱신한다."""
+        settlement_anim = getattr(self, "_settlement_anim", None)
+        if not isinstance(settlement_anim, dict) or not settlement_anim:
+            return
+        for info in settlement_anim.values():
+            kind = info.get("kind")
+            phase = float(info.get("phase", 0.0))
+
+            if kind == "portal":
+                outer = info["outer"]
+                inner = info["inner"]
+                diamond = info["diamond"]
+                keystone = info["keystone"]
+                pad = info["pad"]
+                w1 = 0.5 + 0.5 * math.sin(anim_t * 3.0 + phase)
+                w2 = 0.5 + 0.5 * math.cos(anim_t * 4.2 + phase * 1.3)
+                outer.scale = (2.64 + 0.10 * w1, 2.70 + 0.08 * w2, 0.14)
+                outer.color = color.rgba32(56, 224, 240, _clamp_byte(88.0 + 42.0 * w1))
+                inner.scale = (1.82 + 0.14 * w2, 2.00 + 0.14 * w1, 0.22)
+                inner.color = color.rgba32(168, 85, 247, _clamp_byte(72.0 + 44.0 * w2))
+                diamond.position = (0.0, 1.52 + 0.12 * math.sin(anim_t * 2.6 + phase), -1.0)
+                diamond.rotation_y = (anim_t * 78.0 + phase * 36.0) % 360.0
+                ks = 1.10 + 0.12 * w1
+                keystone.scale = (ks, ks, ks)
+                keystone.color = color.rgba32(56, 224, 240, _clamp_byte(44.0 + 28.0 * w1))
+                pad.color = color.rgba32(56, 224, 240, _clamp_byte(52.0 + 28.0 * w2))
+
+            elif kind == "lantern":
+                pivot = info["pivot"]
+                halo = info["halo"]
+                pivot.rotation_z = math.sin(anim_t * 2.1 + phase) * 5.5
+                pivot.rotation_x = math.cos(anim_t * 1.6 + phase) * 2.2
+                pulse = 0.5 + 0.5 * math.sin(anim_t * 5.4 + phase)
+                hs = 0.42 + 0.08 * pulse
+                halo.scale = (hs, hs, hs)
+
+            elif kind == "furnace":
+                hearth = info["hearth"]
+                ember = info["ember"]
+                pulse = 0.5 + 0.5 * math.sin(anim_t * 6.3 + phase)
+                hearth.scale = (0.43 + 0.03 * pulse, 0.33 + 0.03 * pulse, 0.12)
+                ember.scale = (0.24 + 0.05 * pulse, 0.15 + 0.04 * pulse, 0.14)
+
+            elif kind == "cooking_pot":
+                f_outer, f_inner = info["flames"]
+                broth = info["broth"]
+                bubble = info["bubble"]
+                w1 = math.sin(anim_t * 10.2 + phase)
+                w2 = math.cos(anim_t * 7.5 + phase)
+                f_outer.scale = (0.44 + 0.04 * w1, 0.17 + 0.04 * w2, 0.44 + 0.04 * w2)
+                f_inner.scale = (0.22 + 0.03 * w2, 0.13 + 0.04 * w1, 0.22 + 0.03 * w1)
+                broth.position = (0.0, 0.74 + 0.018 * w2, 0.0)
+                b_frac = (anim_t * 1.25 + phase * 0.2) % 1.0
+                b_rad = 0.07 + 0.05 * math.sin(b_frac * math.pi)
+                bubble.scale = (b_rad, b_rad * 0.7, b_rad)
+                bubble.position = (0.12 * math.cos(phase + b_frac * 2.0), 0.79 + 0.08 * b_frac, 0.12 * math.sin(phase + b_frac * 2.0))
+
+            elif kind == "boundary_post":
+                crystal = info["crystal"]
+                aura = info["aura"]
+                pulse = 0.5 + 0.5 * math.sin(anim_t * 2.5 + phase)
+                crystal.position = (0.0, 1.74 + 0.04 * math.sin(anim_t * 2.5 + phase), 0.0)
+                crystal.rotation_y = (anim_t * 36.0 + phase * 30.0) % 360.0
+                as_v = 0.44 + 0.08 * pulse
+                aura.scale = (as_v, as_v, as_v)
+                aura.color = color.rgba32(56, 189, 248, _clamp_byte(58.0 + 34.0 * pulse))
+
+            elif kind == "ward_ring":
+                ring = info["ring"]
+                pulse = 0.5 + 0.5 * math.sin(anim_t * 1.8 + phase)
+                ring.color = color.rgba32(52, 211, 153, _clamp_byte(34.0 + 18.0 * pulse))
 
     def _animate_embers(self, anim_t: float) -> None:
         ember_pool = getattr(self, "_ember_pool", ())

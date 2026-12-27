@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from voxel_frontier.data.catalog import ENEMIES
+from voxel_frontier.data.catalog import ENEMIES, load_i18n, tr
 from voxel_frontier.render.shaders import (
     apply_additive_blend,
     apply_alpha_transparency,
@@ -838,4 +838,279 @@ def build_drop_model(parent: Any, item_color_hex: str, shadow_tex: Any | None) -
     )
     root._visual = visual  # type: ignore[attr-defined]
     root._shadow = shadow  # type: ignore[attr-defined]
+    return root
+
+
+_VALID_NPC_ROLES = frozenset({"shopkeeper", "innkeeper", "portal_keeper", "guard", "villager"})
+_VILLAGER_TUNIC_PALETTE: tuple[tuple[int, int, int], ...] = (
+    (2, 132, 199),
+    (217, 119, 6),
+    (101, 163, 13),
+)
+
+
+def _resolve_npc_label(npc: Any, role: str) -> str:
+    """NPC 이름표 텍스트를 i18n 테이블에서 안전하게 조회한다."""
+    if npc is not None:
+        raw_key = getattr(npc, "name_key", None)
+        if isinstance(raw_key, str):
+            stripped = raw_key.strip()
+            table = load_i18n("ko")
+            if stripped and stripped in table:
+                if raw_key == stripped:
+                    return tr(npc.name_key)
+                return table[stripped]
+    if role == "shopkeeper":
+        return tr("label.npc_shopkeeper")
+    if role == "innkeeper":
+        return tr("label.npc_innkeeper")
+    if role == "portal_keeper":
+        return tr("label.npc_portal_keeper")
+    if role == "guard":
+        return tr("label.npc_guard")
+    return tr("label.npc_villager")
+
+
+def build_npc_model(
+    parent: Any,
+    npc: Any,
+    *,
+    init_pos: tuple[float, float, float] = (0.0, 0.0, 0.0),
+) -> Any:
+    """거점 우호 NPC 5종(상인·여관 주인·포탈 관리인·경비병·마을 주민)의 복셀 모델을 생성한다.
+
+    Spec: PROJECT.md §3 F10, §5.4
+    """
+    from ursina import Entity, color
+
+    try:
+        from ursina import Text
+    except Exception:  # noqa: BLE001
+        Text = None
+
+    safe_pos = _safe_pos3(init_pos, (0.0, 0.0, 0.0))
+    raw_role = getattr(npc, "role", "villager") if npc is not None else "villager"
+    norm_role = raw_role.strip().lower() if isinstance(raw_role, str) else "villager"
+    canonical_role = norm_role if norm_role in _VALID_NPC_ROLES else "villager"
+
+    raw_nid = getattr(npc, "npc_id", "") if npc is not None else ""
+    npc_id = raw_nid if isinstance(raw_nid, str) else ""
+
+    raw_yaw = getattr(npc, "yaw", 0.0) if npc is not None else 0.0
+    base_yaw = _safe_float(raw_yaw, 0.0, -1e6, 1e6)
+    if abs(base_yaw) > 360.0:
+        base_yaw = math.fmod(base_yaw, 360.0)
+
+    root = Entity(
+        parent=parent,
+        name=f"npc_{npc_id}" if npc_id else f"npc_{canonical_role}",
+        position=safe_pos,
+        scale=(1.0, 1.0, 1.0),
+        rotation_y=base_yaw,
+    )
+
+    skin_col = color.rgb32(253, 230, 138)
+    eye_col = color.rgb32(15, 23, 42)
+    boot_col = color.rgb32(68, 44, 28)
+
+    if canonical_role == "shopkeeper":
+        leg_rgb = (51, 65, 85)
+        torso_rgb = (5, 150, 105)
+        sleeve_rgb = (4, 120, 87)
+        torso_base_scale = (0.54, 0.60, 0.34)
+        emblem_base_y = 2.10
+        emblem_spin = 90.0
+        nameplate_col = color.rgb32(254, 240, 138)
+    elif canonical_role == "innkeeper":
+        leg_rgb = (87, 53, 35)
+        torso_rgb = (159, 18, 57)
+        sleeve_rgb = (136, 19, 55)
+        torso_base_scale = (0.54, 0.60, 0.34)
+        emblem_base_y = 2.08
+        emblem_spin = 45.0
+        nameplate_col = color.rgb32(253, 230, 138)
+    elif canonical_role == "portal_keeper":
+        leg_rgb = (49, 46, 129)
+        torso_rgb = (67, 56, 202)
+        sleeve_rgb = (55, 48, 163)
+        torso_base_scale = (0.56, 0.68, 0.36)
+        emblem_base_y = 2.14
+        emblem_spin = 120.0
+        nameplate_col = color.rgb32(165, 243, 252)
+    elif canonical_role == "guard":
+        leg_rgb = (71, 85, 105)
+        torso_rgb = (100, 116, 139)
+        sleeve_rgb = (148, 163, 184)
+        torso_base_scale = (0.58, 0.64, 0.36)
+        emblem_base_y = 2.12
+        emblem_spin = 35.0
+        nameplate_col = color.rgb32(186, 230, 253)
+    else:
+        variant_idx = sum(ord(ch) for ch in npc_id) % len(_VILLAGER_TUNIC_PALETTE)
+        leg_rgb = (71, 85, 105)
+        torso_rgb = _VILLAGER_TUNIC_PALETTE[variant_idx]
+        sleeve_rgb = _rgb_tinted(torso_rgb, 0.86)
+        torso_base_scale = (0.52, 0.58, 0.32)
+        emblem_base_y = 2.04
+        emblem_spin = 40.0
+        nameplate_col = color.rgb32(220, 252, 231)
+
+    leg_col = color.rgb32(*leg_rgb)
+    torso_col = color.rgb32(*torso_rgb)
+    sleeve_col = color.rgb32(*sleeve_rgb)
+
+    # 하체 (발 원점 y=0.0, 친근한 1.65m 복셀 체형)
+    Entity(parent=root, model="cube", color=leg_col, scale=(0.20, 0.54, 0.20), position=(-0.13, 0.27, 0.0))
+    Entity(parent=root, model="cube", color=leg_col, scale=(0.20, 0.54, 0.20), position=(0.13, 0.27, 0.0))
+    Entity(parent=root, model="cube", color=boot_col, scale=(0.22, 0.14, 0.24), position=(-0.13, 0.07, 0.02))
+    Entity(parent=root, model="cube", color=boot_col, scale=(0.22, 0.14, 0.24), position=(0.13, 0.07, 0.02))
+
+    # 상체(호흡 애니메이션 전용 자식)
+    torso = Entity(
+        parent=root,
+        model="cube",
+        color=torso_col,
+        scale=torso_base_scale,
+        position=(0.0, 0.84, 0.0),
+    )
+
+    # 좌·우 팔 피벗 (차분한 대기 자세)
+    arm_l = Entity(parent=root, position=(-0.37, 1.08, 0.0))
+    Entity(parent=arm_l, model="cube", color=sleeve_col, scale=(0.18, 0.34, 0.20), position=(0.0, -0.17, 0.0))
+    Entity(parent=arm_l, model="cube", color=skin_col, scale=(0.15, 0.22, 0.16), position=(0.0, -0.42, 0.02))
+
+    arm_r = Entity(parent=root, position=(0.37, 1.08, 0.0))
+    Entity(parent=arm_r, model="cube", color=sleeve_col, scale=(0.18, 0.34, 0.20), position=(0.0, -0.17, 0.0))
+    Entity(parent=arm_r, model="cube", color=skin_col, scale=(0.15, 0.22, 0.16), position=(0.0, -0.42, 0.02))
+
+    # 머리 + 따뜻한 피부톤 + 정면(+Z)의 온화한 눈
+    head = Entity(
+        parent=root,
+        model="cube",
+        color=skin_col,
+        scale=(0.46, 0.46, 0.46),
+        position=(0.0, 1.40, 0.0),
+    )
+    Entity(parent=root, model="cube", color=eye_col, scale=(0.07, 0.07, 0.04), position=(-0.10, 1.41, 0.24))
+    Entity(parent=root, model="cube", color=eye_col, scale=(0.07, 0.07, 0.04), position=(0.10, 1.41, 0.24))
+
+    # 역할별 고유 의상·장신구 및 머리 위 부유 역할 엠블럼
+    emblem_root = Entity(parent=root, position=(0.0, emblem_base_y, 0.0))
+
+    if canonical_role == "shopkeeper":
+        # 황금 허리띠·등짐 배낭·깃털 모자
+        Entity(parent=root, model="cube", color=color.rgb32(250, 204, 21), scale=(0.58, 0.11, 0.38), position=(0.0, 0.62, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(250, 204, 21), scale=(0.14, 0.56, 0.05), position=(-0.10, 0.85, 0.18), rotation_z=24.0)
+        Entity(parent=root, model="cube", color=color.rgb32(146, 64, 14), scale=(0.44, 0.46, 0.24), position=(0.0, 0.88, -0.26))
+        Entity(parent=root, model="cube", color=color.rgb32(180, 83, 9), scale=(0.54, 0.14, 0.54), position=(0.0, 1.64, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(254, 243, 199), scale=(0.08, 0.26, 0.08), position=(0.20, 1.76, -0.04), rotation_z=-18.0)
+        # 황금 동전 엠블럼
+        Entity(parent=emblem_root, model="cube", color=color.rgb32(250, 204, 21), scale=(0.24, 0.24, 0.08), position=(0.0, 0.0, 0.0), unlit=True)
+        Entity(parent=emblem_root, model="cube", color=color.rgb32(254, 249, 195), scale=(0.12, 0.12, 0.10), position=(0.0, 0.0, 0.0), unlit=True)
+
+    elif canonical_role == "innkeeper":
+        # 크림색 앞치마·단정한 머리 매듭·오른손의 따뜻한 등불 머그
+        Entity(parent=root, model="cube", color=color.rgb32(254, 243, 199), scale=(0.44, 0.54, 0.06), position=(0.0, 0.72, 0.19))
+        Entity(parent=root, model="cube", color=color.rgb32(254, 243, 199), scale=(0.56, 0.08, 0.36), position=(0.0, 0.64, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(120, 53, 15), scale=(0.50, 0.16, 0.50), position=(0.0, 1.63, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(120, 53, 15), scale=(0.22, 0.18, 0.20), position=(0.0, 1.56, -0.26))
+        Entity(parent=arm_r, model="cube", color=color.rgb32(251, 191, 36), scale=(0.14, 0.18, 0.14), position=(0.0, -0.52, 0.12), unlit=True)
+        # 따뜻한 화로/등불 엠블럼 + 가산 글로우 헤일로
+        Entity(parent=emblem_root, model="cube", color=color.rgb32(251, 191, 36), scale=(0.20, 0.24, 0.20), position=(0.0, 0.0, 0.0), unlit=True)
+        halo = Entity(
+            parent=emblem_root,
+            model="cube",
+            color=color.rgba32(251, 146, 60, 95),
+            scale=(0.34, 0.34, 0.34),
+            position=(0.0, 0.0, 0.0),
+            unlit=True,
+            double_sided=True,
+        )
+        apply_additive_blend(halo)
+
+    elif canonical_role == "portal_keeper":
+        # 긴 남보라 로브·청록 룬 테두리·어깨 망토·후드·비전 지팡이
+        Entity(parent=root, model="cube", color=color.rgb32(49, 46, 129), scale=(0.58, 0.42, 0.38), position=(0.0, 0.34, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(56, 224, 240), scale=(0.12, 0.72, 0.05), position=(0.0, 0.62, 0.20), unlit=True)
+        Entity(parent=root, model="cube", color=color.rgb32(79, 70, 229), scale=(0.76, 0.14, 0.42), position=(0.0, 1.12, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(55, 48, 163), scale=(0.54, 0.20, 0.54), position=(0.0, 1.64, -0.02))
+        Entity(parent=root, model="cube", color=color.rgb32(55, 48, 163), scale=(0.52, 0.38, 0.14), position=(0.0, 1.40, -0.22))
+        Entity(parent=arm_r, model="cube", color=color.rgb32(49, 46, 129), scale=(0.08, 1.48, 0.08), position=(0.08, -0.18, 0.10))
+        Entity(parent=arm_r, model="cube", color=color.rgb32(56, 224, 240), scale=(0.18, 0.22, 0.18), position=(0.08, 0.62, 0.10), rotation_y=45.0, unlit=True)
+        # 청록 룬 다이아몬드 + 보라 가산 헤일로
+        Entity(parent=emblem_root, model="cube", color=color.rgb32(56, 224, 240), scale=(0.20, 0.30, 0.20), position=(0.0, 0.0, 0.0), rotation_y=45.0, unlit=True)
+        halo = Entity(
+            parent=emblem_root,
+            model="cube",
+            color=color.rgba32(168, 85, 247, 105),
+            scale=(0.34, 0.34, 0.34),
+            position=(0.0, 0.0, 0.0),
+            unlit=True,
+            double_sided=True,
+        )
+        apply_additive_blend(halo)
+
+    elif canonical_role == "guard":
+        # 하늘빛 성역 타바드·어깨 견갑·깃털 투구·차분히 세운 미늘창
+        Entity(parent=root, model="cube", color=color.rgb32(56, 189, 248), scale=(0.36, 0.64, 0.40), position=(0.0, 0.78, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(148, 163, 184), scale=(0.24, 0.20, 0.34), position=(-0.38, 1.12, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(148, 163, 184), scale=(0.24, 0.20, 0.34), position=(0.38, 1.12, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(148, 163, 184), scale=(0.52, 0.22, 0.52), position=(0.0, 1.62, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(56, 189, 248), scale=(0.12, 0.20, 0.36), position=(0.0, 1.78, -0.02))
+        Entity(parent=arm_r, model="cube", color=color.rgb32(120, 53, 15), scale=(0.07, 1.78, 0.07), position=(0.08, -0.06, 0.08))
+        Entity(parent=arm_r, model="cube", color=color.rgb32(226, 232, 240), scale=(0.12, 0.32, 0.08), position=(0.08, 0.92, 0.08))
+        # 성역 방패 엠블럼
+        Entity(parent=emblem_root, model="cube", color=color.rgb32(56, 189, 248), scale=(0.22, 0.26, 0.08), position=(0.0, 0.0, 0.0), unlit=True)
+        Entity(parent=emblem_root, model="cube", color=color.rgb32(226, 232, 240), scale=(0.10, 0.18, 0.10), position=(0.0, 0.0, 0.0), unlit=True)
+
+    else:
+        # 따뜻한 스카프/칼라·밀짚/천 모자
+        Entity(parent=root, model="cube", color=color.rgb32(241, 245, 249), scale=(0.56, 0.12, 0.38), position=(0.0, 1.10, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(217, 179, 104), scale=(0.64, 0.07, 0.64), position=(0.0, 1.61, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(194, 152, 82), scale=(0.44, 0.14, 0.44), position=(0.0, 1.70, 0.0))
+        # 은은한 우호 초록 나뭇잎 핍 엠블럼
+        Entity(parent=emblem_root, model="cube", color=color.rgb32(74, 222, 128), scale=(0.15, 0.15, 0.15), position=(0.0, 0.0, 0.0), rotation_y=45.0, unlit=True)
+
+    # 거리 게이팅용 3D 빌보드 이름표 (항상 키워드 인자 전용, background=True 금지)
+    label_text = _resolve_npc_label(npc, canonical_role)
+    nameplate: Any = None
+    if Text is not None:
+        try:
+            nameplate = Text(
+                text=label_text,
+                parent=root,
+                position=(0.0, 2.38, 0.0),
+                scale=7.0,
+                origin=(0, 0),
+                color=nameplate_col,
+                billboard=True,
+                unlit=True,
+                enabled=False,
+            )
+        except Exception:  # noqa: BLE001
+            nameplate = None
+
+    root._npc_id = npc_id  # type: ignore[attr-defined]
+    root._npc_role = canonical_role  # type: ignore[attr-defined]
+    root._base_yaw = base_yaw  # type: ignore[attr-defined]
+    root._body = torso  # type: ignore[attr-defined]
+    root._torso = torso  # type: ignore[attr-defined]
+    root._torso_base_scale = torso_base_scale  # type: ignore[attr-defined]
+    root._head = head  # type: ignore[attr-defined]
+    root._emblem = emblem_root  # type: ignore[attr-defined]
+    root._emblem_base_y = emblem_base_y  # type: ignore[attr-defined]
+    root._nameplate = nameplate  # type: ignore[attr-defined]
+    root._anim_parts = {  # type: ignore[attr-defined]
+        "style": "npc",
+        "role": canonical_role,
+        "torso": torso,
+        "torso_base_scale": torso_base_scale,
+        "head": head,
+        "arm_l": arm_l,
+        "arm_r": arm_r,
+        "emblem": emblem_root,
+        "emblem_base_y": emblem_base_y,
+        "emblem_spin": emblem_spin,
+        "nameplate": nameplate,
+    }
     return root

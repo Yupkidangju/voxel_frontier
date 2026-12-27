@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 마스터 명세서 (`spec.md`)
 
-> 문서 버전: `0.6.0` (`[Unreleased]` Turn 7·8 감사 보완 반영) | 작성일: `2026-12-21` (최신 동기화: `2026-12-25`) | 언어: 한국어 (`ko`)
+> 문서 버전: `0.7.0` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Final F16 + Turn 7·8 감사 보완 반영) | 작성일: `2026-12-21` (최신 동기화: `2026-12-27`) | 언어: 한국어 (`ko`)
 > 준수 기준: `GHack/AGENTS.md` (D3D Protocol v1.4), `GHack/AI_IMPLEMENTATION_DOC_STANDARD.md`  
 > 표기 규칙: 사용자 인터뷰로 확정된 항목은 **확정**, 에이전트가 보완한 기본값은 **[Assumption]** 으로 표기합니다.
 
@@ -13,11 +13,11 @@
 
 ## 2. 프로젝트 식별 정보
 - **프로젝트명 [Assumption]**: 복셀 프론티어 (`Voxel Frontier`)
-- **패키지 경로**: `src/voxel_frontier` (`42` `.py` 모듈)
-- **버전**: `0.6.0` (`v0.5.0` `76e338d` 이후 그래픽·물리 업그레이드 G1~G5/Final F18 + Turn 4~6 감사 `PASS` `a43ef8f` + `[Unreleased]` Turn 7·8 보완)
+- **패키지 경로**: `src/voxel_frontier` (`45` `.py` 모듈, `ko.json` 포함 `46`, `31,530` LOC)
+- **버전**: `0.7.0` (`v0.6.0` `85d30a3` 이후 Turn 7·8 감사 보완 및 `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드 S1~S4 + E2E + Final F16 + 독립 Victory Audit `VICTORY CONFIRMED`)
 - **런타임**: Python `3.11+` (검증 환경: `3.12.16`)
 - **플랫폼**: 데스크톱 (Windows / macOS / Linux; Windows 배포판 PyInstaller `--onedir` + 원격 Linux 검증은 `xvfb-run` 오프스크린 포함)
-- **기본 언어**: 한국어 (`ko`), 문자열 테이블 분리(`data/i18n/ko.json`, `430`키)로 다국어 확장 가능
+- **기본 언어**: 한국어 (`ko`), 문자열 테이블 분리(`data/i18n/ko.json`, `536`키)로 다국어 확장 가능
 
 ## 3. 목표 및 성공 기준
 
@@ -31,8 +31,8 @@ Ursina(Panda3D) 기반 2.5D 쿼터뷰 직교 카메라와 진짜 3D 복셀 청�
 4. **핵&슬래시 전투 · 운동학 물리 & 성장**: 검·도끼·활·지팡이·구리 티어 곡괭이/갑옷 + 3타 콤보, 무적 대시(`Shift`, 서브스테핑 벽 관통 방지), 클릭 가능한 액티브 스킬 3종(`R`/`V`/`C`), 표면 마찰 해제 감속·점프 버퍼·가변 점프·아르키메데스 수면 부력·`wood_stairs` 스텝업, 질량/강인도 넉백·보스 AoE 예고 링, 포물선 활/바위 탄도 + DDA 표면 법선, 바운스/부유 드랍, 관성 수레/나룻배, 포물선 낚시가 동작한다(`arrow_turret` 고정 피해 `18`, 첫 틱 속도 `6.0 ±5%` 및 `2.0x` 버프 비율 유지).
 5. **제작·생존·사망/부활**: `I` 또는 시설 `F` 연동 인벤토리/제작 패널(**8개 탭**: `전체`/`기초`/`시설`/`건축`/`제련`/`요리`/`연금`/`장비`, `보유/필요` 비율, 비활성 사유, 상세 툴팁, 장비 장착/해제·`+0~+5` 강화 비용 미리보기)과 `STORAGE` 패널(상자 `18`칸 + 백팩 `27`칸 + 핫바 `9`칸 + `백팩 모두 넣기`)을 제공하며, HP/스태미나/허기 및 소프트코어 묘비 드랍(보스 증표 면제)·모닥불 부활이 작동한다.
 6. **멀티 슬롯 델타 저장 (`v3`)**: 월드 생성(이름·결정론적 시드)·불러오기·페이지네이션(`>5`)·자동 저장(`60s`)·수동 저장(`F5`)이 2단계 3파일 원자적 교체(`.tmp` `fsync → os.replace`), 심볼릭 링크 차단, 손상/변조 데이터 상한 검증과 함께 동작한다(`--no-save` 시 `saves/` 미생성; 신규 운동학 필드는 비직렬화).
-7. **절차적 에셋 · 다관절 3D · 한국어 UI**: `SYNTH_VERSION=3` 순수 파이썬 합성 WAV **`29`종**(멀티바 음악 앰비언트 `6` + SFX `23`)과 `ATLAS_VERSION=3` 복셀 아틀라스(`32×32×2` = `256×256` RGBA + 순수 PIL 그림자/비네트), 다관절 영웅/몬스터/보스·물리 VFX, 한국어 UI(`430`키, 방사형 화면 비네트, FIFO 토스트 큐, 일시정지 `그래픽 품질` 토글)가 연동된다.
-8. **자동 검증**: 헤드리스 `pytest` 테스트(기존 + M1~M5 + G1~G5 단위/통합 + `tests/e2e/` 티어 1~4/무결성/AST 보안/렌더 스텁), `compileall`, `--self-check`, `xvfb-run --no-save` 오프스크린 스모크(`STDERR=0`, `test -s`), 휠 패키징 검증.
+7. **절차적 에셋 · 다관절 3D · 거점/도로/경제/안전지대 · 한국어 UI**: `SYNTH_VERSION=3` 순수 파이썬 합성 WAV **`29`종**(멀티바 음악 앰비언트 `6` + SFX `23`)과 `ATLAS_VERSION=3` 복셀 아틀라스(`32×32×2` = `256×256` RGBA + 순수 PIL 그림자/비네트), 다관절 영웅/몬스터/보스·우호 NPC 5역할·3D 거점 시설·물리 VFX, 절차적 도시·마을·길가 여관·도로/다리·포탈·상점·14점 안전지대, 한국어 UI(`536`키, 안전지대 배지·골드·거점 나침반·미니맵 도로/거점·상점/포탈/여관 모달·방사형 화면 비네트·FIFO 토스트 큐·일시정지 `그래픽 품질` 토글)가 연동된다.
+8. **자동 검증**: 헤드리스 `pytest` 테스트(`48` 모듈 `800` 수집 항목: 기존 + M1~M5 + G1~G5 + S1~S4 + Final F16 Tier 5 단위/통합 + `tests/e2e/` 티어 1~4/무결성/AST 보안/렌더 스텁), `compileall`, `--self-check`, `xvfb-run --no-save` 오프스크린 스모크(`STDERR=0`, `test -s`), 휠 패키징 검증.
 
 ## 4. 비목표 (Non-Goals)
 - 멀티플레이 / LAN 협동 / 원격 서버 연동 (싱글플레이 전용)
@@ -48,23 +48,23 @@ Ursina(Panda3D) 기반 2.5D 쿼터뷰 직교 카메라와 진짜 3D 복셀 청�
 | 카메라 | 쿼터뷰 직교(Orthographic) + `Q`/`E` 90° 스냅 회전 + 휠 줌 | 인터뷰 확정 |
 | 월드 구조 | 청크 기반 무한 절차적 월드 (`16×16×48`, 시드 기반) | 인터뷰 확정 |
 | 지형 변형 | 모든 지형 블록 자유 채굴/설치 + 구조물 배치 병행 | 인터뷰 확정 |
-| 핵심 루프 | 탐험·채집·건축 + 낮/밤 거점 습격 + 바이옴 보스 토벌 + 증표 제단 + 개척 마일스톤 | 인터뷰 확정 + `v0.5.0` 확장 |
+| 핵심 루프 | 탐험·채집·건축 + 낮/밤 거점 습격 + 바이옴 보스 토벌 + 증표 제단 + 개척 마일스톤 + 거점(도시·마을·여관)·도로·다리·포탈·상점 경제·안전지대 | 인터뷰 확정 + `v0.5.0`/`v0.7.0` 확장 |
 | 전투/성장 | 무기 교체(검/도끼/활/지팡이 + 구리 티어) + 3타 콤보 + 무적 대시 + 스킬 3종 + 레벨업 | 인터뷰 확정 |
 | 조작 전환 | 1~9 핫바 + `Tab`/`B` 건축 고스트 프리뷰 ON/OFF + `Space` 점프 / `Shift` 대시 / `F` 상호작용 / `J` 마일스톤 | 인터뷰 확정 + `v0.5.0` 확장 |
 | 생존 스탯 | `HP` + `Stamina` + `Hunger` (갈증·체온 제외) | 인터뷰 확정 |
-| 아트/조명 | 선명한 판타지 복셀, `ATLAS_VERSION=3`, GLSL 130 지형/수면 셰이더, 선형 안개 `(56, 118)`, 2차 감쇠 점광원, 다관절 모델·물리 VFX·방사형 비네트 | 인터뷰 확정 + `v0.5.0` / `v0.6.0` 확장 |
+| 아트/조명 | 선명한 판타지 복셀, `ATLAS_VERSION=3`, GLSL 130 지형/수면 셰이더, 선형 안개 `(56, 118)`, 2차 감쇠 점광원, 다관절 모델·우호 NPC·3D 거점 시설·물리 VFX·방사형 비네트 | 인터뷰 확정 + `v0.5.0` / `v0.6.0` / `v0.7.0` 확장 |
 | 바이옴/보스 | 4대 바이옴(`meadow_river`, `forest`, `rock_snow_mountain`, `ancient_crystal`) + 보스 3종 + 제단 3종 | 인터뷰 확정 + `v0.5.0` 확장 |
-| 확장 콘텐츠 | 농사·요리·낚시·관성 레일/수레·관성 나룻배·웨이포인트·가시/감속 함정·포탑·4바이옴 유적·장비 강화·마일스톤 8종 | 인터뷰 확정 + `v0.5.0` / `v0.6.0` 확장 |
-| 저장 방식 | 싱글플레이 + 다중 월드 슬롯(이름·시드) 로컬 델타 JSON 저장 (`schema_version: 3`, v1~v3 하위 호환, 운동학 필드 비직렬화) | 인터뷰 확정 |
-| 언어/오디오 | 한국어 기본 UI(`i18n/ko.json`, `430`키) + 절차적 WAV `29`종(다중 앰비언트 `6` + SFX `23`) | 인터뷰 확정 + `v0.5.0` / `v0.6.0` 확장 |
-| 사망 페널티 | 소프트 코어 (장비·레벨·증표 면제, `resource`/`block`/`food` 35% 묘비 드랍, 모닥불/스폰 부활) | 인터뷰 확정 |
-| 개발 단계 | 문서 선행 작성 → Phase 1~4 → Turn 1~3 감사 → `v0.5.0` 유기적 연결성 → `v0.6.0` 그래픽·물리 업그레이드(G1~G5 + Final F18 + Turn 4~6 감사 `PASS`) | 인터뷰 확정 |
+| 확장 콘텐츠 | 농사·요리·낚시·관성 레일/수레·관성 나룻배·웨이포인트·가시/감속 함정·포탑·4바이옴 유적·장비 강화·마일스톤 8종·도시/마을/길가 여관·A* 도로/아치형 다리·무료 포탈·도시 상점 경제(`gold`)·14점 안전지대 | 인터뷰 확정 + `v0.5.0` / `v0.6.0` / `v0.7.0` 확장 |
+| 저장 방식 | 싱글플레이 + 다중 월드 슬롯(이름·시드) 로컬 델타 JSON 저장 (`schema_version: 3`, v1~v3 하위 호환, `gold`/`discovered_settlements` 포함, 운동학 필드 비직렬화) | 인터뷰 확정 |
+| 언어/오디오 | 한국어 기본 UI(`i18n/ko.json`, `536`키) + 절차적 WAV `29`종(다중 앰비언트 `6` + SFX `23`, `SYNTH_VERSION=3`, `BlockId=21`, `EventKind=34` 유지) | 인터뷰 확정 + `v0.5.0` / `v0.6.0` / `v0.7.0` 확장 |
+| 사망 페널티 | 소프트 코어 (장비·레벨·증표·`gold` 면제, `resource`/`block`/`food` 35% 묘비 드랍, 모닥불/여관/스폰 부활) | 인터뷰 확정 |
+| 개발 단계 | 문서 선행 작성 → Phase 1~4 → Turn 1~3 감사 → `v0.5.0` 유기적 연결성 → `v0.6.0` 그래픽·물리 업그레이드(Turn 4~6 `PASS`) → Turn 7~8 보완 → `v0.7.0` 거점·도로·다리·포탈·상점·안전지대(S1~S4 + E2E + Final F16) | 인터뷰 확정 |
 | 타이틀/폰트 [Assumption] | `복셀 프론티어`, 시스템 한글 폰트 자동 탐색(`Noto Sans CJK KR` 등) | 보완 |
 
 ## 6. 기술 스택 및 아키텍처 원칙
 - **언어/패키지**: Python 3.12 (`>=3.11`), `ursina`, `panda3d`, `pillow` (런타임), `pytest` (`requirements-dev.txt` / `.[dev]`) — 미사용 `numpy` 의존성은 제거함. `pyproject.toml`은 `license = "Apache-2.0"` 및 `requires = ["setuptools>=77.0"]`를 사용.
 - **의존성 방향 (단방향 비순환 DAG)**:
-  `app.py` → `render/*` → `game/simulation.py` → `game/{persistence,landmarks,lifestyle,defense,transport,bosses,milestones}.py` → `game/{combat,inventory,crafting,day_night,entities,save_store}.py` → `world/*` → `core/*` ← `data/*`, `audio/*`
+  `app.py` → `render/*` → `game/simulation.py` → `game/{persistence,landmarks,lifestyle,defense,transport,bosses,milestones,economy,settlements_runtime}.py` (9개 비순환 서브모듈) → `game/{combat,inventory,crafting,day_night,entities,save_store}.py` → `world/{generator,chunk,mesher,physics,settlements}.py` → `core/*` ← `data/*`, `audio/*`
 - **헤드리스 불변식**: `core/`, `world/`, `game/`, `data/`, `audio/`는 `ursina`, `panda3d`, `direct`를 import 할 수 없다(AST 테스트로 강제).
 - **고정 틱 시뮬레이션**: `SimulationEngine.step(dt, inp)`는 `dt`를 `[0.0, 0.05]`로 클램프하고 순수 데이터 상태를 갱신한 뒤 `GameEvent` 리스트를 반환한다.
 - **단일 진실 원천**: 블록(`21`), 구조물(`20`), 아이템(`79`), 레시피(`57`), 몬스터/보스(`8`), 스킬(`3`), 바이옴(`4`), `UPGRADE_COSTS`, `MAX_UPGRADE_LEVEL=5`, `MILESTONES`(`8`)는 `src/voxel_frontier/data/catalog.py`에만 정의한다.
@@ -79,7 +79,7 @@ Ursina(Panda3D) 기반 2.5D 쿼터뷰 직교 카메라와 진짜 3D 복셀 청�
    - `--no-save` 플래그(또는 `main()`/`VoxelFrontierApp.__init__()` 모두 `smoke_frames > 0` 기본값) 시 `SaveStore` 미초기화(`saves/` 미생성)
    - `data/i18n/ko.json` 로드 (언어 코드 패턴·경계 검증)
    - 절차적 텍스처 아틀라스(`ATLAS_VERSION=3`, `32×32×2` `voxel_atlas.png`) 및 절차적 WAV(`SYNTH_VERSION=3`, 멀티바 BGM `6` + SFX `23` = `29`트랙) 생성·자체 검증
-   - Ursina 앱 생성(`window.fps_counter.enabled = False`) + 직교 카메라(`clip_plane_near=-80.0`, `clip_plane_far=220.0`, 제로-롤 명시 회전 `rotation=(35.2644°, cam_yaw, 0.0)`, 스프링 추종·부드러운 FOV·평행이동 전용 트라우마 쉐이크) 설정 + GLSL 130 셰이더(폴백 안전) + 한글 폰트 적용 + `HudController` `7`개 확장 콜백(`on_graphics_quality` 포함) 연결
+   - Ursina 앱 생성(`window.fps_counter.enabled = False`) + 직교 카메라(`clip_plane_near=-80.0`, `clip_plane_far=220.0`, 제로-롤 명시 회전 `rotation=(35.2644°, cam_yaw, 0.0)`, 스프링 추종·부드러운 FOV·평행이동 전용 트라우마 쉐이크) 설정 + GLSL 130 셰이더(폴백 안전) + 한글 폰트 적용 + `HudController` `15`개 확장 콜백(`on_graphics_quality`, `on_shop_buy`, `on_shop_sell`, `on_portal_travel`, `on_inn_rest` 포함) 연결
    - 메인 메뉴 화면 표시 (`title_screen`)
 3. 월드 진입 시:
    - `SaveStore`로 슬롯 메타·플레이어·델타 로드(또는 신규 생성 / `--no-save` 인메모리 `WorldMeta`, 손상/심볼릭 링크 차단 시 오류 SFX + 토스트 안내)
@@ -131,43 +131,46 @@ voxel_frontier/
 ├── logs/                         # 런타임 회전 로그 (심볼릭 링크 거부, gitignore)
 ├── .cache/                       # 런타임 생성 오디오/아틀라스 캐시 (gitignore)
 ├── src/
-│   └── voxel_frontier/           # 42개 .py 모듈 (ko.json 포함 43, 24,010 LOC)
+│   └── voxel_frontier/           # 45개 .py 모듈 (ko.json 포함 46, 31,530 LOC)
 │       ├── __init__.py
 │       ├── __main__.py
-│       ├── app.py                # Ursina 엔트리포인트, 34 EventKind, 제로-롤 2.5D 카메라·수평면 조준·실엔진 스모크 단언·품질 연동
+│       ├── app.py                # Ursina 엔트리포인트, 34 EventKind, SHOP/PORTAL/INN 배선, 제로-롤 2.5D 카메라·수평면 조준·실엔진 스모크 단언·품질 연동
 │       ├── core/
 │       │   ├── __init__.py
 │       │   ├── config.py         # VOXEL_FRONTIER_HOME / sys.frozen / OS 사용자 데이터 경로 해석
 │       │   ├── math_utils.py     # 결정론적 2D 노이즈, blake2b 시드 해시, 직교 레이 원점, 벡터/각도 헬퍼
-│       │   ├── types.py          # Typed 계약 (CURRENT_SCHEMA_VERSION=3, MAX_DAY_NUMBER=1_000_000, PhysicsCue, SurfaceMaterial)
+│       │   ├── types.py          # Typed 계약 (GameMode.SHOP/PORTAL/INN, CURRENT_SCHEMA_VERSION=3, MAX_DAY_NUMBER=1_000_000, PhysicsCue, SurfaceMaterial)
 │       │   └── events.py         # EventKind(str, Enum) 34종 및 GameEvent / make_event
 │       ├── data/
 │       │   ├── __init__.py
 │       │   ├── catalog.py        # 단일 진실 원천 (21 블록/20 구조물/79 아이템/57 레시피/8 적/8 마일스톤/SURFACE_MATERIALS/MOB_PHYSICS)
 │       │   └── i18n/
-│       │       └── ko.json       # 한국어 UI 문자열 테이블 (430키)
+│       │       └── ko.json       # 한국어 UI 문자열 테이블 (536키)
 │       ├── world/
 │       │   ├── __init__.py
-│       │   ├── generator.py      # 시드 기반 무한 바이옴/강/산/나무/광석 생성기 (공유 노이즈·컬럼 캐시 생성)
-│       │   ├── chunk.py          # Chunk(biomes/surfaces 캐시), WorldMap(edit_version·max_new_chunks 버짓·floor 정렬·델타 검증)
+│       │   ├── generator.py      # 시드 기반 무한 바이옴/강/산/나무/광석 생성기 + 지연 settlement_plan & 4-레이어 ChunkOverlay
+│       │   ├── chunk.py          # Chunk(biomes/surfaces 캐시), WorldMap(settlement_plan 노출·edit_version·max_new_chunks 버짓·floor 정렬·델타 검증)
 │       │   ├── mesher.py         # Panda3D 전면 와인딩(double_sided=False), 노출면 컬링·AO·수관 그림자·경량 식생
-│       │   └── physics.py        # 복셀 AABB 충돌(CollisionResult·서브스테핑·계단 스텝업), 수면 부력, 로드 전용 DDA 레이캐스트
+│       │   ├── physics.py        # 복셀 AABB 충돌(CollisionResult·서브스테핑·계단/도로 스텝업), 수면 부력, 로드 전용 DDA 레이캐스트
+│       │   └── settlements.py    # 결정론적 SettlementPlan(LRU-32), 다중 링 도시/마을/여관, A* 도로·아치형 다리, 복셀 블루프린트, 안전지대/보호 블록
 │       ├── game/
 │       │   ├── __init__.py
-│       │   ├── entities.py       # 분리형 버프, 마일스톤/통계 카운터, 비직렬화 운동학·작물 수분 캐시, SEC-F007 역직렬화 검증
+│       │   ├── entities.py       # PlayerState(gold/discovered_settlements)·NpcEntity·분리형 버프·통계 카운터·비직렬화 운동학·SEC-F007 검증
 │       │   ├── inventory.py      # 인벤토리·핫바(직접 장착)·장비(해제)·보관함·증표 드랍 면제·bool/음수 수량 거부
 │       │   ├── crafting.py       # 스테이션 메타 기반 can_craft, CraftAvailability, 원자적 스냅샷 롤백 execute_craft
 │       │   ├── combat.py         # 콤보·히트박스·투사체·대시·데미지/채굴 계산
-│       │   ├── day_night.py      # DayNightClock to_dict/from_dict, 해질녘 경고, 습격 스케줄
+│       │   ├── day_night.py      # DayNightClock to_dict/from_dict, advance_to_morning()(습격 무임승차 차단), 해질녘 경고, 습격 스케줄
+│       │   ├── economy.py        # 도시 상점 제로-차익거래(22구매/73판매/6보호), 원자적 롤백, MAX_GOLD/MAX_TRADE_QTY 입력 검증
 │       │   ├── save_store.py     # 2단계 3파일 원자적 커밋, 심볼릭 링크·손상 JSON·meta.slot_id 방어
-│       │   ├── persistence.py    # 스냅샷 내보내기/복원/상한 정규화·고아 chests 정리 (비직렬화 물리 필드 리셋)
-│       │   ├── landmarks.py      # 4바이옴 지형 안전 유적(횃불 40/상자 180 HP 불변식), 분리 전리품, 근접 발견
-│       │   ├── lifestyle.py      # 농사(edit_version 수분 캐시)·요리/섭취·실거리 낚시·허기 경고·HP 안전 클램프
-│       │   ├── defense.py        # 포탑 LOS(고정 18), 함정(spike_trap 상향 띄우기), 문 토글, 실시간 벽/문 HP
-│       │   ├── transport.py      # 관성 철로/수레·나룻배(고체 여유 검사), 탈것 회수, 웨이포인트(청크·유적 선로드)
-│       │   ├── bosses.py         # EnemyDef.biome 스폰, 습격 지상 재시도, 질량 넉백, 포물선 탄도, 보스 AoE 수직 Y 제한
+│       │   ├── persistence.py    # 스냅샷 내보내기/복원(v3 gold/discovered_settlements·복원 보스 안전지대 외곽 재배치·고아 chests 정리)
+│       │   ├── landmarks.py      # 4바이옴 지형 안전 유적(안전지대/도로 6블록 회피·횃불 40/상자 180 HP), 분리 전리품, 근접 발견
+│       │   ├── lifestyle.py      # 농사(수분 캐시)·요리/섭취·실거리 낚시·안전지대 아사 클램프 및 화로 회복·HP 안전 클램프
+│       │   ├── defense.py        # 포탑 LOS(고정 18)·함정·문 토글·실시간 벽/문 HP + 안전지대 포탑/함정/공성 차단
+│       │   ├── transport.py      # 공유 _teleport_player_to(), 관성 철로/수레·나룻배(고체 여유 검사), 탈것 회수, 웨이포인트
+│       │   ├── bosses.py         # 14점 안전지대 봉쇄·EnemyDef.biome 스폰·습격 지상 재시도·질량 넉백·포물선 탄도·보스 AoE 수직 Y 제한
 │       │   ├── milestones.py     # 개척 마일스톤 8종 평가 및 보상
-│       │   └── simulation.py     # 코디네이터 (1,482 LOC) + weapon_axe 근접 우선·PhysicsCue 버스·즉시 캐시 무효화·헬퍼 14종
+│       │   ├── settlements_runtime.py # 우호 NPC 하이드레이션·거점 발견·여관 휴식·도시/마을 포탈 네트워크 리프 모듈
+│       │   └── simulation.py     # 코디네이터 (1,660 LOC) + 거점·상점·포탈·여관·안전지대·공용 시설·블록/구조물 보호·PhysicsCue·헬퍼 확장
 │       ├── audio/
 │       │   ├── __init__.py
 │       │   └── synth.py          # SYNTH_VERSION=3 순수 Python WAV 29종 (멀티바 BGM 6 + SFX 23, 인메모리 캐시)
@@ -175,14 +178,14 @@ voxel_frontier/
 │           ├── __init__.py
 │           ├── atlas.py          # ATLAS_VERSION=3 PIL 32×32×2(256×256) 아틀라스 + 순수 PIL 방사형 그림자/비네트
 │           ├── shaders.py        # 인라인 GLSL 130 지형·수면 셰이더 + panda3d 벡터 클래스 캐시 + 폴백 헬퍼
-│           ├── mesh_builders.py  # 다관절 영웅/몬스터 5/보스 3/탈것/투사체/16분할 링/슬래시 호/그림자 절차적 메시
+│           ├── mesh_builders.py  # 다관절 영웅/몬스터 5/보스 3/우호 NPC 5역할(build_npc_model)/탈것/투사체/16분할 링/슬래시 호/그림자
 │           ├── vfx.py            # 엔티티 풀링 기반 바운스 3D 파편·슬래시·충격파·보스 예고 링·현수선 낚싯줄·PhysicsCue VFX
-│           ├── ui_theme.py       # 시맨틱/비네트/미니맵 화살표 색상·타이포 토큰 및 한글 폰트 로더
-│           ├── world_renderer.py # double_sided=False 청크, cam_yaw 기준 구름/하늘, 정적 구조물 flatten_strong, 셰이더/입자
-│           ├── entity_renderer.py# 다관절 엔티티·장비 dirty-check·정지 그림자 캐시·플로팅 텍스트 풀링·이벤트 FX
+│           ├── ui_theme.py       # 시맨틱/거점·안전지대·골드·포탈·여관/비네트/미니맵 도로·다리·거점·화살표 색상 토큰 및 한글 폰트 로더
+│           ├── world_renderer.py # settlement_nodes·6슬롯 PointLight 통합, double_sided=False 청크, cam_yaw 구름/하늘, flatten_strong, 셰이더/입자
+│           ├── entity_renderer.py# npc_nodes(5역할 호흡·시선·16m 이름표·그림자), 다관절 엔티티·장비 dirty-check·플로팅 텍스트 풀·이벤트 FX
 │           ├── audio_player.py   # set_ambient/stop_ambient(60Hz setVolume dirty-check), SFX/BGM 볼륨 채널, Filename.fromOsSpecific
-│           └── hud.py            # 전수 dirty-check, 유휴 _hurt_flash 비활성, 4블록 양자화 미니맵+cam_yaw 화살표, 방사형 비네트, Pause 품질 토글
-└── tests/                        # 39 테스트 모듈, 595 수집 항목
+│           └── hud.py            # 안전지대 배지·골드·거점 나침반·미니맵 도로/거점/외곽 핍·show_shop/show_portal/show_inn·전수 dirty-check·비네트·품질 토글
+└── tests/                        # 48 테스트 모듈, 800 수집 항목
     ├── test_world_generation.py
     ├── test_chunk_and_mesher.py
     ├── test_physics_and_raycast.py
@@ -211,7 +214,12 @@ voxel_frontier/
     ├── test_turn5_audit_regressions.py
     ├── test_turn7_audit_regressions.py
     ├── test_turn8_audit_regressions.py
-    └── e2e/                      # Tier 1~4(기존 + gfx-phys-v1 94건), 콘텐츠 무결성, 계약/AST 보안, 렌더 스텁
+    ├── test_s1_settlements_worldgen.py
+    ├── test_s2_gameplay_economy_safezone.py
+    ├── test_s3_render_settlements_npcs.py
+    ├── test_s4_hud_modals_app_smoke.py
+    ├── test_settlement_tier5_hardening.py
+    └── e2e/                      # Tier 1~4(기존 + gfx-phys-v1 94건 + settlement 114건), 콘텐츠 무결성, 계약/AST 보안, 렌더 스텁
 ```
 
 ## 9. 핵심 동작 정의 및 상태 전이
@@ -224,6 +232,9 @@ PLAYING <-> PAUSED (Esc; _keybinds_open 시 Esc로 show_paused 복귀)
 PLAYING <-> INVENTORY (I 또는 시설 F -> 매칭 탭 오픈)
 PLAYING <-> STORAGE (F on chest)
 PLAYING <-> WAYPOINT (F on waypoint_obelisk)
+PLAYING <-> SHOP (F on city shop/shopkeeper; Esc 닫기)
+PLAYING <-> PORTAL (F on city/village portal/portal_keeper; Esc 닫기)
+PLAYING <-> INN (F on city/village/roadside inn/innkeeper; Esc 닫기)
 PLAYING <-> MILESTONES 오버레이 (J; Esc로 닫기)
 PLAYING -> VICTORY 모달 (3대 보스 전원 처치 1회; 계속 탐험하기)
 PLAYING -> DEAD (hp <= 0) -> PLAYING (Respawn 버튼)
@@ -244,13 +255,13 @@ PAUSED -> TITLE (저장 시도 → 상태/오디오 초기화 → 타이틀)
 | `Tab` / `B` | 건축 고스트 프리뷰 모드 토글 | `build_mode` ON/OFF + 범위 링 |
 | `T` | 건축물 90° 회전 (`build_rotation`) | `build_mode` 시 적용 |
 | `R` / `V` / `C` | 액티브 스킬 1 / 2 / 3 | `whirlwind` / `ground_slam` / `vital_surge` (HUD 버튼 클릭 가능) |
-| `F` | 상호작용 | 낚아올리기/하차/묘비 회수/탑승/작물 수확/모닥불(최초 점화+회복+부활 지정)/시설 **해당 제작 탭 바로 열기**/보관함/웨이포인트/제단 안치/문 토글 |
+| `F` | 상호작용 | 도시 상점/상인(`SHOP`)·도시/마을 포탈/관리인(`PORTAL`)·여관/여관 주인(`INN`)·도시 공용 제작 시설·우호 NPC 대화 / 낚아올리기/하차/묘비 회수/탑승/작물 수확/모닥불(최초 점화+회복+부활 지정)/시설 **해당 제작 탭 바로 열기**/보관함/웨이포인트/제단 안치/문 토글 |
 | `X` | 근처/탑승 탈것 회수 | 반경 `6.0` 내 배치·탑승 중인 `minecart`/`rowboat` 원자적 회수 (탈것 근접 시 HUD `[X] 회수` 힌트 표시) |
 | `I` | 인벤토리/8탭 제작/강화 패널 토글 | |
 | `J` | 개척 마일스톤 & 보스·제단 진행 패널 토글 | `PLAYING` 중 오버레이 |
 | `M` | 미니맵 확장 토글 | |
 | `F5` | 즉시 수동 저장 | 토스트 메시지 표시 (`--no-save` 시 건너뜀) |
-| `Esc` | 열린 패널/조작키/마일스톤 닫기 또는 일시정지 | `WORLD_SELECT`에서는 `TITLE` 복귀 |
+| `Esc` | 열린 패널(`SHOP`/`PORTAL`/`INN`/`INVENTORY`/`STORAGE`/`WAYPOINT`)/조작키/마일스톤 닫기 또는 일시정지 | `WORLD_SELECT`에서는 `TITLE` 복귀 |
 
 ### 9.3 낮/밤 주기 및 습격 규칙
 - `DAY_CYCLE_SECONDS = 360.0` (시작값 `time_of_day = 0.15`, 1일차 밝은 아침)
@@ -272,6 +283,8 @@ PAUSED -> TITLE (저장 시도 → 상태/오디오 초기화 → 타이틀)
 - **모닥불(`campfire`)**: 신규 배치 시 미활성(`activated=False`)으로 놓이며, 최초 `F` 상호작용 시 점화(`activated=True`)·`respawn_anchor` 지정과 함께 **1회 한정 즉시 회복(`HP +20`, `toast.campfire_healed`)**을 제공한다(이후 `F`는 부활 지점 갱신 `toast.campfire_set`, 반경 `4.5` 온기 `+2.2 HP/s`). 철거 시 앵커 자동 복구.
 - **사망/부활**: 장착 슬롯, 레벨/XP, `potion`/`seed`/`structure`/`vehicle`/`summon`/장비 및 **`kind == "trophy"`(보스 증표)**는 보존. `ItemDef.kind ∈ {"resource", "block", "food"}` 및 `quantity >= 2` 스택의 `floor(qty * 0.35)`(최소 `1`)만 `gravestone`에 보관하고 `respawn_anchor`로 부활한다.
 - **탈것 회수**: 배치된 `minecart`/`rowboat`는 반경 `VEHICLE_RECLAIM_RANGE=6.0` 내(또는 탑승 중)에서 `reclaim_vehicle()`로 원자적 회수(`toast.inv_full` 시 엔티티 보존).
+- **거점·도로·다리 (`world/settlements.py`)**: 시작 도시(`start_city`, `dist 22..30`, 스폰 보호 구역 `x ∈ [-12, 18], z ∈ [-5, 17]` 제외), 링 1 마을 2곳(`dist 92..130`), 링 2 변경 도시 1곳 + 마을 2곳(`dist 175..235`), 길가 여관 `2~4`곳을 밀집 방지 최소 거리(`150/85/45/60`, 안전지대 `+6.0`)로 결정론적 배치한다. MST + 루프 6블록 A* 도로(`|dy| ≤ 1`, `+4` 머리 위 여유)와 강바닥 접지 교각·나룻배 통항(`y=15, 16`) 아치형 `BRIDGE_PLANK` 다리를 생성한다.
+- **포탈·상점 경제·여관·14점 안전지대**: 도시·마을 무료 포탈(`0G`, `1.5s` 쿨타임, `list_waypoints()` 분리), 도시 상점(`PlayerState.gold=50`, `MAX_GOLD=1_000_000_000`, 구매 22/판매 73/보호 6, 수학적 제로-차익거래, 사망 시 골드 보존), 여관 무료 회복·귀환지 지정·아침 스킵(습격 무임승차 차단), 14개 경로 안전지대 봉쇄(스폰·습격·보스·어그로·경계·공격/스킬·피해·투사체 2D 선분-원 차단·포탑·함정·공성), 거점/다리 보호 블록(`is_protected_block`) 채굴·배치·경작 차단, 안전지대 아사 HP 클램프 및 화로 회복(`+1.2 HP/s`), 유적 6블록 회피를 적용한다.
 
 ## 11. 경계 타입 및 계약 (`core/types.py`, `core/events.py`)
 
@@ -282,7 +295,8 @@ MAX_DAY_NUMBER: int = 1_000_000
 class GameMode(str, Enum):
     TITLE = "title"; WORLD_SELECT = "world_select"; PLAYING = "playing"
     PAUSED = "paused"; INVENTORY = "inventory"; STORAGE = "storage"
-    WAYPOINT = "waypoint"; DEAD = "dead"
+    WAYPOINT = "waypoint"; SHOP = "shop"; PORTAL = "portal"; INN = "inn"
+    DEAD = "dead"
 
 class DayPhase(str, Enum):
     DAY = "day"; DUSK = "dusk"; NIGHT = "night"; DAWN = "dawn"
@@ -339,21 +353,27 @@ class BlockId(IntEnum):
   - `teleport_to_waypoint(struct_id: str) -> tuple[ActionResult, list[GameEvent]]`
   - `respawn_player() -> ActionResult`
   - `active_ambient_track() -> str`
+  - `safe_zone_at(x: float | None = None, z: float | None = None) -> SettlementRecord | None`, `is_in_safe_zone(x=None, z=None) -> bool`, `current_settlement() -> SettlementRecord | None`
+  - `list_settlements() -> list[SettlementSummary]`, `nearest_settlement(kind: str | None = None) -> SettlementSummary | None`
+  - `list_portals() -> list[PortalInfo]`, `teleport_to_portal(settlement_id: str) -> tuple[ActionResult, list[GameEvent]]`
+  - `shop_catalog() -> list[ShopEntry]`, `shop_sell_price(item_id: str) -> int`, `shop_buy(item_id: str, qty: int = 1) -> tuple[ActionResult, list[GameEvent]]`, `shop_sell(item_id: str, qty: int = 1) -> tuple[ActionResult, list[GameEvent]]`
+  - `rest_at_inn(settlement_id: str | None = None, *, advance_to_morning: bool = False) -> tuple[ActionResult, list[GameEvent]]`
+- 거점·경제 데이터클래스 및 `SettlementPlan` 조회 8종: `ShopEntry`, `PortalInfo`, `SettlementSummary`, `NpcEntity`, `SettlementPlan.{safe_zone_at, is_in_safe_zone, is_protected_block, is_road_step, road_cell_kind, nearby_station_types, list_portal_settlements, nearest_settlement}`
 - `InventoryState.unequip(slot_key: str) -> bool`, `swap_or_equip(source_container, index, ...) -> bool` (핫바 직접 장착 지원)
-- `DayNightClock.to_dict() / from_dict(data)`
-- `WorldMap.get_terrain_surface_y(wx, wz) -> int`, `WorldMap.get_water_surface_y(wx, wy, wz) -> float | None`, `WorldMap.is_chunk_loaded_at(x, z) -> bool`, `WorldMap.is_solid_if_loaded(x, y, z) -> bool`, `WorldMap.is_water_if_loaded(x, y, z) -> bool`, `WorldMap.get_water_surface_y_if_loaded(wx, wy, wz) -> float | None`
+- `DayNightClock.to_dict() / from_dict(data) / advance_to_morning()`
+- `WorldMap.get_terrain_surface_y(wx, wz) -> int`, `WorldMap.get_water_surface_y(wx, wy, wz) -> float | None`, `WorldMap.is_chunk_loaded_at(x, z) -> bool`, `WorldMap.is_solid_if_loaded(x, y, z) -> bool`, `WorldMap.is_water_if_loaded(x, y, z) -> bool`, `WorldMap.get_water_surface_y_if_loaded(wx, wy, wz) -> float | None`, `WorldMap.settlement_plan -> SettlementPlan`
 - `move_and_collide_detailed(...) -> CollisionResult`, `compute_submersion(...) -> tuple[float, float | None]`, `sample_water_wave(wx, wz, t) -> tuple[float, float, float]`
-- `VoxelWorldRenderer.set_quality(level: str)`, `EntityRenderer.set_quality(level: str)`, `EntityRenderer.handle_physics_cues(cues, world=None)`, `HudController(..., on_graphics_quality=None)` / `set_graphics_quality_label(level: str)`
+- `build_npc_model(parent, npc, *, init_pos)`, `VoxelWorldRenderer.set_quality(level: str)`, `EntityRenderer.set_quality(level: str)`, `EntityRenderer.handle_physics_cues(cues, world=None)`, `HudController(..., on_graphics_quality=None, on_shop_buy=None, on_shop_sell=None, on_portal_travel=None, on_inn_rest=None)` / `set_graphics_quality_label(level: str)` / `show_shop(sim)` / `show_portal(sim)` / `show_inn(sim)`
 - `SaveStore`: `list_slots()`, `create_world()`, `save_world()`, `load_world()`, `delete_world()`
 - `resolve_runtime_root()`, `deterministic_seed()`, `compute_ortho_ray_origin()`
 
 ## 12. 영속성·설정·진행 정책
 - 저장 위치: `<runtime_root>/saves/<slot_id>/` (로그: `<runtime_root>/logs/voxel_frontier.log`)
   - `meta.json` (`schema_version: 3`, `timespec="microseconds"`)
-  - `player.json`: 위치, 스탯, 인벤토리 `27`, 핫바 `9`, 장착 `3`, 부활 앵커, `defeated_bosses`, `gear_upgrades`, 분리형 버프(`buff_attack_timer`, `buff_speed_timer`), `completed_milestones`, `discovered_landmarks`, 진행 통계 카운터 5종(`wood_gathered`, `metal_smelted`, `crops_harvested`, `fish_caught`, `raids_survived`)
-  - `world_delta.json` (`schema_version: 3`): `deltas`, `structures`, `chests`, `gravestones`, `crops`, `vehicles`, `claimed_landmarks`, 확장 선택 필드(`day_night_state`, `drops`, `active_boss`, `riding_vehicle_id`) — `v1`/`v2`/기존 `v3` 로드 시 누락 필드는 안전 기본값으로 폴백
+  - `player.json`: 위치, 스탯, `gold`(`0..1_000_000_000`, 신규 월드 `50` / 레거시 `v1–v3` 누락 시 `0`), `discovered_settlements`(신규 `["start_city"]` / 레거시 `[]`), 인벤토리 `27`, 핫바 `9`, 장착 `3`, 부활 앵커, `defeated_bosses`, `gear_upgrades`, 분리형 버프(`buff_attack_timer`, `buff_speed_timer`), `completed_milestones`, `discovered_landmarks`, 진행 통계 카운터 5종(`wood_gathered`, `metal_smelted`, `crops_harvested`, `fish_caught`, `raids_survived`)
+  - `world_delta.json` (`schema_version: 3`): `deltas`, `structures`, `chests`, `gravestones`, `crops`, `vehicles`, `claimed_landmarks`, 확장 선택 필드(`day_night_state`, `drops`, `active_boss`, `riding_vehicle_id`) — `v1`/`v2`/기존 `v3` 로드 시 누락 필드는 안전 기본값으로 폴백. 복원 시 활성 보스가 안전지대 내부에 있으면 외곽으로 강제 재배치하고 일시 포탈/안전지대 타이머를 초기화한다.
 - **2단계 3파일 원자적 커밋**: 사전 심볼릭 링크 검사(`.tmp` 포함) → `allow_nan=False` 사전 직렬화 → 3개 `.tmp` 작성/`fsync` → 순차 `os.replace()` (실패 시 미커밋 `.tmp` 정리).
-- **손상/변조 복원 정책**: `persistence.py` 상한 검증(`_MAX_COORD_ABS=1_000_000_000`, `_MAX_DROP_TTL=180.0`, `_MAX_BUFF_MULT=5.0`, `_MAX_BUFF_TIMER=3600.0`, `_MAX_SKILL_CD=600.0`, `_MAX_STRUCT_HP=1_000_000`, `_MAX_LEVEL=1_000`, `_MAX_COUNTER=1_000_000_000`, `_MAX_BASE_STAT=100_000`, `_MAX_ID_LEN=64`).
+- **손상/변조 복원 정책**: `persistence.py` 상한 검증(`_MAX_COORD_ABS=10_000_000`, `_MAX_DROP_TTL=180.0`, `_MAX_BUFF_MULT=5.0`, `_MAX_BUFF_TIMER=3600.0`, `_MAX_SKILL_CD=600.0`, `_MAX_STRUCT_HP=1_000_000`, `_MAX_LEVEL=1_000`, `_MAX_COUNTER=1_000_000_000`, `_MAX_BASE_STAT=100_000`, `_MAX_ID_LEN=64`).
 - **잔여 한계**: 비보스 일반 습격자 개체 목록은 `WorldSnapshot` v3에 영속화하지 않습니다.
 
 ## 13. 확정 수식 (Formulas)
@@ -376,7 +396,7 @@ class BlockId(IntEnum):
 ## 14. 실데이터 기준표 (`data/catalog.py` 검증 기준)
 
 ### 14.1 플레이어 기본값 및 요약 수량
-`max_hp=100`, `max_stamina=100`, `max_hunger=100`, `base_attack=8`, `base_def=0`, `move_speed=6.0`, `jump_velocity=8.4`, `gravity=24.0`, `dash_speed=16.5`, `dash_duration=0.20`, `dash_inv=0.24`, `dash_cost=22`, `dash_cd=0.65`, `pickup_radius=2.1`, `reach=6.0`.  
+`max_hp=100`, `max_stamina=100`, `max_hunger=100`, `base_attack=8`, `base_def=0`, `gold=50`, `move_speed=6.0`, `jump_velocity=8.4`, `gravity=24.0`, `dash_speed=16.5`, `dash_duration=0.20`, `dash_inv=0.24`, `dash_cost=22`, `dash_cd=0.65`, `pickup_radius=2.1`, `reach=6.0`.
 시작 핫바: `wood_sword`×1, `wood_pickaxe`×1, `wood_axe`×1, `torch`×4, `berry`×6, `planks`×12, `campfire`×1.
 카탈로그 총량: **블록 `21` · 구조물 `20` · 아이템 `79` · 레시피 `57` · 몬스터/보스 `8` · 스킬 `3` · 바이옴 `4` · 마일스톤 `8`**.
 
@@ -440,7 +460,15 @@ class BlockId(IntEnum):
 | `wayfarer` | `waypoints_placed` | 2 | 160 | `power_elixir`×1 |
 | `frontier_champion` | `bosses_defeated` | 3 | 350 | `crystal_shard`×10 |
 
-## 15. 단계별 로드맵 및 Phase 2~4 / `v0.6.0` 상세 계약
+### 14.6 거점 규격 및 도시 상점 경제 요약 (`world/settlements.py`, `game/economy.py`)
+| 구분 | 크기 / 안전지대 반경 | 포함 시설 및 NPC |
+|---|---|---|
+| 도시 (`city`, 2+) | `25×25` (`footprint_r=12`) / `safe_r=18.0` | 광장, 포탈(`has_portal=True`), 상점(`has_shop=True`), 여관(`has_inn=True`), 공용 제작 구역(4종 스테이션), 민가 2채, 성벽/성문/등불 / `shopkeeper`, `innkeeper`, `portal_keeper`, `guard`, `villager` |
+| 마을 (`village`, 4+) | `17×17` (`footprint_r=8`) / `safe_r=14.0` | 광장, 포탈(`has_portal=True`), 여관(`has_inn=True`), 민가 2채 (상점 없음) / `innkeeper`, `villager` |
+| 길가 여관 (`inn`, 2~4) | `11×11` (`footprint_r=5`) / `safe_r=10.0` | 여관 본채(`has_inn=True`), 이정표 (포탈·상점 없음, 도로 중심선 `<= 12`블록) / `innkeeper` |
+- **상점 경제 (`game/economy.py`)**: 구매 `22`종(채집 재료 `15` + 기초 소비품 `7`), 판매 `73`종(제작품 원재료 대비 중앙값 `+29%` 수익), 보호 `6`종(보스 증표·제단) 및 장착 장비 제외, 정확 유리수 기준 전 아이템/레시피/블록 최대 차익비 `61/87 ≈ 0.7011 < 1.0` (제로-차익거래).
+
+## 15. 단계별 로드맵 및 Phase 2~4 / `v0.6.0` / `v0.7.0` 상세 계약
 
 ### Phase 1 (`v0.1.0`) — 코어 플레이어블
 무한 청크(`16×16×48`, 4바이옴) + 코어 물리/채굴/건축 + 쿼터뷰 직교 카메라 + 4종 무기 콤보/대시/스킬 3종 + 몬스터 5종 + 낮/밤·습격 + 제작/용광로/보관함/방어 포탑 + 다중 슬롯 델타 저장 + 절차적 오디오 + 한국어 UI.
@@ -480,6 +508,13 @@ class BlockId(IntEnum):
   - `DBG-F013` / `DBG-F014` / `DBG-F017` / `DBG-F018`: `respawn_player()` 부활 청크 즉시 선로드, `--self-check` 기존 `saves/` 보존 체크, `pyinstaller_entry.py` `--smoke-frames=N`/`os.devnull` 보정, `.gitlab-ci.yml` `packaging`/태그 버전 패리티, `entity_renderer.py` 수직 오프셋 단일화 및 `knock_dir` 방향성 스파크 연결.
   - `SEC-F006` / `IMP-F012`~`F014`: `SaveStore.__init__`/`atlas.py`/`synth.py` 심볼릭 링크 거부, `_LANG_RE` `\A...\Z`, 잔여 하드코딩 한국어 UI 문자열 `ko.json`(`430`키) 전수 외부화, `shaders.py` `pow(max(..., 1e-5))` 방어, `tests/test_turn4_audit_regressions.py`(`7`) + `tests/test_turn5_audit_regressions.py`(`8`) 추가 및 Turn 6 재감사 **`PASS`**(지적 `0`건).
 
+### 거점·도로·다리·포탈·상점·안전지대 업그레이드 (`v0.7.0`, S1~S4 + E2E + Final F16)
+- **S1 (절차적 거점·도로망·아치형 다리·안전지대 공간 계획)**: `GameMode.SHOP`/`PORTAL`/`INN`, `world/settlements.py`(LRU-32 `SettlementPlan`, 시작 도시 + 링1/링2 + 길가 여관, 스폰 보호 구역 제외, 밀집 방지 최소 거리, MST+루프 6블록 A* 도로·나룻배 통항 아치형 다리, 4-레이어 `ChunkOverlay`), `world/{generator,chunk}.py`.
+- **S2 (경제·상점·포탈·여관·우호 NPC·14점 안전지대·v3 영속성)**: `game/economy.py`(제로-차익거래 22구매/73판매/6보호·원자적 롤백), `game/settlements_runtime.py`(무료 포탈/여관/NPC/발견), `DayNightClock.advance_to_morning()`, 14점 안전지대 봉쇄·블록/구조물 보호·유적 6블록 회피, `player.json` `gold`/`discovered_settlements` v3 하위 호환 및 복원 보스 재배치.
+- **S3 (3D 거점 시설·우호 NPC 모델·조명)**: `build_npc_model()` 5역할, `world_renderer.settlement_nodes`/`_settlement_anim` 9종 시설·포탈 소용돌이·결계 링·6슬롯 `PointLight` 통합, `entity_renderer.npc_nodes`/`_npc_shadows` 16m 이름표·접지 그림자.
+- **S4 (HUD·미니맵·상점/포탈/여관 모달·앱 배선·i18n·D3D 문서)**: `ui_theme.py` 11종 토큰, `hud.py` 안전지대 배지·골드·거점 나침반·미니맵 도로/다리/거점/포탈/외곽 핍·`show_shop`/`show_portal`/`show_inn`, `app.py` 4콜백·Esc/단축키 격리·포탈 스냅·29 WAV 재사용, `ko.json`(`536`키), D3D 문서 10종 동기화, E2E `114`건 포함 `775` 테스트 달성.
+- **Final (`F16`, Phase 1~2 Tier 5 화이트박스 적대적 강화)**: 21건 화이트박스 결함 전량 수정(거점 보호 셀 구조물 배치 차단 및 `_in_reach` 엄격 정수 블록 좌표 검증, 전 조회/도달/전투/방어/화로/소환/퇴거 헬퍼 `1e7` 유한 좌표·방향 정규화·토템 보존 가드, 영속성/`CropState` `1e7` 상한 정렬 및 `restore_snapshot` `GameMode.PLAYING` 초기화, `rest_at_inn` 비수치/`<= 0` HP 거부·`max_dist`/`radius`/`teleport_to_waypoint` 검증 및 `Y` `1e7` 정합, `_teleport_player_to` 탑승물 정지·하차 이벤트, `hud.py` 실엔진 Ursina 8.3 `_click_kw()` 전 모달 확대·`>4,300`자리 정수/`MAX_GOLD`/XP/`±1e308`/공격력/부분 스텁 방어, `world_renderer.py` float32 `[-1e6, 1e6]` 클램프, 미사용 import `12`건 정리) + `tests/test_settlement_tier5_hardening.py`(`25`건) 추가, 전체 `48` 모듈 `800` 테스트 통과.
+
 ## 16. 명령 및 검증 기준
 - 런타임 의존성 설치: `pip install -r requirements.txt`
 - 개발/테스트 의존성 설치: `pip install -r requirements-dev.txt` (또는 `pip install -e ".[dev]"`)
@@ -495,7 +530,8 @@ class BlockId(IntEnum):
 - `SLOT_ID_RE = r"\A[a-zA-Z0-9_-]{1,40}\Z"` (`fullmatch()`), `meta.slot_id == 디렉터리명` 일치 검사.
 - 저장/로드/삭제(`saves_root`·슬롯·JSON·`.tmp`), 로그(`logs/`·`voxel_frontier.log`), 런타임 캐시(`.cache/`·`voxel_atlas.png`·`.cache/audio/*.wav`·`.synth_version`·`.tmp`)는 **심볼릭 링크를 거부**하고 `Path.resolve()` 경계 검증을 통과해야 한다.
 - `load_i18n(lang)`의 `lang`은 `\A[a-zA-Z0-9_-]{2,16}\Z` 패턴 및 `i18n` 디렉터리 하위 `resolve()` 경계 검증을 통과해야 한다.
-- 외부 네트워크 호출 및 임의 코드 실행(`__import__`, `exec`, `eval`, `pickle`/`marshal`/`shelve`/`runpy`, `numpy`) 금지; `tests/e2e/test_contracts_and_security.py` 및 `test_gfx_phys_tier2.py` AST 스캔으로 강제.
+- `gold`(`0..1_000_000_000`, `bool`/비정수 거부)·`discovered_settlements`(시드 허용 목록·길이 `<= 64`)·상점 `qty`(`bool`/비정수/`<= 0`/`> 999` 거부, 만석 롤백)·포탈 `settlement_id` 및 안전지대 좌표 상한(`1e7`)을 엄격 검증한다.
+- 외부 네트워크 호출 및 임의 코드 실행(`__import__`, `exec`, `eval`, `pickle`/`marshal`/`shelve`/`runpy`, `numpy`) 금지; `tests/e2e/test_contracts_and_security.py`, `test_gfx_phys_tier2.py`, `test_settlement_tier2.py` AST 스캔으로 강제.
 - `app.py` 저장 실패 토스트 및 `win32`/`frozen` `MessageBoxW` 대화상자는 내부 예외 원문을 노출하지 않고 `<runtime_root>/logs/voxel_frontier.log`에만 기록한다.
 - Panda3D 파일 I/O(`world_renderer`, `audio_player`, `app.py` 스크린샷)는 `Filename.fromOsSpecific()`으로 한글 경로를 안전하게 처리한다.
 

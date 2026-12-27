@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 감사 및 로드맵 (`audit_roadmap.md`)
 
-> 문서 버전: `0.6.0` (`[Unreleased]` Turn 7·8 감사 보완 반영) | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `SECURITY.md`
+> 문서 버전: `0.7.0` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 7·8 감사 보완 반영) | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `SECURITY.md`
 
 ## 1. Phase별 목표 및 검증 포인트
 
@@ -124,6 +124,14 @@
   2. `python3 -m compileall -q src tests packaging`, Ruby `YAML.safe_load_file` 2건, `git diff --check`, `--self-check`(`self-check OK: i18n=430 wavs=29 atlas=25110 bytes frozen=False`, `saves/` 미생성), `IMP-F019` 잔여 표기 `0`건. (PASS)
   3. GitHub Actions `51833111394` (`main`, 커밋 `15692f2`): `Headless Tests` `2m13s`(`595 passed in 117.98s`, 경고 `0`건) / `Offscreen Smoke` `52s`(실엔진 카메라 불변식 통과 + `ci_smoke.png` 업로드) / `Build Windows Desktop App` `1m16s` 전량 **`success`**, `VoxelFrontier.exe --self-check` 실측(`self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True`, `110` bytes 로그), `VoxelFrontier-v0.6.0-windows-x64.zip` (`71,673,390` bytes, 최상위 단일 폴더 `VoxelFrontier/`), Node.js 20 경고 `0`건. (PASS)
 
+### 거점·도로·다리·포탈·상점·안전지대 업그레이드 (완료 — `v0.7.0`, S1~S4 + E2E + Final F16 + 독립 Victory Audit `VICTORY CONFIRMED`)
+- [x] **S1 (`37` 신규 테스트, 감사 `CLEAN`)**: `core/types.py`(`GameMode.SHOP`/`PORTAL`/`INN`), `world/settlements.py`(LRU-32 `SettlementPlan`, 시작 도시 + 링1 마을 2 + 링2 변경 도시 1·마을 2 + 길가 여관 `2~4`, 스폰 보호 구역 제외, 밀집 방지 최소 거리, MST+루프 6블록 A* 도로·1-Lipschitz 경사·나룻배 통항 아치형 다리, 4-레이어 `ChunkOverlay`), `world/{generator,chunk}.py`, `tests/test_s1_settlements_worldgen.py` (`632 passed`, 96+38 시드 스트레스 결함 0건).
+- [x] **S2 (`9` 신규 테스트, 감사 `CLEAN`)**: `game/{economy,settlements_runtime}.py` 신규 등 11개 `game/` 모듈 — `PlayerState.gold`/`discovered_settlements` v3 하위 호환, `Fraction` 정확 유리수 제로-차익거래(22구매/73판매/6보호), 무료 포탈/여관·아침 스킵 습격 무임승차 차단, 14점 안전지대 봉쇄(`1,145/1,145` 매트릭스), `tests/test_s2_gameplay_economy_safezone.py` (`641 passed`).
+- [x] **S3 (`10` 신규 테스트, 감사 `CLEAN`)**: `render/{mesh_builders,world_renderer,entity_renderer}.py` — `build_npc_model` 5역할 지연 import, `settlement_nodes`/`_settlement_anim` 9종 시설·포탈 소용돌이·결계 링·6슬롯 `PointLight` 통합, `npc_nodes`/`_npc_shadows` 16m 이름표·접지 그림자, `tests/test_s3_render_settlements_npcs.py` (`99/99` 렌더 스위트 + `3/3` S3 E2E, `xvfb-run` 실엔진 스모크 `RC=0` `1.27MB`).
+- [x] **E2E (`SETTLEMENT_E2E_READY: v0.7.0`, `114` 수집 항목, 감사 `CLEAN`)**: `tests/e2e/test_settlement_tier{1..4}.py` (Tier 1 `48` / Tier 2 `48` / Tier 3 `12` / Tier 4 `6`, `758` 단언).
+- [x] **S4 (`10` 신규 테스트, `775/775 PASS`)**: `render/{ui_theme,hud}.py`(11토큰, 안전지대 배지·골드·거점 나침반·미니맵 도로/다리/거점/포탈/외곽 핍·`show_shop`/`show_portal`/`show_inn`), `app.py`(4콜백·Esc/단축키 격리·포탈 스냅·29 WAV 재사용), `data/i18n/ko.json`(`536`키), `tests/test_s4_hud_modals_app_smoke.py`(`10`), D3D 루트 문서 10종 동기화.
+- [x] **Final (`F16`, Phase 1 + Phase 2 Tier 5 강화, 최종 `800/800 PASS`)**: Phase 1 경계 보완(`775/775`) + Phase 2 화이트박스 적대적 감사 21건 전량 수정(거점 보호 셀 구조물 배치 차단 및 `_in_reach` 엄격 정수 블록 검증, 조회/도달/전투/방어/화로/소환/퇴거 `1e7` 유한 가드·토템 보존·`summon_boss` 방향 정규화, `persistence`/`CropState` `1e7` 정렬·`restore_snapshot` `GameMode.PLAYING` 초기화, `rest_at_inn` 비수치/`<= 0` HP 거부·`max_dist`/`radius`/`teleport_to_waypoint` 검증 및 `Y` `1e7` 정합, `_teleport_player_to` 탑승물 정지·하차 이벤트, `hud.py` 실엔진 Ursina 8.3 `_click_kw()` 전 모달 확장·`>4,300`자리 정수/`MAX_GOLD`/XP/`±1e308`/공격력/부분 스텁 방어, `world_renderer.py` float32 `[-1e6, 1e6]` 클램프, 미사용 import `12`건 제거) + `tests/test_settlement_tier5_hardening.py`(`25`건) 추가, 최종 게이트(`48` 모듈 `800/800 PASS`, `45` `.py`/`31,530` LOC, `compileall`, `--self-check` `i18n=536`, `xvfb-run` 12프레임 스모크 + 실엔진 모달/한글 스샷 프로브, `git diff --check`) 전량 통과.
+
 ### Phase 5 후보 (추후 진행 예정)
 - [ ] 실기기 Windows에서 릴리스 ZIP(`VoxelFrontier.exe`) 실행·한글 폰트(`malgun.ttf`)·OpenAL 오디오·마우스 피킹 검증
 - [ ] `windows-latest` 러너의 GDI Generic OpenGL 1.1 제약 하에서 `.exe` 스모크 단계 실측 검증
@@ -138,4 +146,6 @@
 | 3파일 순차 `os.replace()` 전원 차단 창 | 하 | 3파일 사전 심볼릭 링크 검사 + `allow_nan=False` 사전 직렬화 + `.tmp` `fsync` 후 커밋 (`SECURITY.md` §5) |
 | 비보스 습격자 `WorldSnapshot` v3 미저장 | 하 | 습격 플래그(`raid_spawned_today`, `raid_active`, `raid_damage_taken`, `dusk_warned_today`) 및 활성 보스/드랍/탑승 탈것은 v3에 보존 |
 | 무한 청크 생성/메싱 프레임 드랍 | 중 | 노출면 컬링 + LUT/지연 바이옴 캐시 + 인접 청크 `dirty` 전파 + 프레임당 리빌드 `2`청크 제한 + 미니맵 캐싱 |
+| 절차적 거점·도로 생성 지연 | 중 | `SettlementPlan` 시드별 LRU-32 캐시 + 6블록 거친 A* 탐색 + 4-레이어 `ChunkOverlay` 지연 적용(`sample_column()` 무손상) |
+| 상점 경제 차익거래 · 안전지대 우회 | 하 | 정확 유리수(`Fraction`) 제로-차익거래 검증 + 원자적 스냅샷 롤백 + 14개 경로 안전지대 봉쇄 + 2D 선분-원 투사체 차단 |
 | 세이브 손상 및 경로 트래버설 | 하 | `SLOT_ID_RE` `\A...\Z` + 심볼릭 링크 거부 + `meta.slot_id` 일치 + `persistence.py` 상한 검증 + 정규 ASCII 델타 검증 + AST 보안 테스트 |

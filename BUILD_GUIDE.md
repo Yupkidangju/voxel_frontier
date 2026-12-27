@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 빌드 및 실행 가이드 (`BUILD_GUIDE.md`)
 
-> 문서 버전: `0.6.0` | 기준 문서: `spec.md`, `.gitlab-ci.yml`, `.github/workflows/windows-release.yml`, `voxel_frontier.spec`, `SECURITY.md`
+> 문서 버전: `0.7.0` (거점·도로·다리·포탈·상점·안전지대 업그레이드 반영) | 기준 문서: `spec.md`, `.gitlab-ci.yml`, `.github/workflows/windows-release.yml`, `voxel_frontier.spec`, `SECURITY.md`
 
 ## 1. 사전 요구 사항
 - Python `3.11+` (검증 환경: `3.12.16`)
@@ -29,7 +29,7 @@ python3 -m pip install -e ".[dev]"
   1. `VOXEL_FRONTIER_HOME` 환경변수 지정 경로
   2. 개발 체크아웃 루트 (`not getattr(sys, "frozen", False)` 이고 `spec.md` 존재 시)
   3. 휠 설치형/번들(`sys.frozen`) 실행 시 OS 사용자 데이터 디렉터리 (`%LOCALAPPDATA%/voxel_frontier`, `~/Library/Application Support/voxel_frontier`, `$XDG_DATA_HOME/voxel_frontier` 또는 `~/.local/share/voxel_frontier`)
-- 세이브 경로: `<runtime_root>/saves/<slot_id>/` (`meta.json`, `player.json`, `world_delta.json`, 스키마 `v3`; `--no-save` 시 미생성)
+- 세이브 경로: `<runtime_root>/saves/<slot_id>/` (`meta.json`, `player.json`, `world_delta.json`, 스키마 `v3` — `gold`/`discovered_settlements` 하위 호환 유지; `--no-save` 시 미생성)
 - 로그 경로: `<runtime_root>/logs/voxel_frontier.log` (UTF-8 파일 로깅; UI 토스트/오류 창에 내부 예외 원문 미노출)
 - 생성 캐시 경로:
   - `<runtime_root>/.cache/audio/*.wav` (`SYNTH_VERSION=3`, `29`개 WAV + `.synth_version` 마커, 손상 시 자동 재생성)
@@ -51,7 +51,7 @@ xvfb-run -a -s "-screen 0 1280x720x24" env PYTHONPATH=src LIBGL_ALWAYS_SOFTWARE=
 
 ### 단위/통합 및 E2E 테스트 실행
 ```bash
-# 전체 테스트 (기존 + M1~M5 + G1~G5 단위/통합 + tests/e2e/)
+# 전체 테스트 (총 48 모듈, 800 수집 항목: 기존 + M1~M5 + G1~G5 + S1~S4 + Final F16 Tier 5 + tests/e2e/)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider
 
 # 빠른 단위/통합 테스트 전용 (E2E 제외)
@@ -61,8 +61,14 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider --ignore=
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/test_g1_physics_and_mesher.py tests/test_g2_kinetic_dynamics.py tests/test_g3_graphics_shaders.py tests/test_g4_entities_and_vfx.py tests/test_g5_camera_hud_smoke.py tests/test_gfx_phys_tier5_hardening.py
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/e2e/test_gfx_phys_tier1.py tests/e2e/test_gfx_phys_tier2.py tests/e2e/test_gfx_phys_tier3.py tests/e2e/test_gfx_phys_tier4.py
 
-# 정적 컴파일 및 무결성/보안/스텁 검사
+# 거점·도로·다리·포탈·상점·안전지대(S1~S4 + Final F16 Tier 5) 단위 및 E2E 스위트
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/test_s1_settlements_worldgen.py tests/test_s2_gameplay_economy_safezone.py tests/test_s3_render_settlements_npcs.py tests/test_s4_hud_modals_app_smoke.py tests/test_settlement_tier5_hardening.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/e2e/test_settlement_tier1.py tests/e2e/test_settlement_tier2.py tests/e2e/test_settlement_tier3.py tests/e2e/test_settlement_tier4.py
+
+# 정적 컴파일, 격리 자가진단(--self-check) 및 무결성/보안/스텁 검사
 PYTHONDONTWRITEBYTECODE=1 python3 -m compileall -q src tests packaging
+VOXEL_FRONTIER_HOME=/tmp/vf-selfcheck PYTHONPATH=src python3 -m voxel_frontier --self-check
+# 기대 출력: self-check OK: i18n=536 wavs=29 atlas=25110 bytes frozen=False (saves/ 미생성)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/e2e/test_content_integrity.py tests/e2e/test_contracts_and_security.py tests/e2e/test_presentation_stubs.py
 ```
 

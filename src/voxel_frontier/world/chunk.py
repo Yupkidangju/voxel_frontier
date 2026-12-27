@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import re
+from typing import TYPE_CHECKING
 
 from voxel_frontier.core.math_utils import floor_div_mod
 from voxel_frontier.core.types import (
@@ -20,6 +21,9 @@ from voxel_frontier.core.types import (
 )
 from voxel_frontier.data.catalog import BLOCKS
 from voxel_frontier.world.generator import WorldGenerator
+
+if TYPE_CHECKING:
+    from voxel_frontier.world.settlements import SettlementPlan
 
 _CANON_INT_RE = re.compile(r"\A-?(?:0|[1-9][0-9]*)\Z")
 _MAX_CANON_INT_LEN = 300
@@ -127,6 +131,10 @@ class WorldMap:
         # "cx,cz" -> {"x,y,z": block_id}
         self.deltas: dict[str, dict[str, int]] = sanitize_world_deltas(deltas)
         self.edit_version: int = 0
+
+    @property
+    def settlement_plan(self) -> SettlementPlan:
+        return self.generator.settlement_plan
 
     def chunk_key(self, cx: int, cz: int) -> str:
         return f"{cx},{cz}"

@@ -146,7 +146,7 @@ class SaveStore:
                     logger.warning("슬롯 ID 불일치로 슬롯을 건너뜁니다: dir=%s meta=%s", child.name, meta.slot_id)
                     continue
                 metas.append(meta)
-            except (OSError, json.JSONDecodeError, ValueError, KeyError, TypeError, OverflowError):
+            except (OSError, json.JSONDecodeError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
                 logger.warning("손상되었거나 허용되지 않은 슬롯을 건너뜁니다: %s", child.name)
                 continue
         metas.sort(key=lambda m: m.updated_at, reverse=True)
@@ -237,7 +237,7 @@ class SaveStore:
                 raise
             meta.updated_at = new_updated_at
             meta.schema_version = CURRENT_SCHEMA_VERSION
-        except (OSError, ValueError, TypeError, OverflowError) as exc:
+        except (OSError, ValueError, TypeError, OverflowError, RecursionError) as exc:
             return ActionResult(False, str(exc))
         return ActionResult(True, data={"slot_id": meta.slot_id})
 
@@ -324,7 +324,7 @@ class SaveStore:
                 if isinstance(raw_ride, str):
                     clean_ride = raw_ride.strip()
                     riding_vehicle_id = clean_ride or None
-        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError, OverflowError) as exc:
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
             logger.warning("세이브 로드 실패(%s): %s", slot_id, exc)
             return None
         snapshot = WorldSnapshot(

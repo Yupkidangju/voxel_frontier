@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 DESTRUCTIBLE_DEFENSE_TYPES: frozenset[str] = frozenset({"wood_door", "wood_wall", "stone_wall"})
 _MAX_STEP_DT: float = 0.25
+_MAX_DEFENSE_COORD: float = 1e7
 
 
 def _is_finite_real(v: object) -> bool:
@@ -39,6 +40,40 @@ def _clamp_dt(dt: object) -> float | None:
     if dt_f <= 0.0:
         return None
     return min(dt_f, _MAX_STEP_DT)
+
+
+def _is_finite_vec3(v: object) -> bool:
+    return (
+        isinstance(v, Vec3)
+        and _is_finite_real(v.x)
+        and _is_finite_real(v.y)
+        and _is_finite_real(v.z)
+        and max(abs(float(v.x)), abs(float(v.y)), abs(float(v.z))) <= _MAX_DEFENSE_COORD
+    )
+
+
+def _is_valid_struct_coords(st: StructureInstance) -> bool:
+    return (
+        _is_finite_real(st.x)
+        and _is_finite_real(st.y)
+        and _is_finite_real(st.z)
+        and max(abs(float(st.x)), abs(float(st.y)), abs(float(st.z))) <= _MAX_DEFENSE_COORD
+    )
+
+
+def _is_in_safe_zone(sim: SimulationEngine, x: float, z: float) -> bool:
+    if not (_is_finite_real(x) and _is_finite_real(z)):
+        return False
+    fx, fz = float(x), float(z)
+    if max(abs(fx), abs(fz)) > _MAX_DEFENSE_COORD:
+        return False
+    fn = getattr(sim, "is_in_safe_zone", None)
+    if callable(fn):
+        return bool(fn(fx, fz))
+    plan = getattr(getattr(sim, "world", None), "settlement_plan", None)
+    if plan is not None:
+        return bool(plan.is_in_safe_zone(fx, fz))
+    return False
 
 
 def _segment_hits_cell_xz(
@@ -130,12 +165,20 @@ def update_turrets(sim: SimulationEngine, dt: float, events: list[GameEvent]) ->
         st.cooldown = max(0.0, cur_cd - safe_dt)
         if st.cooldown > 0.0 or not sim.monsters:
             continue
-        origin = Vec3(st.x + 0.5, st.y + 1.15, st.z + 0.5)
+        if not _is_valid_struct_coords(st):
+            continue
+        if _is_in_safe_zone(sim, float(st.x) + 0.5, float(st.z) + 0.5):
+            continue
+        origin = Vec3(float(st.x) + 0.5, float(st.y) + 1.15, float(st.z) + 0.5)
         los_blockers = blocked - {(st.x, st.y, st.z)}
         nearest: MonsterEntity | None = None
         best_d = sdef.turret_range
         for mob in sim.monsters:
-            target = Vec3(mob.pos.x, mob.pos.y + 0.6, mob.pos.z)
+            if not _is_finite_vec3(mob.pos):
+                continue
+            if _is_in_safe_zone(sim, mob.pos.x, mob.pos.z):
+                continue
+            target = Vec3(float(mob.pos.x), float(mob.pos.y) + 0.6, float(mob.pos.z))
             d = math.hypot(target.x - origin.x, target.y - origin.y, target.z - origin.z)
             if d < best_d and has_turret_los(sim, st, origin, target, los_blockers):
                 best_d = d
@@ -183,12 +226,20 @@ def update_traps(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> N
         st.cooldown = max(0.0, cur_cd - safe_dt)
         if st.cooldown > 0.0 or not sim.monsters:
             continue
-        cx, cy, cz = st.x + 0.5, float(st.y), st.z + 0.5
+        if not _is_valid_struct_coords(st):
+            continue
+        cx, cy, cz = float(st.x) + 0.5, float(st.y), float(st.z) + 0.5
+        if _is_in_safe_zone(sim, cx, cz):
+            continue
         triggered = False
         for mob in list(sim.monsters):
-            if abs(mob.pos.y - cy) > 1.4:
+            if not _is_finite_vec3(mob.pos):
                 continue
-            if math.hypot(mob.pos.x - cx, mob.pos.z - cz) <= sdef.trap_range:
+            if _is_in_safe_zone(sim, mob.pos.x, mob.pos.z):
+                continue
+            if abs(float(mob.pos.y) - cy) > 1.4:
+                continue
+            if math.hypot(float(mob.pos.x) - cx, float(mob.pos.z) - cz) <= sdef.trap_range:
                 triggered = True
                 if sdef.trap_damage > 0:
                     sim._damage_monster(mob, sdef.trap_damage, 1.8, cx, cz, 0.0, False, events)
@@ -216,13 +267,23 @@ def find_blocking_defense_structure(
     reach: float,
 ) -> StructureInstance | None:
     """습격자의 전방 이동 경로를 막는 닫힌 문·목재/석재 성벽을 탐색한다."""
+    if not (_is_finite_vec3(sim.player.pos) and _is_finite_vec3(mob.pos)):
+        return None
+    if not (_is_finite_real(nx) and _is_finite_real(nz) and _is_finite_real(reach)):
+        return None
+    if _is_in_safe_zone(sim, sim.player.pos.x, sim.player.pos.z) or _is_in_safe_zone(sim, mob.pos.x, mob.pos.z):
+        return None
     dist_player = math.hypot(sim.player.pos.x - mob.pos.x, sim.player.pos.z - mob.pos.z)
-    px = math.floor(mob.pos.x + nx * 0.85)
-    pz = math.floor(mob.pos.z + nz * 0.85)
+    px = math.floor(mob.pos.x + float(nx) * 0.85)
+    pz = math.floor(mob.pos.z + float(nz) * 0.85)
     py = math.floor(mob.pos.y + 0.3)
     for check_y in (py, py + 1):
         st = sim.structures.get((px, check_y, pz))
         if st is not None and st.structure_type in DESTRUCTIBLE_DEFENSE_TYPES:
+            if not (_is_finite_real(st.x) and _is_finite_real(st.y) and _is_finite_real(st.z)):
+                continue
+            if _is_in_safe_zone(sim, st.x + 0.5, st.z + 0.5):
+                continue
             if not (st.structure_type == "wood_door" and st.is_open):
                 d_struct = math.hypot((st.x + 0.5) - mob.pos.x, (st.z + 0.5) - mob.pos.z)
                 if d_struct < dist_player and _segment_hits_cell_xz(
@@ -232,9 +293,18 @@ def find_blocking_defense_structure(
 
     best: StructureInstance | None = None
     edef = ENEMIES.get(mob.enemy_id)
-    best_d = min(reach, 1.9) if (edef is not None and edef.is_ranged) else max(reach, 1.9)
+    best_d = min(float(reach), 1.9) if (edef is not None and edef.is_ranged) else max(float(reach), 1.9)
     for st in sim.structures.values():
         if st.structure_type not in DESTRUCTIBLE_DEFENSE_TYPES:
+            continue
+        if not (
+            _is_finite_real(st.x)
+            and _is_finite_real(st.y)
+            and _is_finite_real(st.z)
+            and max(abs(float(st.x)), abs(float(st.y)), abs(float(st.z))) <= _MAX_DEFENSE_COORD
+        ):
+            continue
+        if _is_in_safe_zone(sim, st.x + 0.5, st.z + 0.5):
             continue
         if st.structure_type == "wood_door" and st.is_open:
             continue
@@ -266,6 +336,8 @@ def try_raider_attack_structure(
     events: list[GameEvent],
 ) -> bool:
     """습격자가 가로막힌 방어 구조물의 HP를 깎고 파괴 시 제거·정리한다."""
+    if _is_in_safe_zone(sim, target_struct.x + 0.5, target_struct.z + 0.5) or _is_in_safe_zone(sim, mob.pos.x, mob.pos.z):
+        return False
     if mob.attack_cooldown <= 0.0:
         mob.attack_cooldown = edef.attack_cooldown
         dmg = max(1, int(edef.atk))

@@ -5,6 +5,7 @@ Spec: designs.md §3, §4
 
 from __future__ import annotations
 
+import inspect
 import math
 import re
 from typing import Callable
@@ -44,6 +45,8 @@ from voxel_frontier.render.ui_theme import (
     ACCENT_CRAFT,
     ACCENT_DANGER,
     ACCENT_INFO,
+    ACCENT_INN,
+    ACCENT_PORTAL,
     ACCENT_SUCCESS,
     ACCENT_WARNING,
     BAR_TRACK,
@@ -51,13 +54,16 @@ from voxel_frontier.render.ui_theme import (
     BG_DEAD_OVERLAY,
     BG_PANEL,
     BG_PANEL_DARK,
+    BG_SAFE_ZONE,
     BG_TOOLTIP,
     BORDER_GOLD,
     BORDER_PANEL,
+    BORDER_SAFE_ZONE,
     BOSS_BAR_P1,
     BOSS_BAR_P2,
     BTN_DEFAULT,
     BTN_DISABLED,
+    GOLD_COLOR,
     HOTBAR_HOVER_RGBA,
     HP_BAR,
     HUNGER_BAR,
@@ -66,15 +72,21 @@ from voxel_frontier.render.ui_theme import (
     MINIMAP_ARROW_RGBA,
     MINIMAP_BG_RGBA,
     MINIMAP_BOSS_RGBA,
+    MINIMAP_BRIDGE_RGBA,
     MINIMAP_CAMPFIRE_RGBA,
     MINIMAP_CHEST_RGBA,
+    MINIMAP_CITY_RGBA,
     MINIMAP_ENEMY_RGBA,
     MINIMAP_GRAVESTONE_RGBA,
+    MINIMAP_INN_RGBA,
     MINIMAP_PEDESTAL_RGBA,
     MINIMAP_PLAYER_RGBA,
+    MINIMAP_PORTAL_RGBA,
+    MINIMAP_ROAD_RGBA,
     MINIMAP_RUIN_LOOT_RGBA,
     MINIMAP_STATION_RGBA,
     MINIMAP_VEHICLE_RGBA,
+    MINIMAP_VILLAGE_RGBA,
     MINIMAP_WATER_RGBA,
     MINIMAP_WAYPOINT_RGBA,
     SKILL_CD_BG,
@@ -102,6 +114,9 @@ _EQ_KEYS: tuple[str, ...] = ("weapon", "tool", "armor")
 _WORLD_PER_PAGE = 5
 _WAYPOINT_PER_PAGE = 6
 _CRAFT_PER_PAGE = 6
+_SHOP_PER_PAGE = 6
+_PORTAL_PER_PAGE = 6
+_SHOP_MAX_SELL_QTY = 999
 _TOAST_MAX = 4
 _TOAST_DEFAULT_DURATION = 2.6
 _TOAST_BG_BASE_ALPHA = 0.66
@@ -165,18 +180,50 @@ def _safe_nonneg_finite(val: object, default: float = 0.0) -> float:
     return fval if fval >= 0.0 else default
 
 
-def _safe_int_value(val: object) -> int | None:
-    """선택적 정수 필드를 bool/bytes/실수문자열/NaN/Inf 오류 없이 안전하게 변환한다."""
+_MAX_HUD_GOLD = 1_000_000_000
+_MAX_HUD_INT = 1_000_000_000
+
+
+def _safe_int_value(val: object, *, lo: int = -_MAX_HUD_INT, hi: int = _MAX_HUD_INT) -> int | None:
+    """선택적 정수 필드를 bool/bytes/실수문자열/NaN/Inf/거대정수 오류 없이 안전하게 변환한다."""
     if val is None or isinstance(val, (bool, bytes, bytearray)):
         return None
     if isinstance(val, int):
-        return val
+        return max(lo, min(hi, val))
     if isinstance(val, float):
-        return int(val) if math.isfinite(val) else None
+        if not math.isfinite(val):
+            return None
+        if val <= float(lo):
+            return lo
+        if val >= float(hi):
+            return hi
+        return max(lo, min(hi, int(val)))
     try:
-        return int(val)
+        ival = int(val)
     except (TypeError, ValueError, OverflowError):
         return None
+    return max(lo, min(hi, ival))
+
+
+def _safe_gold_value(val: object) -> int:
+    """플레이어 골드 값을 엄격히 검증·상한 클램프한다 (str·bytes·bool·비유한·음수·초과 차단)."""
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return 0
+    if isinstance(val, float):
+        if not math.isfinite(val) or val <= 0.0:
+            return 0
+        if val >= float(_MAX_HUD_GOLD):
+            return _MAX_HUD_GOLD
+        try:
+            return max(0, min(_MAX_HUD_GOLD, int(val)))
+        except (ValueError, OverflowError):
+            return 0
+    return max(0, min(_MAX_HUD_GOLD, val))
+
+
+def _click_kw(cb: object) -> dict[str, object]:
+    """실제 Ursina 8.x Button(on_click=None) TypeError를 방지하기 위해 호출 가능 시에만 on_click을 전달한다."""
+    return {"on_click": cb} if callable(cb) else {}
 
 
 def _safe_getattr(obj: object, name: str, default: object = None) -> object:
@@ -355,7 +402,8 @@ def _slot_visual(st) -> tuple[str, object]:
     idef = ITEMS.get(st.item_id) if st is not None else None
     if idef is None:
         return "", BG_PANEL_DARK
-    return f"{_short_name(tr(idef.name_key), 3)}\n{st.quantity}", hex_color(idef.color_hex, 0.35)
+    qty = _safe_int_value(_safe_getattr(st, "quantity", 0), lo=0, hi=_MAX_HUD_INT) or 0
+    return f"{_short_name(tr(idef.name_key), 3)}\n{qty}", hex_color(idef.color_hex, 0.35)
 
 
 def _make_panel(
@@ -390,7 +438,11 @@ def _format_play_time(seconds: float) -> str:
 
 def _cardinal_dir(dx: float, dz: float) -> str:
     """월드 XZ 방향 벡터를 8방위 한글 라벨로 변환한다 (+Z가 미니맵 상단 북쪽)."""
+    if not (math.isfinite(dx) and math.isfinite(dz)):
+        return tr("label.dir_n")
     angle = math.degrees(math.atan2(dx, dz)) % 360.0
+    if not math.isfinite(angle):
+        return tr("label.dir_n")
     sector = int((angle + 22.5) // 45.0) % 8
     if sector == 0:
         return tr("label.dir_n")
@@ -446,6 +498,73 @@ def _normalize_graphics_quality(level: object) -> str:
     return "high"
 
 
+def _settlement_kind_label(kind: object) -> str:
+    """거점 종류 코드를 정적 한국어 i18n 라벨로 변환한다."""
+    if kind == "city":
+        return tr("label.settlement_city")
+    if kind == "village":
+        return tr("label.settlement_village")
+    return tr("label.settlement_inn")
+
+
+def _resolve_settlement_name(sim: object, default_kind: str = "city") -> str:
+    """활성 거점 ID 또는 현재 안전지대에서 거점 이름을 안전하게 조회한다."""
+    active_sid = _safe_getattr(sim, "active_settlement_id", None)
+    world = _safe_getattr(sim, "world", None)
+    plan = _safe_getattr(world, "settlement_plan", None)
+    by_id = _safe_getattr(plan, "settlement_by_id", None)
+    if isinstance(active_sid, str) and isinstance(by_id, dict) and active_sid in by_id:
+        rec = by_id[active_sid]
+        rec_name = _safe_getattr(rec, "name", None)
+        if isinstance(rec_name, str) and rec_name:
+            return rec_name
+    for fn_name in ("current_settlement", "safe_zone_at"):
+        fn = _safe_getattr(sim, fn_name, None)
+        if callable(fn):
+            try:
+                rec = fn()
+            except Exception:  # noqa: BLE001
+                rec = None
+            rec_name = _safe_getattr(rec, "name", None)
+            if isinstance(rec_name, str) and rec_name:
+                return rec_name
+    return _settlement_kind_label(default_kind)
+
+
+def _collect_sellable_inventory(sim: object) -> list[tuple[str, int, int]]:
+    """핫바·배낭의 판매 가능 아이템(장비 슬롯 및 보호 아이템 제외)을 집계한다."""
+    inv = _safe_getattr(sim, "inventory", None)
+    if inv is None:
+        return []
+    sell_price_fn = _safe_getattr(sim, "shop_sell_price", None)
+    if not callable(sell_price_fn):
+        return []
+    counts: dict[str, int] = {}
+    for container_name in ("hotbar", "backpack"):
+        slots = _safe_getattr(inv, container_name, None)
+        if not isinstance(slots, (list, tuple)):
+            continue
+        for st in slots:
+            if st is None:
+                continue
+            iid = _safe_getattr(st, "item_id", None)
+            qty = _safe_int_value(_safe_getattr(st, "quantity", 0))
+            if not isinstance(iid, str) or iid not in ITEMS or qty is None or qty <= 0:
+                continue
+            counts[iid] = counts.get(iid, 0) + qty
+    rows: list[tuple[str, int, int]] = []
+    for iid, owned in counts.items():
+        try:
+            raw_price = sell_price_fn(iid)
+        except Exception:  # noqa: BLE001
+            raw_price = 0
+        unit_price = _safe_int_value(raw_price)
+        if unit_price is not None and unit_price > 0:
+            rows.append((iid, owned, unit_price))
+    rows.sort(key=lambda r: (-r[2], r[0]))
+    return rows
+
+
 class HudController:
     def __init__(
         self,
@@ -473,6 +592,10 @@ class HudController:
         on_toggle_fps: Callable[[], bool | None] | None = None,
         on_use_skill: Callable[[str], None] | None = None,
         on_graphics_quality: Callable[[str], None] | None = None,
+        on_shop_buy: Callable[[str, int], None] | None = None,
+        on_shop_sell: Callable[[str, int], None] | None = None,
+        on_portal_travel: Callable[[str], None] | None = None,
+        on_inn_rest: Callable[..., None] | None = None,
     ) -> None:
         self.on_start_menu = on_start_menu
         self.on_quit = on_quit
@@ -498,6 +621,10 @@ class HudController:
         self.on_toggle_fps = on_toggle_fps
         self.on_use_skill = on_use_skill
         self.on_graphics_quality = on_graphics_quality
+        self.on_shop_buy = on_shop_buy
+        self.on_shop_sell = on_shop_sell
+        self.on_portal_travel = on_portal_travel
+        self.on_inn_rest = on_inn_rest
 
         self._is_muted = False
         self._sfx_volume = 1.0
@@ -522,6 +649,9 @@ class HudController:
         self._waypoint_page = 0
         self._craft_page = 0
         self._craft_category = "all"
+        self._shop_tab = "buy"
+        self._shop_page = 0
+        self._portal_page = 0
         self._selected_info_id: str | None = None
         self._milestones_open = False
         self._victory_open = False
@@ -759,6 +889,9 @@ class HudController:
         self._waypoint_page = 0
         self._craft_page = 0
         self._craft_category = "all"
+        self._shop_tab = "buy"
+        self._shop_page = 0
+        self._portal_page = 0
         self._graphics_quality_btn = None
         toast_q = getattr(self, "_toast_queue", None)
         if isinstance(toast_q, list):
@@ -787,12 +920,17 @@ class HudController:
             hurt_flash.enabled = True
 
     def _sync_minimap_labels(self) -> None:
+        settlement_hint = getattr(self, "_minimap_settlement_hint_txt", None)
         if self._minimap_expanded:
             self._minimap_north_txt.position = (0.68, 0.295, -0.015)
             self._minimap_biome_hint_txt.position = (0.68, -0.012, 0.0)
+            if settlement_hint is not None:
+                settlement_hint.position = (0.68, -0.044, 0.0)
         else:
             self._minimap_north_txt.position = (0.76, 0.305, -0.015)
             self._minimap_biome_hint_txt.position = (0.76, 0.138, 0.0)
+            if settlement_hint is not None:
+                settlement_hint.position = (0.76, 0.106, 0.0)
 
     def toggle_minimap_size(self) -> None:
         self._minimap_expanded = not self._minimap_expanded
@@ -820,6 +958,13 @@ class HudController:
         self._st_fill, self._st_txt = make_bar(0.365, STAMINA_BAR)
         self._hg_fill, self._hg_txt = make_bar(0.325, HUNGER_BAR)
         self._xp_fill, self._xp_txt = make_bar(0.285, XP_BAR)
+        self._gold_txt = Text(
+            parent=self.play_root,
+            text=tr("label.gold_amount", gold=0),
+            position=(-0.835, 0.262, 0.0),
+            scale=0.64,
+            color=GOLD_COLOR,
+        )
 
         # 좌상단 보스/마일스톤 추적 & 가호 요약 배지
         _make_panel(self.play_root, (0.38, 0.082), (-0.66, 0.185), bg=BG_PANEL_DARK)
@@ -843,6 +988,18 @@ class HudController:
         self._raid_root = Entity(parent=self.play_root, enabled=False)
         _make_panel(self._raid_root, (0.54, 0.042), (0, 0.365), bg=BG_BANNER_RAID, border=ACCENT_DANGER)
         self._raid_txt = Text(parent=self._raid_root, text="", position=(0, 0.365), origin=(0, 0), scale=0.72, color=TEXT_PRIMARY)
+
+        # 상단 중앙 안전지대 배지 (보스전 미활성 시 거점 안전지대 내부에서 표시)
+        self._safe_zone_root = Entity(parent=self.play_root, enabled=False)
+        _make_panel(self._safe_zone_root, (0.46, 0.042), (0, 0.435), bg=BG_SAFE_ZONE, border=BORDER_SAFE_ZONE)
+        self._safe_zone_txt = Text(
+            parent=self._safe_zone_root,
+            text="",
+            position=(0, 0.435, 0.0),
+            origin=(0, 0),
+            scale=0.72,
+            color=TEXT_PRIMARY,
+        )
 
         # 중앙 하단 채굴 게이지, 상태 배지, [F] 상호작용 프롬프트
         self._mine_root = Entity(parent=self.play_root, enabled=False)
@@ -888,6 +1045,16 @@ class HudController:
             background=True,
         )
         self._minimap_biome_hint_txt.enabled = False
+        self._minimap_settlement_hint_txt = Text(
+            parent=self.play_root,
+            text="",
+            position=(0.76, 0.106, 0.0),
+            origin=(0, 0),
+            scale=0.60,
+            color=BORDER_SAFE_ZONE,
+            background=True,
+        )
+        self._minimap_settlement_hint_txt.enabled = False
 
         # 클릭 가능한 액티브 스킬 3슬롯 (R/V/C)
         self._skill_btns: list[tuple[str, str, Button]] = []
@@ -1122,8 +1289,8 @@ class HudController:
         _make_panel(screen_root, (0.64, 0.50), (0, 0.02))
         Text(parent=screen_root, text=tr("game.title"), position=(0, 0.16), origin=(0, 0), scale=2.2, color=BORDER_GOLD)
         Text(parent=screen_root, text=tr("game.subtitle"), position=(0, 0.07), origin=(0, 0), scale=0.95, color=TEXT_MUTED)
-        Button(parent=screen_root, text=tr("btn.start"), scale=(0.30, 0.075), position=(0, -0.05), color=ACCENT_CRAFT, text_color=TEXT_PRIMARY, on_click=getattr(self, "on_start_menu", None))
-        Button(parent=screen_root, text=tr("btn.quit"), scale=(0.30, 0.07), position=(0, -0.145), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, on_click=getattr(self, "on_quit", None))
+        Button(parent=screen_root, text=tr("btn.start"), scale=(0.30, 0.075), position=(0, -0.05), color=ACCENT_CRAFT, text_color=TEXT_PRIMARY, **_click_kw(getattr(self, "on_start_menu", None)))
+        Button(parent=screen_root, text=tr("btn.quit"), scale=(0.30, 0.07), position=(0, -0.145), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, **_click_kw(getattr(self, "on_quit", None)))
 
     def show_world_select(self, slots: list[WorldMeta]) -> None:
         self._reset_modal_flags()
@@ -1164,14 +1331,17 @@ class HudController:
                 extra_txt = tr("label.world_row_lv", lv=opt_lv)
             elif boss_cnt is not None:
                 extra_txt = tr("label.world_row_boss", bosses=boss_cnt)
+            safe_day = _safe_int_value(_safe_getattr(meta, "day_number", 1), lo=1, hi=_MAX_HUD_INT) or 1
+            raw_seed = _safe_int_value(_safe_getattr(meta, "seed", 0), lo=-10**18, hi=10**18)
+            safe_seed = 0 if raw_seed is None else raw_seed
             row_txt = tr(
                 "label.world_row_meta",
                 name=meta.world_name,
-                day=meta.day_number,
+                day=safe_day,
                 extra=extra_txt,
                 updated=updated_short,
                 play_time=play_txt,
-                seed=meta.seed,
+                seed=safe_seed,
             )
 
             Text(
@@ -1281,6 +1451,9 @@ class HudController:
 
     def show_playing(self) -> None:
         self._confirm_delete_slot = None
+        self._shop_tab = "buy"
+        self._shop_page = 0
+        self._portal_page = 0
         self._reset_modal_flags()
         self._clear_children(getattr(self, "screen_root", None))
         self._clear_children(getattr(self, "modal_root", None))
@@ -1339,8 +1512,8 @@ class HudController:
 
         _make_panel(modal_root, (0.50, 0.74), (0, 0.02))
         Text(parent=modal_root, text=tr("label.paused"), position=(0, 0.325), origin=(0, 0), scale=1.42, color=BORDER_GOLD)
-        Button(parent=modal_root, text=tr("btn.resume"), scale=(0.34, 0.052), position=(0, 0.240), color=ACCENT_CRAFT, text_color=TEXT_PRIMARY, on_click=getattr(self, "on_resume", None))
-        Button(parent=modal_root, text=tr("btn.save_now"), scale=(0.34, 0.052), position=(0, 0.180), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, on_click=getattr(self, "on_save_now", None))
+        Button(parent=modal_root, text=tr("btn.resume"), scale=(0.34, 0.052), position=(0, 0.240), color=ACCENT_CRAFT, text_color=TEXT_PRIMARY, **_click_kw(getattr(self, "on_resume", None)))
+        Button(parent=modal_root, text=tr("btn.save_now"), scale=(0.34, 0.052), position=(0, 0.180), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, **_click_kw(getattr(self, "on_save_now", None)))
 
         def _toggle_mute() -> None:
             cur_muted = _safe_bool(getattr(self, "_is_muted", False))
@@ -1456,7 +1629,7 @@ class HudController:
             text_color=TEXT_PRIMARY,
             on_click=self._show_keybinds_overlay,
         )
-        Button(parent=modal_root, text=tr("btn.to_title"), scale=(0.34, 0.052), position=(0, -0.280), color=ACCENT_DANGER, text_color=TEXT_PRIMARY, on_click=getattr(self, "on_to_title", None))
+        Button(parent=modal_root, text=tr("btn.to_title"), scale=(0.34, 0.052), position=(0, -0.280), color=ACCENT_DANGER, text_color=TEXT_PRIMARY, **_click_kw(getattr(self, "on_to_title", None)))
 
     def show_dead(self, sim: SimulationEngine) -> None:
         self._last_sim = sim
@@ -1480,11 +1653,11 @@ class HudController:
         else:
             desc_txt = tr("label.dead_no_gravestone")
         Text(parent=modal_root, text=desc_txt, position=(0, 0.02), origin=(0, 0), scale=0.72, color=TEXT_PRIMARY)
-        Button(parent=modal_root, text=tr("btn.respawn"), scale=(0.26, 0.068), position=(0, -0.09), color=ACCENT_CRAFT, text_color=TEXT_PRIMARY, on_click=getattr(self, "on_respawn", None))
+        Button(parent=modal_root, text=tr("btn.respawn"), scale=(0.26, 0.068), position=(0, -0.09), color=ACCENT_CRAFT, text_color=TEXT_PRIMARY, **_click_kw(getattr(self, "on_respawn", None)))
 
     def _render_item_tooltip(self, item_id: str | None) -> None:
         _make_panel(self.modal_root, (0.62, 0.118), (0.35, -0.275), bg=BG_TOOLTIP, border=BORDER_PANEL, nested=True)
-        if item_id is None:
+        if not isinstance(item_id, str):
             Text(parent=self.modal_root, text=tr("label.tooltip_empty"), position=(0.06, -0.275), scale=0.62, color=TEXT_MUTED)
             return
         idef = ITEMS.get(item_id)
@@ -1529,7 +1702,7 @@ class HudController:
         self._clear_children(self.modal_root)
         _make_panel(self.modal_root, (1.38, 0.80), (0, 0.02))
         Text(parent=self.modal_root, text=tr("label.inventory"), position=(-0.64, 0.37), scale=1.12, color=BORDER_GOLD)
-        Button(parent=self.modal_root, text="X", scale=(0.055, 0.048), position=(0.64, 0.37), color=ACCENT_DANGER, text_color=TEXT_PRIMARY, on_click=self.on_resume)
+        Button(parent=self.modal_root, text="X", scale=(0.055, 0.048), position=(0.64, 0.37), color=ACCENT_DANGER, text_color=TEXT_PRIMARY, **_click_kw(getattr(self, "on_resume", None)))
 
         # 장비 슬롯 강화 안내 (슬롯 기준 영구 누적 강화)
         Text(parent=self.modal_root, text=tr("label.upgrade_slot_hint"), position=(-0.64, 0.330), scale=0.60, color=TEXT_MUTED)
@@ -1550,7 +1723,7 @@ class HudController:
                 text_color=TEXT_PRIMARY if has_eq else TEXT_MUTED,
                 text_size=0.52,
                 disabled=not has_eq,
-                on_click=(lambda k=ek: self.on_unequip and self.on_unequip(k)) if has_eq else None,
+                **_click_kw((lambda k=ek: self.on_unequip and self.on_unequip(k)) if has_eq else None),
             )
             if has_eq:
                 def _pick_eq(iid=st.item_id) -> None:
@@ -1576,7 +1749,7 @@ class HudController:
                 text_color=TEXT_PRIMARY if info.can_upgrade else TEXT_DISABLED,
                 text_size=0.56,
                 disabled=not info.can_upgrade,
-                on_click=(lambda k=ek: self.on_upgrade_gear and self.on_upgrade_gear(k)) if info.can_upgrade else None,
+                **_click_kw((lambda k=ek: self.on_upgrade_gear and self.on_upgrade_gear(k)) if info.can_upgrade else None),
             )
             up_btn.disabled = not info.can_upgrade
 
@@ -1743,7 +1916,7 @@ class HudController:
                 text_color=TEXT_PRIMARY if avail.ok else TEXT_DISABLED,
                 text_size=0.58,
                 disabled=not avail.ok,
-                on_click=(lambda rid=rec.recipe_id: self.on_craft(rid)) if avail.ok else None,
+                **_click_kw((lambda rid=rec.recipe_id: self.on_craft(rid)) if avail.ok else None),
             )
             cbtn.disabled = not avail.ok
 
@@ -1911,6 +2084,588 @@ class HudController:
             Text(parent=self.modal_root, text=tr("label.page_indicator", page=self._waypoint_page + 1, total=total_pages), position=(0, -0.235), origin=(0, 0), scale=0.80, color=TEXT_PRIMARY)
             Button(parent=self.modal_root, text=tr("btn.next"), scale=(0.11, 0.046), position=(0.15, -0.235), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, on_click=lambda: _turn_wp(1))
 
+    def _trigger_shop_buy(self, item_id: str, qty: int) -> None:
+        cb = getattr(self, "on_shop_buy", None)
+        if callable(cb):
+            cb(item_id, qty)
+
+    def _trigger_shop_sell(self, item_id: str, qty: int) -> None:
+        cb = getattr(self, "on_shop_sell", None)
+        if callable(cb):
+            cb(item_id, qty)
+
+    def _trigger_portal_travel(self, settlement_id: str) -> None:
+        cb = getattr(self, "on_portal_travel", None)
+        if callable(cb):
+            cb(settlement_id)
+
+    def _trigger_inn_rest(self, settlement_id: str | None, advance_to_morning: bool) -> None:
+        cb = getattr(self, "on_inn_rest", None)
+        if not callable(cb):
+            return
+        try:
+            sig = inspect.signature(cb)
+        except (TypeError, ValueError):
+            sig = None
+        if sig is not None:
+            try:
+                sig.bind(settlement_id, advance_to_morning)
+            except TypeError:
+                pass
+            else:
+                cb(settlement_id, advance_to_morning)
+                return
+            try:
+                sig.bind(settlement_id, advance_to_morning=advance_to_morning)
+            except TypeError:
+                pass
+            else:
+                cb(settlement_id, advance_to_morning=advance_to_morning)
+                return
+            cb(settlement_id)
+            return
+        try:
+            cb(settlement_id, advance_to_morning)
+        except TypeError as exc:
+            if exc.__traceback__ is not None and exc.__traceback__.tb_next is not None:
+                raise
+            cb(settlement_id)
+
+    def show_shop(self, sim: SimulationEngine) -> None:
+        self._last_sim = sim
+        self._reset_modal_flags()
+        modal_root = getattr(self, "modal_root", None)
+        if modal_root is None:
+            return
+        self._clear_children(modal_root)
+        _make_panel(modal_root, (1.38, 0.80), (0, 0.02))
+
+        settlement_name = _resolve_settlement_name(sim, default_kind="city")
+        p = _safe_getattr(sim, "player", None)
+        safe_gold = _safe_gold_value(_safe_getattr(p, "gold", 0))
+
+        Text(
+            parent=modal_root,
+            text=tr("label.shop_title", name=settlement_name),
+            position=(-0.64, 0.37),
+            scale=1.08,
+            color=BORDER_GOLD,
+        )
+        Text(
+            parent=modal_root,
+            text=tr("label.gold_amount", gold=safe_gold),
+            position=(0.26, 0.37),
+            scale=0.92,
+            color=GOLD_COLOR,
+        )
+        Button(
+            parent=modal_root,
+            text="X",
+            scale=(0.055, 0.048),
+            position=(0.64, 0.37),
+            color=ACCENT_DANGER,
+            text_color=TEXT_PRIMARY,
+            **_click_kw(getattr(self, "on_resume", None)),
+        )
+
+        cur_tab = getattr(self, "_shop_tab", "buy")
+        if cur_tab not in ("buy", "sell"):
+            cur_tab = "buy"
+            self._shop_tab = "buy"
+
+        def _switch_tab(target_tab: str) -> None:
+            if getattr(self, "_shop_tab", "buy") == target_tab:
+                return
+            self._shop_tab = target_tab
+            self._shop_page = 0
+            self.show_shop(sim)
+
+        Button(
+            parent=modal_root,
+            text=tr("btn.shop_tab_buy"),
+            scale=(0.20, 0.048),
+            position=(-0.54, 0.305),
+            color=BORDER_GOLD if cur_tab == "buy" else BTN_DEFAULT,
+            text_color=TEXT_ON_GOLD if cur_tab == "buy" else TEXT_PRIMARY,
+            text_size=0.72,
+            on_click=lambda: _switch_tab("buy"),
+        )
+        Button(
+            parent=modal_root,
+            text=tr("btn.shop_tab_sell"),
+            scale=(0.20, 0.048),
+            position=(-0.32, 0.305),
+            color=BORDER_GOLD if cur_tab == "sell" else BTN_DEFAULT,
+            text_color=TEXT_ON_GOLD if cur_tab == "sell" else TEXT_PRIMARY,
+            text_size=0.72,
+            on_click=lambda: _switch_tab("sell"),
+        )
+
+        inv = _safe_getattr(sim, "inventory", None)
+        count_fn = _safe_getattr(inv, "count_item", None)
+
+        def _select_info(iid: str) -> None:
+            self._selected_info_id = iid
+            self.show_shop(sim)
+
+        total_pages = 1
+        cur_page = 0
+
+        if cur_tab == "buy":
+            catalog_fn = _safe_getattr(sim, "shop_catalog", None)
+            raw_catalog: object = []
+            if callable(catalog_fn):
+                try:
+                    raw_catalog = catalog_fn()
+                except Exception:  # noqa: BLE001
+                    raw_catalog = []
+            if isinstance(raw_catalog, (str, bytes, bytearray)):
+                catalog_iter: list[object] = []
+            else:
+                try:
+                    catalog_iter = list(raw_catalog)  # type: ignore[arg-type]
+                except Exception:  # noqa: BLE001
+                    catalog_iter = []
+            catalog: list[tuple[str, object]] = []
+            for entry in catalog_iter:
+                iid = _safe_getattr(entry, "item_id", None)
+                if isinstance(iid, str) and iid in ITEMS:
+                    catalog.append((iid, entry))
+            total_pages = max(1, (len(catalog) + _SHOP_PER_PAGE - 1) // _SHOP_PER_PAGE)
+            cur_page = max(0, min(_safe_int_value(getattr(self, "_shop_page", 0)) or 0, total_pages - 1))
+            self._shop_page = cur_page
+            start = cur_page * _SHOP_PER_PAGE
+            for offset, (iid, entry) in enumerate(catalog[start : start + _SHOP_PER_PAGE]):
+                idef = ITEMS[iid]
+                y = 0.225 - offset * 0.070
+                cat_raw = _safe_getattr(entry, "category", "material")
+                cat_lbl = tr("label.shop_cat_consumable") if cat_raw == "consumable" else tr("label.shop_cat_material")
+                price = max(1, _safe_int_value(_safe_getattr(entry, "buy_price", 1)) or 1)
+                owned = 0
+                if callable(count_fn):
+                    try:
+                        owned = max(0, _safe_int_value(count_fn(iid)) or 0)
+                    except Exception:  # noqa: BLE001
+                        owned = 0
+                Entity(
+                    parent=modal_root,
+                    model="quad",
+                    scale=(0.028, 0.028),
+                    position=(-0.635, y, 0.002),
+                    color=hex_color(idef.color_hex),
+                )
+                Text(
+                    parent=modal_root,
+                    text=tr("label.shop_buy_row", cat=cat_lbl, name=tr(idef.name_key), price=price, owned=owned),
+                    position=(-0.605, y + 0.010),
+                    scale=0.64,
+                    color=TEXT_PRIMARY,
+                )
+                Button(
+                    parent=modal_root,
+                    text=tr("btn.info"),
+                    scale=(0.085, 0.044),
+                    position=(0.27, y),
+                    color=BTN_DEFAULT,
+                    text_color=TEXT_PRIMARY,
+                    text_size=0.58,
+                    on_click=lambda target_iid=iid: _select_info(target_iid),
+                )
+                can_buy_1 = safe_gold >= price
+                btn_buy_1 = Button(
+                    parent=modal_root,
+                    text=tr("btn.shop_buy_1"),
+                    scale=(0.145, 0.044),
+                    position=(0.405, y),
+                    color=ACCENT_CRAFT if can_buy_1 else BTN_DISABLED,
+                    text_color=TEXT_PRIMARY if can_buy_1 else TEXT_DISABLED,
+                    text_size=0.58,
+                    disabled=not can_buy_1,
+                    **_click_kw((lambda target_iid=iid: self._trigger_shop_buy(target_iid, 1)) if can_buy_1 else None),
+                )
+                btn_buy_1.disabled = not can_buy_1
+                can_buy_5 = safe_gold >= price * 5
+                btn_buy_5 = Button(
+                    parent=modal_root,
+                    text=tr("btn.shop_buy_5"),
+                    scale=(0.095, 0.044),
+                    position=(0.545, y),
+                    color=BORDER_GOLD if can_buy_5 else BTN_DISABLED,
+                    text_color=TEXT_ON_GOLD if can_buy_5 else TEXT_DISABLED,
+                    text_size=0.58,
+                    disabled=not can_buy_5,
+                    **_click_kw((lambda target_iid=iid: self._trigger_shop_buy(target_iid, 5)) if can_buy_5 else None),
+                )
+                btn_buy_5.disabled = not can_buy_5
+        else:
+            sellables = _collect_sellable_inventory(sim)
+            if not sellables:
+                self._shop_page = 0
+                Text(
+                    parent=modal_root,
+                    text=tr("label.shop_sell_empty"),
+                    position=(0, 0.05),
+                    origin=(0, 0),
+                    scale=0.76,
+                    color=TEXT_MUTED,
+                )
+            else:
+                total_pages = max(1, (len(sellables) + _SHOP_PER_PAGE - 1) // _SHOP_PER_PAGE)
+                cur_page = max(0, min(_safe_int_value(getattr(self, "_shop_page", 0)) or 0, total_pages - 1))
+                self._shop_page = cur_page
+                start = cur_page * _SHOP_PER_PAGE
+                for offset, (iid, owned, unit_price) in enumerate(sellables[start : start + _SHOP_PER_PAGE]):
+                    idef = ITEMS[iid]
+                    y = 0.225 - offset * 0.070
+                    Entity(
+                        parent=modal_root,
+                        model="quad",
+                        scale=(0.028, 0.028),
+                        position=(-0.635, y, 0.002),
+                        color=hex_color(idef.color_hex),
+                    )
+                    Text(
+                        parent=modal_root,
+                        text=tr("label.shop_sell_row", name=tr(idef.name_key), owned=owned, price=unit_price),
+                        position=(-0.605, y + 0.010),
+                        scale=0.64,
+                        color=TEXT_PRIMARY,
+                    )
+                    Button(
+                        parent=modal_root,
+                        text=tr("btn.info"),
+                        scale=(0.080, 0.044),
+                        position=(0.18, y),
+                        color=BTN_DEFAULT,
+                        text_color=TEXT_PRIMARY,
+                        text_size=0.56,
+                        on_click=lambda target_iid=iid: _select_info(target_iid),
+                    )
+                    btn_sell_1 = Button(
+                        parent=modal_root,
+                        text=tr("btn.shop_sell_1"),
+                        scale=(0.135, 0.044),
+                        position=(0.305, y),
+                        color=ACCENT_CRAFT,
+                        text_color=TEXT_PRIMARY,
+                        text_size=0.56,
+                        on_click=lambda target_iid=iid: self._trigger_shop_sell(target_iid, 1),
+                    )
+                    btn_sell_1.disabled = False
+                    can_sell_5 = owned >= 5
+                    btn_sell_5 = Button(
+                        parent=modal_root,
+                        text=tr("btn.shop_sell_5"),
+                        scale=(0.085, 0.044),
+                        position=(0.430, y),
+                        color=BORDER_GOLD if can_sell_5 else BTN_DISABLED,
+                        text_color=TEXT_ON_GOLD if can_sell_5 else TEXT_DISABLED,
+                        text_size=0.56,
+                        disabled=not can_sell_5,
+                        **_click_kw((lambda target_iid=iid: self._trigger_shop_sell(target_iid, 5)) if can_sell_5 else None),
+                    )
+                    btn_sell_5.disabled = not can_sell_5
+                    sell_all_qty = min(owned, _SHOP_MAX_SELL_QTY)
+                    btn_sell_all = Button(
+                        parent=modal_root,
+                        text=tr("btn.shop_sell_all"),
+                        scale=(0.140, 0.044),
+                        position=(0.560, y),
+                        color=ACCENT_INN,
+                        text_color=TEXT_ON_GOLD,
+                        text_size=0.56,
+                        on_click=lambda target_iid=iid, q=sell_all_qty: self._trigger_shop_sell(target_iid, q),
+                    )
+                    btn_sell_all.disabled = False
+
+        if total_pages > 1:
+            def _turn_shop(delta: int) -> None:
+                self._shop_page = (cur_page + delta) % total_pages
+                self.show_shop(sim)
+
+            Button(
+                parent=modal_root,
+                text=tr("btn.prev"),
+                scale=(0.11, 0.046),
+                position=(-0.52, -0.275),
+                color=BTN_DEFAULT,
+                text_color=TEXT_PRIMARY,
+                on_click=lambda: _turn_shop(-1),
+            )
+            Text(
+                parent=modal_root,
+                text=tr("label.page_indicator", page=cur_page + 1, total=total_pages),
+                position=(-0.36, -0.275),
+                origin=(0, 0),
+                scale=0.78,
+                color=TEXT_PRIMARY,
+            )
+            Button(
+                parent=modal_root,
+                text=tr("btn.next"),
+                scale=(0.11, 0.046),
+                position=(-0.20, -0.275),
+                color=BTN_DEFAULT,
+                text_color=TEXT_PRIMARY,
+                on_click=lambda: _turn_shop(1),
+            )
+
+        self._render_item_tooltip(getattr(self, "_selected_info_id", None))
+
+    def show_portal(self, sim: SimulationEngine) -> None:
+        self._last_sim = sim
+        self._reset_modal_flags()
+        modal_root = getattr(self, "modal_root", None)
+        if modal_root is None:
+            return
+        self._clear_children(modal_root)
+        _make_panel(modal_root, (0.94, 0.68), (0, 0.02), border=ACCENT_PORTAL)
+        Text(parent=modal_root, text=tr("label.portal_title"), position=(-0.42, 0.30), scale=1.12, color=ACCENT_PORTAL)
+        Button(
+            parent=modal_root,
+            text="X",
+            scale=(0.055, 0.048),
+            position=(0.42, 0.30),
+            color=ACCENT_DANGER,
+            text_color=TEXT_PRIMARY,
+            **_click_kw(getattr(self, "on_resume", None)),
+        )
+
+        list_fn = _safe_getattr(sim, "list_portals", None)
+        raw_portals: object = []
+        if callable(list_fn):
+            try:
+                raw_portals = list_fn()
+            except Exception:  # noqa: BLE001
+                raw_portals = []
+        if isinstance(raw_portals, (str, bytes, bytearray)):
+            portal_iter: list[object] = []
+        else:
+            try:
+                portal_iter = list(raw_portals)  # type: ignore[arg-type]
+            except Exception:  # noqa: BLE001
+                portal_iter = []
+        portals = [
+            info
+            for info in portal_iter
+            if info is not None
+            and not isinstance(info, (bool, int, float, str, bytes, bytearray, list, dict, set, tuple))
+        ]
+        if not portals:
+            self._portal_page = 0
+            Text(
+                parent=modal_root,
+                text=tr("label.portal_empty"),
+                position=(0, 0.04),
+                origin=(0, 0),
+                scale=0.78,
+                color=TEXT_MUTED,
+            )
+            return
+
+        visited_cnt = sum(1 for info in portals if _safe_bool(_safe_getattr(info, "discovered", False)))
+        Text(
+            parent=modal_root,
+            text=tr("label.portal_subtitle", visited=visited_cnt, total=len(portals)),
+            position=(-0.42, 0.245),
+            scale=0.68,
+            color=TEXT_MUTED,
+        )
+
+        total_pages = max(1, (len(portals) + _PORTAL_PER_PAGE - 1) // _PORTAL_PER_PAGE)
+        cur_page = max(0, min(_safe_int_value(getattr(self, "_portal_page", 0)) or 0, total_pages - 1))
+        self._portal_page = cur_page
+        start = cur_page * _PORTAL_PER_PAGE
+
+        for offset, info in enumerate(portals[start : start + _PORTAL_PER_PAGE]):
+            y = 0.175 - offset * 0.068
+            sid = _safe_getattr(info, "settlement_id", "")
+            kind_lbl = _settlement_kind_label(_safe_getattr(info, "kind", "village"))
+            name = _safe_getattr(info, "name", "")
+            if not isinstance(name, str) or not name:
+                name = kind_lbl
+            biome_id = _safe_getattr(info, "biome", None)
+            biome_name = tr(BIOMES[biome_id].name_key) if isinstance(biome_id, (BiomeId, str)) and biome_id in BIOMES else ""
+            dist_val = _safe_nonneg_finite(_safe_getattr(info, "distance", 0.0), 0.0)
+            px_i = _safe_int_value(_safe_getattr(info, "x", 0)) or 0
+            pz_i = _safe_int_value(_safe_getattr(info, "z", 0)) or 0
+            is_current = _safe_bool(_safe_getattr(info, "is_current", False))
+            discovered = _safe_bool(_safe_getattr(info, "discovered", False))
+            if is_current:
+                state_lbl = tr("label.portal_state_current")
+                btn_col = BTN_DISABLED
+                txt_col = TEXT_DISABLED
+            elif discovered:
+                state_lbl = tr("label.portal_state_visited")
+                btn_col = ACCENT_CRAFT
+                txt_col = TEXT_PRIMARY
+            else:
+                state_lbl = tr("label.portal_state_unvisited")
+                btn_col = BTN_DEFAULT
+                txt_col = TEXT_PRIMARY
+            row_txt = tr(
+                "label.portal_row",
+                kind=kind_lbl,
+                name=name,
+                biome=biome_name,
+                dist=int(round(min(dist_val, float(_MAX_HUD_INT)))),
+                x=px_i,
+                z=pz_i,
+                state=state_lbl,
+            )
+            clickable = (not is_current) and isinstance(sid, str) and bool(sid)
+            btn = Button(
+                parent=modal_root,
+                text=row_txt,
+                scale=(0.82, 0.054),
+                position=(0, y),
+                color=btn_col,
+                text_color=txt_col,
+                text_size=0.58,
+                disabled=not clickable,
+                **_click_kw((lambda target_sid=sid: self._trigger_portal_travel(target_sid)) if clickable else None),
+            )
+            btn.disabled = not clickable
+
+        if total_pages > 1:
+            def _turn_portal(delta: int) -> None:
+                self._portal_page = (cur_page + delta) % total_pages
+                self.show_portal(sim)
+
+            Button(
+                parent=modal_root,
+                text=tr("btn.prev"),
+                scale=(0.11, 0.046),
+                position=(-0.15, -0.255),
+                color=BTN_DEFAULT,
+                text_color=TEXT_PRIMARY,
+                on_click=lambda: _turn_portal(-1),
+            )
+            Text(
+                parent=modal_root,
+                text=tr("label.page_indicator", page=cur_page + 1, total=total_pages),
+                position=(0, -0.255),
+                origin=(0, 0),
+                scale=0.80,
+                color=TEXT_PRIMARY,
+            )
+            Button(
+                parent=modal_root,
+                text=tr("btn.next"),
+                scale=(0.11, 0.046),
+                position=(0.15, -0.255),
+                color=BTN_DEFAULT,
+                text_color=TEXT_PRIMARY,
+                on_click=lambda: _turn_portal(1),
+            )
+
+    def show_inn(self, sim: SimulationEngine) -> None:
+        self._last_sim = sim
+        self._reset_modal_flags()
+        modal_root = getattr(self, "modal_root", None)
+        if modal_root is None:
+            return
+        self._clear_children(modal_root)
+        _make_panel(modal_root, (0.74, 0.50), (0, 0.02), border=ACCENT_INN)
+
+        settlement_name = _resolve_settlement_name(sim, default_kind="inn")
+        active_sid = _safe_getattr(sim, "active_settlement_id", None)
+        target_sid = active_sid if isinstance(active_sid, str) and active_sid else None
+
+        Text(
+            parent=modal_root,
+            text=tr("label.inn_title", name=settlement_name),
+            position=(-0.32, 0.210),
+            scale=1.08,
+            color=ACCENT_INN,
+        )
+        Button(
+            parent=modal_root,
+            text="X",
+            scale=(0.055, 0.048),
+            position=(0.32, 0.210),
+            color=ACCENT_DANGER,
+            text_color=TEXT_PRIMARY,
+            **_click_kw(getattr(self, "on_resume", None)),
+        )
+        Text(
+            parent=modal_root,
+            text=tr("label.inn_desc"),
+            position=(0, 0.125),
+            origin=(0, 0),
+            scale=0.70,
+            color=TEXT_PRIMARY,
+        )
+
+        p = _safe_getattr(sim, "player", None)
+        max_hp = _safe_effective_max_hp(sim, p)
+        raw_hp = _safe_finite_float(_safe_getattr(p, "hp", None), float("nan"))
+        cur_hp = max(0.0, raw_hp) if math.isfinite(raw_hp) else max_hp
+        raw_max_st = _safe_finite_float(_safe_getattr(p, "max_stamina", 100.0), 100.0)
+        max_st = raw_max_st if raw_max_st > 0.0 else 100.0
+        raw_st = _safe_finite_float(_safe_getattr(p, "stamina", None), float("nan"))
+        cur_st = max(0.0, raw_st) if math.isfinite(raw_st) else 0.0
+        raw_max_hg = _safe_finite_float(_safe_getattr(p, "max_hunger", 100.0), 100.0)
+        max_hg = raw_max_hg if raw_max_hg > 0.0 else 100.0
+        raw_hg = _safe_finite_float(_safe_getattr(p, "hunger", None), float("nan"))
+        cur_hg = max(0.0, raw_hg) if math.isfinite(raw_hg) else 0.0
+        safe_gold = _safe_gold_value(_safe_getattr(p, "gold", 0))
+
+        Text(
+            parent=modal_root,
+            text=tr(
+                "label.inn_status",
+                hp=int(cur_hp),
+                max_hp=int(max_hp),
+                st=int(cur_st),
+                max_st=int(max_st),
+                hg=int(cur_hg),
+                max_hg=int(max_hg),
+            ),
+            position=(0, 0.040),
+            origin=(0, 0),
+            scale=0.70,
+            color=ACCENT_INFO,
+        )
+        Text(
+            parent=modal_root,
+            text=tr("label.gold_amount", gold=safe_gold),
+            position=(0, -0.004),
+            origin=(0, 0),
+            scale=0.68,
+            color=GOLD_COLOR,
+        )
+        Button(
+            parent=modal_root,
+            text=tr("btn.inn_rest"),
+            scale=(0.56, 0.050),
+            position=(0, -0.068),
+            color=ACCENT_CRAFT,
+            text_color=TEXT_PRIMARY,
+            text_size=0.64,
+            on_click=lambda sid=target_sid: self._trigger_inn_rest(sid, False),
+        )
+        Button(
+            parent=modal_root,
+            text=tr("btn.inn_sleep_morning"),
+            scale=(0.56, 0.050),
+            position=(0, -0.132),
+            color=ACCENT_INN,
+            text_color=TEXT_ON_GOLD,
+            text_size=0.64,
+            on_click=lambda sid=target_sid: self._trigger_inn_rest(sid, True),
+        )
+        Button(
+            parent=modal_root,
+            text=tr("btn.close"),
+            scale=(0.24, 0.046),
+            position=(0, -0.194),
+            color=BTN_DEFAULT,
+            text_color=TEXT_PRIMARY,
+            text_size=0.66,
+            **_click_kw(getattr(self, "on_resume", None)),
+        )
+
     def update_hud(self, sim: SimulationEngine, dt: float, *, cam_yaw: float | None = None) -> None:
         self._last_sim = sim
         dt_f = _safe_nonneg_finite(dt, 0.0)
@@ -1998,6 +2753,10 @@ class HudController:
         raw_lv = _safe_int_value(_safe_getattr(p, "level", 1))
         safe_lv = max(1, raw_lv) if raw_lv is not None else 1
         _set_text_if_changed(self._lv_txt, tr("label.level", lv=safe_lv))
+        gold_txt = _safe_getattr(self, "_gold_txt", None)
+        if gold_txt is not None:
+            safe_gold = _safe_gold_value(_safe_getattr(p, "gold", 0))
+            _set_text_if_changed(gold_txt, tr("label.gold_amount", gold=safe_gold))
         eq_def = sim.effective_armor_defense()
         w_atk, _, _, _, _ = sim.effective_weapon()
         atk_timer = _safe_nonneg_finite(_safe_getattr(p, "buff_attack_timer", 0.0), 0.0)
@@ -2008,6 +2767,8 @@ class HudController:
         spd_mult_valid = raw_spd_mult if raw_spd_mult > 0.0 else 1.0
 
         base_plus_w = _safe_finite_float(_safe_getattr(p, "base_attack", 0.0), 0.0) + _safe_finite_float(w_atk, 0.0)
+        if not math.isfinite(base_plus_w):
+            base_plus_w = 1.0
         atk_mult = atk_mult_valid if atk_timer > 0.0 else 1.0
         has_atk_buff = atk_timer > 0.0
         try:
@@ -2018,7 +2779,9 @@ class HudController:
             atk_mult = 1.0
             raw_atk = base_plus_w
             has_atk_buff = False
-        total_atk = max(1, round(raw_atk))
+        if not math.isfinite(raw_atk):
+            raw_atk = 1.0
+        total_atk = max(1, round(min(float(_MAX_HUD_INT), max(0.0, raw_atk))))
         _set_text_if_changed(self._atk_txt, f"ATK {total_atk}  DEF {eq_def}")
 
         # 보스 / 마일스톤 진행 요약 및 증표 제단 가호
@@ -2090,6 +2853,26 @@ class HudController:
             _set_color_if_changed(self._boss_hp_fill, BOSS_BAR_P2 if boss_phase >= 2 else BOSS_BAR_P1)
         else:
             _set_enabled_if_changed(self._boss_root, False)
+
+        # 상단 중앙 안전지대 배지 (보스 HP 바 비활성 시에만 표시)
+        sz_root = _safe_getattr(self, "_safe_zone_root", None)
+        sz_txt = _safe_getattr(self, "_safe_zone_txt", None)
+        if sz_root is not None and sz_txt is not None:
+            sz_rec = None
+            if pos_valid:
+                sz_fn = _safe_getattr(sim, "safe_zone_at", None)
+                if callable(sz_fn):
+                    try:
+                        sz_rec = sz_fn()
+                    except Exception:  # noqa: BLE001
+                        sz_rec = None
+            sz_name = _safe_getattr(sz_rec, "name", None)
+            if sz_rec is not None and isinstance(sz_name, str) and sz_name and active_boss is None:
+                _set_enabled_if_changed(sz_root, True)
+                _set_text_if_changed(sz_txt, tr("label.safe_zone_badge", name=sz_name))
+            else:
+                _set_enabled_if_changed(sz_root, False)
+                _set_text_if_changed(sz_txt, "")
 
         # 화면 가장자리 방사형 비네트 갱신 (저체력·수중·보스·습격)
         self._update_vignette(sim, dt_f, active_boss)
@@ -2178,9 +2961,10 @@ class HudController:
         _set_text_if_changed(self._hg_txt, f"{tr('label.hunger')} {int(cur_hg)}")
 
         req_xp = max(1, xp_to_next_level(safe_lv))
-        raw_xp = _safe_int_value(_safe_getattr(p, "xp", 0))
-        cur_xp = max(0, raw_xp) if raw_xp is not None else 0
-        _set_scale_x_if_changed(self._xp_fill, 0.20 * max(0.0, min(1.0, cur_xp / max(1, req_xp))))
+        raw_xp = _safe_int_value(_safe_getattr(p, "xp", 0), lo=0, hi=_MAX_HUD_INT)
+        cur_xp = raw_xp if raw_xp is not None else 0
+        xp_ratio = 1.0 if cur_xp >= req_xp else max(0.0, min(1.0, cur_xp / max(1, req_xp)))
+        _set_scale_x_if_changed(self._xp_fill, 0.20 * xp_ratio)
         _set_text_if_changed(self._xp_txt, f"XP {cur_xp}/{req_xp}")
 
         raw_phase = _safe_getattr(_safe_getattr(clock, "phase", None), "value", "day")
@@ -2230,7 +3014,8 @@ class HudController:
             if st and st.item_id in ITEMS:
                 idef = ITEMS[st.item_id]
                 _set_color_if_changed(self._hotbar_swatches[i], color.hex(idef.color_hex))
-                _set_text_if_changed(self._hotbar_texts[i], f"{_short_name(tr(idef.name_key), 4)} {st.quantity}")
+                st_qty = _safe_int_value(_safe_getattr(st, "quantity", 0), lo=0, hi=_MAX_HUD_INT) or 0
+                _set_text_if_changed(self._hotbar_texts[i], f"{_short_name(tr(idef.name_key), 4)} {st_qty}")
             else:
                 _set_color_if_changed(self._hotbar_swatches[i], color.clear)
                 _set_text_if_changed(self._hotbar_texts[i], str(i + 1))
@@ -2243,7 +3028,7 @@ class HudController:
             _set_enabled_if_changed(self._active_item_txt, False)
             _set_bg_text(self._active_item_txt, "")
 
-        # 미니맵 (0.5초마다 또는 카메라 회전 >= 5° 시 즉시 갱신)
+        # 미니맵 (0.5초마다, 카메라 회전 >= 5°, 또는 순간이동 등 큰 위치 이동 시 즉시 갱신)
         self._minimap_timer -= dt_f
         cur_yaw = _safe_finite_float(_safe_getattr(self, "cam_yaw", 45.0), 45.0) % 360.0
         last_yaw = _safe_getattr(self, "_minimap_last_yaw", None)
@@ -2251,16 +3036,32 @@ class HudController:
             last_yaw is not None
             and abs(((cur_yaw - float(last_yaw) + 180.0) % 360.0) - 180.0) >= 5.0
         )
-        if self._minimap_timer <= 0.0 or yaw_dirty:
+        pos_dirty = False
+        prev_cache_key = _safe_getattr(self, "_minimap_cache_key", None)
+        if isinstance(prev_cache_key, tuple) and len(prev_cache_key) >= 2:
+            prev_qcx = _safe_int_value(prev_cache_key[0])
+            prev_qcz = _safe_int_value(prev_cache_key[1])
+            cur_ppos = _extract_valid_pos(_safe_getattr(p, "pos", None))
+            if prev_qcx is not None and prev_qcz is not None and cur_ppos is not None:
+                cur_qcx = (int(cur_ppos[0]) // 4) * 4
+                cur_qcz = (int(cur_ppos[2]) // 4) * 4
+                if abs(cur_qcx - prev_qcx) >= 16 or abs(cur_qcz - prev_qcz) >= 16:
+                    pos_dirty = True
+        if self._minimap_timer <= 0.0 or yaw_dirty or pos_dirty:
             self._minimap_timer = 0.5
             self._refresh_minimap(sim)
 
     def _refresh_minimap(self, sim: SimulationEngine) -> None:
+        img = _safe_getattr(self, "_minimap_img", None)
+        if img is None:
+            return
         player_pos = _extract_valid_pos(_safe_getattr(_safe_getattr(sim, "player", None), "pos", None))
         if player_pos is None:
             return
         world = _safe_getattr(sim, "world", None)
-        if world is None or _safe_getattr(world, "generator", None) is None:
+        generator = _safe_getattr(world, "generator", None)
+        sample_col = _safe_getattr(generator, "sample_column", None)
+        if world is None or not callable(sample_col):
             return
         cx, cz = int(player_pos[0]), int(player_pos[2])
         # 4블록 격자로 베이스 지형 중심을 양자화해 1블록 보행마다 1024컬럼 재빌드되는 스파이크를 차단
@@ -2271,7 +3072,7 @@ class HudController:
 
         # 플레이어 주변 청크의 유효 지형 수정 델타만 단일 패스로 추출·검증해 캐시 키와 베이스 지형에 반영
         valid_deltas: list[tuple[int, int, int, int]] = []
-        raw_deltas = getattr(sim.world, "deltas", None)
+        raw_deltas = _safe_getattr(world, "deltas", None)
         if isinstance(raw_deltas, dict):
             for ck, bucket in raw_deltas.items():
                 if not bucket or not isinstance(bucket, dict):
@@ -2288,9 +3089,12 @@ class HudController:
                         valid_deltas.append(validated)
         delta_fp = tuple(sorted(valid_deltas))
 
-        seed_int = int(sim.meta.seed)
+        raw_seed = _safe_int_value(_safe_getattr(_safe_getattr(sim, "meta", None), "seed", 0), lo=-10**18, hi=10**18)
+        seed_int = raw_seed if raw_seed is not None else 0
         cache_key = (qcx, qcz, seed_int, delta_fp)
-        if self._minimap_base_img is None or self._minimap_cache_key != cache_key:
+        base_img = _safe_getattr(self, "_minimap_base_img", None)
+        prev_cache_key = _safe_getattr(self, "_minimap_cache_key", None)
+        if base_img is None or prev_cache_key != cache_key:
             base = Image.new("RGBA", (32, 32), MINIMAP_BG_RGBA)
             bpx = base.load()
             biome_palette = {bid: _hex_to_rgba(bdef.ground_color) for bid, bdef in BIOMES.items()}
@@ -2301,7 +3105,6 @@ class HudController:
             if not isinstance(col_cache, dict):
                 col_cache = {}
                 self._minimap_col_cache = col_cache
-            sample_col = world.generator.sample_column
             for my in range(32):
                 wz = qcz + (16 - my) * 3
                 for mx in range(32):
@@ -2325,6 +3128,33 @@ class HudController:
                         bpx[mx, my] = MINIMAP_WATER_RGBA
                     else:
                         bpx[mx, my] = biome_palette.get(b, MINIMAP_BG_RGBA)
+
+            # 결정론적 도로·다리 오버레이 (플레이어 블록 델타보다 먼저 그려 사용자 건축이 우선 표시되도록 유지)
+            plan_base = _safe_getattr(world, "settlement_plan", None)
+            road_kind_fn = _safe_getattr(plan_base, "road_cell_kind", None)
+            if callable(road_kind_fn):
+                for my in range(32):
+                    wz = qcz + (16 - my) * 3
+                    for mx in range(32):
+                        wx = qcx + (mx - 16) * 3
+                        cell_kind: str | None = None
+                        for oz in (-1, 0, 1):
+                            for ox in (-1, 0, 1):
+                                try:
+                                    rk = road_kind_fn(wx + ox, wz + oz)
+                                except Exception:  # noqa: BLE001
+                                    rk = None
+                                if rk == "bridge":
+                                    cell_kind = "bridge"
+                                    break
+                                if rk == "road" and cell_kind is None:
+                                    cell_kind = "road"
+                            if cell_kind == "bridge":
+                                break
+                        if cell_kind == "bridge":
+                            bpx[mx, my] = MINIMAP_BRIDGE_RGBA
+                        elif cell_kind == "road":
+                            bpx[mx, my] = MINIMAP_ROAD_RGBA
 
             top_solid: dict[tuple[int, int], tuple[int, int]] = {}
             dug_pixels: set[tuple[int, int]] = set()
@@ -2360,8 +3190,10 @@ class HudController:
             self._minimap_base_img = base
             self._minimap_cache_key = cache_key
 
-        img = self._minimap_img
-        img.paste(self._minimap_base_img)
+        base_img = _safe_getattr(self, "_minimap_base_img", None)
+        if base_img is None:
+            return
+        img.paste(base_img)
         px = img.load()
 
         def _plot(wx: float, wz: float, rgba: tuple[int, int, int, int], size: int = 1) -> None:
@@ -2383,6 +3215,87 @@ class HudController:
                     if 0 <= mx + dx < 32 and 0 <= my + dy < 32:
                         px[mx + dx, my + dy] = rgba
 
+        # 거점(도시·마을·여관)·포탈 마커 및 외곽 최인접 방향 핍 (동적 구조물·몬스터·플레이어보다 아래 계층)
+        plan = _safe_getattr(world, "settlement_plan", None)
+        plan_settlements = _safe_getattr(plan, "settlements", None)
+        if isinstance(plan_settlements, (list, tuple)):
+            nearest_offmap: dict[str, tuple[float, float, float]] = {}
+            for rec in plan_settlements:
+                kind = _safe_getattr(rec, "kind", None)
+                sx_val = _safe_finite_float(_safe_getattr(rec, "center_x", None), float("nan"))
+                sz_val = _safe_finite_float(_safe_getattr(rec, "center_z", None), float("nan"))
+                if not (math.isfinite(sx_val) and math.isfinite(sz_val)):
+                    continue
+                if kind == "city":
+                    s_rgba = MINIMAP_CITY_RGBA
+                elif kind == "village":
+                    s_rgba = MINIMAP_VILLAGE_RGBA
+                elif kind == "inn":
+                    s_rgba = MINIMAP_INN_RGBA
+                else:
+                    continue
+                dx_s = sx_val - qcx
+                dz_s = sz_val - qcz
+                if not (math.isfinite(dx_s) and math.isfinite(dz_s)):
+                    continue
+                dx_s3 = dx_s / 3.0
+                dz_s3 = dz_s / 3.0
+                if not (math.isfinite(dx_s3) and math.isfinite(dz_s3)):
+                    continue
+                smx = int(round(dx_s3)) + 16
+                smy = 16 - int(round(dz_s3))
+                if 0 <= smx < 32 and 0 <= smy < 32:
+                    if kind == "city":
+                        for ddy in (-1, 0, 1):
+                            for ddx in (-1, 0, 1):
+                                if 0 <= smx + ddx < 32 and 0 <= smy + ddy < 32:
+                                    px[smx + ddx, smy + ddy] = s_rgba
+                    else:
+                        for ddy in (0, 1):
+                            for ddx in (0, 1):
+                                if 0 <= smx + ddx < 32 and 0 <= smy + ddy < 32:
+                                    px[smx + ddx, smy + ddy] = s_rgba
+                    if _safe_bool(_safe_getattr(rec, "has_portal", False)):
+                        ppos = _safe_getattr(rec, "portal_pos", None)
+                        if isinstance(ppos, (list, tuple)) and len(ppos) >= 3:
+                            _plot(ppos[0], ppos[2], MINIMAP_PORTAL_RGBA, 1)
+                else:
+                    dist_s = math.hypot(dx_s, dz_s)
+                    if math.isfinite(dist_s):
+                        prev_off = nearest_offmap.get(kind)
+                        if prev_off is None or dist_s < prev_off[0]:
+                            nearest_offmap[kind] = (dist_s, dx_s, dz_s)
+
+            for kind_k, (_, dx_off, dz_off) in nearest_offmap.items():
+                vx, vy = dx_off, -dz_off
+                if abs(vx) < 1e-6 and abs(vy) < 1e-6:
+                    continue
+                t_candidates: list[float] = []
+                if vx > 1e-6:
+                    t_candidates.append(15.0 / vx)
+                elif vx < -1e-6:
+                    t_candidates.append(-16.0 / vx)
+                if vy > 1e-6:
+                    t_candidates.append(15.0 / vy)
+                elif vy < -1e-6:
+                    t_candidates.append(-16.0 / vy)
+                if not t_candidates:
+                    continue
+                t_edge = min(t_candidates)
+                ex_off = vx * t_edge
+                ey_off = vy * t_edge
+                if not (math.isfinite(t_edge) and math.isfinite(ex_off) and math.isfinite(ey_off)):
+                    continue
+                emx = max(0, min(31, int(round(16.0 + ex_off))))
+                emy = max(0, min(31, int(round(16.0 + ey_off))))
+                if kind_k == "city":
+                    edge_rgba = MINIMAP_CITY_RGBA
+                elif kind_k == "village":
+                    edge_rgba = MINIMAP_VILLAGE_RGBA
+                else:
+                    edge_rgba = MINIMAP_INN_RGBA
+                px[emx, emy] = edge_rgba
+
         # 구조물: 유적 보물 상자, 플레이어 보관함, 제작 시설, 증표 제단, 모닥불, 웨이포인트
         structures = _safe_getattr(sim, "structures", None)
         if isinstance(structures, dict):
@@ -2390,18 +3303,20 @@ class HudController:
                 stype = _safe_getattr(st, "structure_type", None)
                 sid = _safe_getattr(st, "struct_id", "")
                 sdef = STRUCTURES.get(stype) if isinstance(stype, str) else None
+                st_x = _safe_getattr(st, "x", None)
+                st_z = _safe_getattr(st, "z", None)
                 if isinstance(sid, str) and sid.startswith("loot_"):
-                    _plot(st.x, st.z, MINIMAP_RUIN_LOOT_RGBA, 2)
+                    _plot(st_x, st_z, MINIMAP_RUIN_LOOT_RGBA, 2)
                 elif stype == "chest":
-                    _plot(st.x, st.z, MINIMAP_CHEST_RGBA, 1)
+                    _plot(st_x, st_z, MINIMAP_CHEST_RGBA, 1)
                 elif stype == "campfire":
-                    _plot(st.x, st.z, MINIMAP_CAMPFIRE_RGBA, 2)
+                    _plot(st_x, st_z, MINIMAP_CAMPFIRE_RGBA, 2)
                 elif stype == "waypoint_obelisk":
-                    _plot(st.x, st.z, MINIMAP_WAYPOINT_RGBA, 2)
+                    _plot(st_x, st_z, MINIMAP_WAYPOINT_RGBA, 2)
                 elif sdef is not None and sdef.is_station:
-                    _plot(st.x, st.z, MINIMAP_STATION_RGBA, 2)
+                    _plot(st_x, st_z, MINIMAP_STATION_RGBA, 2)
                 elif isinstance(stype, str) and stype.endswith("_pedestal"):
-                    _plot(st.x, st.z, MINIMAP_PEDESTAL_RGBA, 2)
+                    _plot(st_x, st_z, MINIMAP_PEDESTAL_RGBA, 2)
 
         # 탑승물 & 활성 부활 앵커 (모닥불과 구분되는 밝은 연두색)
         vehicles = _safe_getattr(sim, "vehicles", None)
@@ -2409,10 +3324,10 @@ class HudController:
             for veh in vehicles.values():
                 vpos = _safe_getattr(veh, "pos", None)
                 if vpos is not None:
-                    _plot(vpos.x, vpos.z, MINIMAP_VEHICLE_RGBA, 2)
+                    _plot(_safe_getattr(vpos, "x", None), _safe_getattr(vpos, "z", None), MINIMAP_VEHICLE_RGBA, 2)
         anchor = _safe_getattr(_safe_getattr(sim, "player", None), "respawn_anchor", None)
         if anchor is not None:
-            _plot(anchor.x, anchor.z, MINIMAP_ANCHOR_RGBA, 2)
+            _plot(_safe_getattr(anchor, "x", None), _safe_getattr(anchor, "z", None), MINIMAP_ANCHOR_RGBA, 2)
 
         # 묘비, 몬스터, 보스
         gravestones = _safe_getattr(sim, "gravestones", None)
@@ -2420,7 +3335,7 @@ class HudController:
             for g in gravestones:
                 gpos = _safe_getattr(g, "pos", None)
                 if gpos is not None:
-                    _plot(gpos.x, gpos.z, MINIMAP_GRAVESTONE_RGBA, 2)
+                    _plot(_safe_getattr(gpos, "x", None), _safe_getattr(gpos, "z", None), MINIMAP_GRAVESTONE_RGBA, 2)
         monsters = _safe_getattr(sim, "monsters", None)
         if isinstance(monsters, (list, tuple, set, frozenset)):
             for mob in monsters:
@@ -2431,10 +3346,12 @@ class HudController:
                 mpos = _safe_getattr(mob, "pos", None)
                 if mpos is None:
                     continue
+                mx_v = _safe_getattr(mpos, "x", None)
+                mz_v = _safe_getattr(mpos, "z", None)
                 if edef.is_boss:
-                    _plot(mpos.x, mpos.z, MINIMAP_BOSS_RGBA, 2)
+                    _plot(mx_v, mz_v, MINIMAP_BOSS_RGBA, 2)
                 else:
-                    _plot(mpos.x, mpos.z, MINIMAP_ENEMY_RGBA, 1)
+                    _plot(mx_v, mz_v, MINIMAP_ENEMY_RGBA, 1)
 
         # 플레이어 마커 + 현재 카메라 정면(cam_yaw) 시야 화살표 (IMP-F016)
         pmx = max(2, min(29, int(round((cx - qcx) / 3.0)) + 16))
@@ -2469,11 +3386,68 @@ class HudController:
             self._minimap_tex.apply()
 
         # 고대 수정지대 방향 안내 (해당 바이옴 외부일 때만 표시)
-        crystal_dir = sim.nearest_biome_direction(BiomeId.ANCIENT_CRYSTAL)
-        if crystal_dir is not None and crystal_dir[2] > 0.0:
-            dir_lbl = _cardinal_dir(crystal_dir[0], crystal_dir[1])
-            _set_enabled_if_changed(self._minimap_biome_hint_txt, True)
-            _set_bg_text(self._minimap_biome_hint_txt, tr("label.compass_crystal_hint", dir=dir_lbl, dist=int(round(crystal_dir[2]))))
-        else:
-            _set_enabled_if_changed(self._minimap_biome_hint_txt, False)
-            _set_bg_text(self._minimap_biome_hint_txt, "")
+        biome_hint_txt = _safe_getattr(self, "_minimap_biome_hint_txt", None)
+        if biome_hint_txt is not None:
+            nbd_fn = _safe_getattr(sim, "nearest_biome_direction", None)
+            crystal_dir = None
+            if callable(nbd_fn):
+                try:
+                    crystal_dir = nbd_fn(BiomeId.ANCIENT_CRYSTAL)
+                except Exception:  # noqa: BLE001
+                    crystal_dir = None
+            if (
+                isinstance(crystal_dir, (tuple, list))
+                and len(crystal_dir) >= 3
+                and math.isfinite(_safe_finite_float(crystal_dir[0], float("nan")))
+                and math.isfinite(_safe_finite_float(crystal_dir[1], float("nan")))
+                and _safe_finite_float(crystal_dir[2], -1.0) > 0.0
+            ):
+                dir_lbl = _cardinal_dir(float(crystal_dir[0]), float(crystal_dir[1]))
+                _set_enabled_if_changed(biome_hint_txt, True)
+                _set_bg_text(
+                    biome_hint_txt,
+                    tr(
+                        "label.compass_crystal_hint",
+                        dir=dir_lbl,
+                        dist=int(round(min(float(crystal_dir[2]), float(_MAX_HUD_INT)))),
+                    ),
+                )
+            else:
+                _set_enabled_if_changed(biome_hint_txt, False)
+                _set_bg_text(biome_hint_txt, "")
+
+        # 최인접 거점 방향 나침반 (고대 수정지대 힌트와 독립된 별도 텍스트 노드)
+        settlement_hint_txt = _safe_getattr(self, "_minimap_settlement_hint_txt", None)
+        if settlement_hint_txt is not None:
+            nearest_fn = _safe_getattr(sim, "nearest_settlement", None)
+            nearest = None
+            if callable(nearest_fn):
+                try:
+                    nearest = nearest_fn()
+                except Exception:  # noqa: BLE001
+                    nearest = None
+            if nearest is not None:
+                nx = _safe_finite_float(_safe_getattr(nearest, "center_x", None), float("nan"))
+                nz = _safe_finite_float(_safe_getattr(nearest, "center_z", None), float("nan"))
+                ndist = _safe_nonneg_finite(_safe_getattr(nearest, "distance", None), float("nan"))
+                dx_n = nx - player_pos[0] if math.isfinite(nx) else float("nan")
+                dz_n = nz - player_pos[2] if math.isfinite(nz) else float("nan")
+                if math.isfinite(dx_n) and math.isfinite(dz_n) and math.isfinite(ndist):
+                    ndir = _cardinal_dir(dx_n, dz_n)
+                    nkind = _settlement_kind_label(_safe_getattr(nearest, "kind", "inn"))
+                    _set_enabled_if_changed(settlement_hint_txt, True)
+                    _set_bg_text(
+                        settlement_hint_txt,
+                        tr(
+                            "label.compass_settlement_hint",
+                            kind=nkind,
+                            dir=ndir,
+                            dist=int(round(min(ndist, float(_MAX_HUD_INT)))),
+                        ),
+                    )
+                else:
+                    _set_enabled_if_changed(settlement_hint_txt, False)
+                    _set_bg_text(settlement_hint_txt, "")
+            else:
+                _set_enabled_if_changed(settlement_hint_txt, False)
+                _set_bg_text(settlement_hint_txt, "")

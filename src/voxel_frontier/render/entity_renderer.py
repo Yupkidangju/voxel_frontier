@@ -23,6 +23,7 @@ from voxel_frontier.render.mesh_builders import (
     build_drop_model,
     build_hero_arms,
     build_monster_model,
+    build_npc_model,
     build_projectile_model,
     build_ring_mesh,
     build_vehicle_model,
@@ -41,6 +42,10 @@ _DEFAULT_WEAPON_HEX = "#E2E8F0"
 _DEFAULT_ARMOR_HEX = "#2563EB"
 _FISHING_SEGMENTS = 6
 _WORLD_BOUND = 1e6
+_NPC_RENDER_RADIUS = 64.0
+_NPC_NAMEPLATE_RADIUS = 16.0
+_NPC_TURN_RADIUS = 5.0
+_VALID_NPC_ROLES = frozenset({"shopkeeper", "innkeeper", "portal_keeper", "guard", "villager"})
 
 # 기존 테스트 호환용 별칭
 _Particle = vfx.Particle
@@ -355,6 +360,7 @@ class EntityRenderer:
         self._hero_shadow.enabled = False
 
         self.mob_nodes: dict[str, Entity] = {}
+        self.npc_nodes: dict[str, Entity] = {}
         self.vehicle_nodes: dict[str, Entity] = {}
         self.proj_nodes: dict[str, Entity] = {}
         self.drop_nodes: dict[str, Entity] = {}
@@ -362,6 +368,7 @@ class EntityRenderer:
         self.float_texts: list[_FloatingText] = []
 
         self._mob_shadows: dict[str, Entity] = {}
+        self._npc_shadows: dict[str, Entity] = {}
         self._vehicle_shadows: dict[str, Entity] = {}
         self._telegraph_nodes: dict[str, tuple[Entity, Entity, bool]] = {}
         self._proj_trail_timers: dict[str, float] = {}
@@ -602,7 +609,16 @@ class EntityRenderer:
         if isinstance(sh_cache, dict):
             sh_cache.clear()
 
-        for d_name in ("mob_nodes", "vehicle_nodes", "proj_nodes", "drop_nodes", "_mob_shadows", "_vehicle_shadows"):
+        for d_name in (
+            "mob_nodes",
+            "npc_nodes",
+            "vehicle_nodes",
+            "proj_nodes",
+            "drop_nodes",
+            "_mob_shadows",
+            "_npc_shadows",
+            "_vehicle_shadows",
+        ):
             d = getattr(self, d_name, None)
             if isinstance(d, dict):
                 for ent in d.values():
@@ -1406,6 +1422,148 @@ class EntityRenderer:
             outer.enabled = False
             inner.enabled = False
 
+    def _sync_npcs(
+        self,
+        sim: SimulationEngine,
+        world: Any,
+        px: float,
+        py: float,
+        pz: float,
+        play_t: float,
+        phys_dt: float,
+    ) -> None:
+        """거점 우호 NPC 모델·접지 그림자·호흡/엠블럼·근접 시선 회전·거리 게이팅 이름표를 동기화한다."""
+        root = getattr(self, "root", None)
+        npc_nodes = getattr(self, "npc_nodes", None)
+        npc_shadows = getattr(self, "_npc_shadows", None)
+        if root is None or not isinstance(npc_nodes, dict) or not isinstance(npc_shadows, dict):
+            return
+        play_t = _safe_time(play_t)
+        phys_dt = min(_safe_dt(phys_dt), 0.25)
+        px = _world_coord_or(px, 0.0)
+        py = _world_coord_or(py, 0.0)
+        pz = _world_coord_or(pz, 0.0)
+        shadow_tex = getattr(self, "_shadow_tex", None)
+        sh_cache = getattr(self, "_shadow_ground_cache", None)
+
+        raw_npcs = getattr(sim, "npcs", None)
+        if isinstance(raw_npcs, dict):
+            npc_iter: Any = raw_npcs.values()
+        elif isinstance(raw_npcs, (list, tuple)):
+            npc_iter = raw_npcs
+        else:
+            npc_iter = ()
+
+        active_npcs: dict[str, tuple[Any, float, float, float, float]] = {}
+        for npc in npc_iter:
+            if npc is None:
+                continue
+            nid = getattr(npc, "npc_id", None)
+            if not isinstance(nid, str) or not nid:
+                continue
+            n_pos = getattr(npc, "pos", None)
+            if n_pos is not None:
+                if not _is_finite_vec3(n_pos):
+                    continue
+                nx, ny, nz = float(n_pos.x), float(n_pos.y), float(n_pos.z)
+            else:
+                ox = _world_coord_opt(getattr(npc, "x", None))
+                oy = _world_coord_opt(getattr(npc, "y", None))
+                oz = _world_coord_opt(getattr(npc, "z", None))
+                if ox is None or oy is None or oz is None:
+                    continue
+                nx, ny, nz = ox, oy, oz
+            dist_xz = math.hypot(px - nx, pz - nz)
+            if not math.isfinite(dist_xz) or dist_xz > _NPC_RENDER_RADIUS:
+                continue
+            active_npcs[nid] = (npc, nx, ny, nz, dist_xz)
+
+        for nid in list(npc_nodes.keys()):
+            if nid not in active_npcs:
+                _safe_destroy(npc_nodes.pop(nid))
+                _safe_destroy(npc_shadows.pop(nid, None))
+                if isinstance(sh_cache, dict):
+                    sh_cache.pop(("npc", nid), None)
+        for nid in list(npc_shadows.keys()):
+            if nid not in active_npcs:
+                _safe_destroy(npc_shadows.pop(nid))
+                if isinstance(sh_cache, dict):
+                    sh_cache.pop(("npc", nid), None)
+
+        for nid, (npc, nx, ny, nz, dist_xz) in active_npcs.items():
+            raw_role = getattr(npc, "role", "villager")
+            norm_role = raw_role.strip().lower() if isinstance(raw_role, str) else "villager"
+            canonical_role = norm_role if norm_role in _VALID_NPC_ROLES else "villager"
+
+            ent = npc_nodes.get(nid)
+            if ent is not None and getattr(ent, "_npc_role", None) != canonical_role:
+                _safe_destroy(ent)
+                ent = None
+            if ent is None:
+                ent = build_npc_model(root, npc, init_pos=(nx, ny, nz))
+                npc_nodes[nid] = ent
+
+            nsh = npc_shadows.get(nid)
+            if nsh is None:
+                nsh = build_contact_shadow_entity(
+                    root,
+                    shadow_tex,
+                    radius=0.48,
+                    alpha=165,
+                    name=f"npc_shadow_{nid}",
+                )
+                npc_shadows[nid] = nsh
+
+            ent.enabled = True
+            ent.position = (nx, ny, nz)
+            npc_gy = self._cached_ground_y(("npc", nid), world, nx, ny, nz)
+            _update_world_shadow(nsh, nx, ny, nz, npc_gy, base_radius=0.48, base_alpha=165)
+
+            base_yaw = _safe_angle_deg(getattr(npc, "yaw", None), getattr(ent, "_base_yaw", 0.0))
+            ent._base_yaw = base_yaw  # type: ignore[attr-defined]
+            cur_yaw = _safe_angle_deg(getattr(ent, "rotation_y", base_yaw), base_yaw)
+            if dist_xz <= _NPC_TURN_RADIUS and dist_xz > 1e-4:
+                target_yaw = math.degrees(math.atan2(px - nx, pz - nz))
+            else:
+                target_yaw = base_yaw
+            delta = ((target_yaw - cur_yaw + 180.0) % 360.0) - 180.0
+            turn_alpha = min(1.0, phys_dt * 7.5) if phys_dt > 0.0 else 0.0
+            ent.rotation_y = _safe_angle_deg(cur_yaw + delta * turn_alpha, base_yaw)
+
+            # 호흡(자식 torso 스케일만 변조해 root.scale 및 빌보드 이름표 왜곡 방지)·팔 흔들림·부유 엠블럼
+            phase_off = (sum(ord(ch) for ch in nid) & 255) * 0.07
+            torso = getattr(ent, "_torso", None)
+            t_base = getattr(ent, "_torso_base_scale", None)
+            if torso is not None and isinstance(t_base, tuple) and len(t_base) == 3:
+                breath = 1.0 + 0.024 * math.sin(play_t * 2.4 + phase_off)
+                torso.scale = (t_base[0], t_base[1] * breath, t_base[2])
+
+            parts = getattr(ent, "_anim_parts", None)
+            if isinstance(parts, dict):
+                arm_sw = math.sin(play_t * 2.4 + phase_off) * 3.0
+                arm_l = parts.get("arm_l")
+                arm_r = parts.get("arm_r")
+                if arm_l is not None:
+                    arm_l.rotation_x = arm_sw
+                if arm_r is not None:
+                    arm_r.rotation_x = (arm_sw * 0.3) if canonical_role == "guard" else -arm_sw
+                emblem = parts.get("emblem") or getattr(ent, "_emblem", None)
+                emblem_base_y = _safe_float(
+                    parts.get("emblem_base_y", getattr(ent, "_emblem_base_y", 2.08)),
+                    2.08,
+                    0.5,
+                    5.0,
+                )
+                emblem_spin = _safe_float(parts.get("emblem_spin", 45.0), 45.0, 0.0, 360.0)
+                if emblem is not None:
+                    bob = 0.08 * math.sin(play_t * 3.2 + phase_off)
+                    emblem.position = (0.0, emblem_base_y + bob, 0.0)
+                    emblem.rotation_y = (play_t * emblem_spin + phase_off * 40.0) % 360.0
+
+            nameplate = getattr(ent, "_nameplate", None)
+            if nameplate is not None:
+                nameplate.enabled = dist_xz <= _NPC_NAMEPLATE_RADIUS
+
     def sync(
         self,
         sim: SimulationEngine,
@@ -1864,6 +2022,9 @@ class EntityRenderer:
                     hp_fill.scale_x = 0.86 * ratio
                 else:
                     hp_root.enabled = False
+
+        # 거점 우호 NPC 동기화
+        self._sync_npcs(sim, world, px, py, pz, play_t, phys_dt)
 
         # 투사체 동기화 (방향 정렬 + 혜성/궤적 스파크)
         valid_projs: list[tuple[str, Any]] = []

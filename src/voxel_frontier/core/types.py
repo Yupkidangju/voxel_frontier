@@ -56,6 +56,9 @@ class GameMode(str, Enum):
     INVENTORY = "inventory"
     STORAGE = "storage"
     WAYPOINT = "waypoint"
+    SHOP = "shop"
+    PORTAL = "portal"
+    INN = "inn"
     DEAD = "dead"
 
 
