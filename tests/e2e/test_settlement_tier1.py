@@ -911,7 +911,7 @@ def test_s_t1_f5_sell_price_covers_73_sellable_items_and_zero_for_protected_and_
         else:
             assert p > 0, f"판매 가능 아이템 가격 누락: {iid}"
             sellable_count += 1
-    assert sellable_count == 73
+    assert sellable_count == 374
     assert sim.shop_sell_price("unknown_item_xyz") == 0
     assert sim.shop_sell_price("") == 0
 

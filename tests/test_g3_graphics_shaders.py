@@ -391,9 +391,9 @@ def _assert_finite_vec(val) -> None:
 
 def test_atlas_v3_constants_size_metadata_determinism_and_recovery(tmp_path: Path) -> None:
     assert atlas_mod.TILE_PX == 32
-    assert atlas_mod.GRID == 4
+    assert atlas_mod.GRID == 8
     assert atlas_mod.UPSCALE == 2
-    assert atlas_mod.ATLAS_VERSION == 3
+    assert atlas_mod.ATLAS_VERSION == 4
 
     target = tmp_path / "한글폴더" / "voxel_atlas.png"
     out = atlas_mod.ensure_voxel_atlas(target)
@@ -403,8 +403,8 @@ def test_atlas_v3_constants_size_metadata_determinism_and_recovery(tmp_path: Pat
     with Image.open(target) as img:
         assert img.format == "PNG"
         assert img.mode == "RGBA"
-        assert img.size == (256, 256)
-        assert img.info.get(atlas_mod.ATLAS_VERSION_KEY) == "3"
+        assert img.size == (512, 512)
+        assert img.info.get(atlas_mod.ATLAS_VERSION_KEY) == "4"
 
     valid_bytes = target.read_bytes()
     mtime_before = target.stat().st_mtime_ns
@@ -417,13 +417,13 @@ def test_atlas_v3_constants_size_metadata_determinism_and_recovery(tmp_path: Pat
     atlas_mod.ensure_voxel_atlas(second)
     assert second.read_bytes() == valid_bytes
 
-    # 구버전(v2) 캐시 자동 재생성
+    # 구버전(v3) 캐시 자동 재생성
     old_img = Image.new("RGBA", (256, 256), (120, 120, 120, 255))
     from PIL import PngImagePlugin
 
-    v2_meta = PngImagePlugin.PngInfo()
-    v2_meta.add_text(atlas_mod.ATLAS_VERSION_KEY, "2")
-    old_img.save(target, format="PNG", pnginfo=v2_meta)
+    v3_meta = PngImagePlugin.PngInfo()
+    v3_meta.add_text(atlas_mod.ATLAS_VERSION_KEY, "3")
+    old_img.save(target, format="PNG", pnginfo=v3_meta)
     atlas_mod.ensure_voxel_atlas(target)
     assert target.read_bytes() == valid_bytes
 
@@ -435,13 +435,14 @@ def test_atlas_v3_constants_size_metadata_determinism_and_recovery(tmp_path: Pat
 
 def test_atlas_v3_all_16_tiles_craft_luminance_and_grass_side_orientation(tmp_path: Path) -> None:
     out = atlas_mod.ensure_voxel_atlas(tmp_path / "atlas.png")
-    tile_span = atlas_mod.TILE_PX * atlas_mod.UPSCALE  # 64px in final 256×256 PNG
+    grid = atlas_mod.GRID
+    tile_span = atlas_mod.TILE_PX * atlas_mod.UPSCALE  # 64px in final 512×512 PNG
     tile_signatures: set[bytes] = set()
 
     with Image.open(out) as img:
-        for idx in range(16):
-            tx = (idx % 4) * tile_span
-            ty = (idx // 4) * tile_span
+        for idx in range(grid * grid):
+            tx = (idx % grid) * tile_span
+            ty = (idx // grid) * tile_span
             crop = img.crop((tx, ty, tx + tile_span, ty + tile_span))
             pixels = list(crop.get_flattened_data())
             tile_signatures.add(crop.tobytes())
@@ -466,7 +467,7 @@ def test_atlas_v3_all_16_tiles_craft_luminance_and_grass_side_orientation(tmp_pa
                 assert top_g_ratio > 1.0
                 assert bot_r_ratio > 1.35
 
-    assert len(tile_signatures) == 16
+    assert len(tile_signatures) == grid * grid
 
 
 def test_build_radial_shadow_image_invariants_and_hostile_inputs() -> None:

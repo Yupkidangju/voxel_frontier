@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import math
 import random
+from typing import Any
 import uuid
 
 from voxel_frontier.core.events import EventKind, GameEvent, make_event
@@ -21,14 +22,17 @@ from voxel_frontier.core.types import (
     Vec3, WORLD_HEIGHT, WorldMeta, _finite_float,
 )
 from voxel_frontier.data.catalog import (
-    BLOCKS, ITEMS, MAX_UPGRADE_LEVEL, RECIPE_MAP, RecipeDef, STRUCTURES, UPGRADE_COSTS,
-    get_surface_material, tr,
+    BLOCKS, ITEMS, MAX_UPGRADE_LEVEL, RECIPE_MAP, RecipeDef, SET_BONUSES, SKILLS, STRUCTURES,
+    UPGRADE_COSTS, get_surface_material, tr,
 )
 from voxel_frontier.game import (
-    bosses, defense, economy, landmarks, lifestyle, milestones, persistence, settlements_runtime, transport,
+    bosses, defense, economy, landmarks, lifestyle, milestones, persistence, settlements_runtime,
+    status as status_engine, transport,
 )
 from voxel_frontier.game.combat import (
-    DASH_COOLDOWN, DASH_DURATION, DASH_INV_DURATION, DASH_SPEED, DASH_STAMINA_COST, compute_mine_time, in_melee_arc,
+    DASH_COOLDOWN, DASH_DURATION, DASH_INV_DURATION, DASH_SPEED, DASH_STAMINA_COST,
+    SKILL_SLOT_COUNT, compute_mine_time, in_melee_arc, resolve_equipped_skill,
+    resolve_weapon_class, weapon_arc_deg,
 )
 from voxel_frontier.game.crafting import CraftAvailability, craft_availability as compute_craft_availability, execute_craft
 from voxel_frontier.game.day_night import DayNightClock
@@ -68,14 +72,29 @@ WATER_WAKE_STRIDE = 1.20
 MINING_CHIP_INTERVAL = 0.16
 WATER_FLOAT_SUBMERSION = 0.62
 IMPULSE_MAX_SPEED = 24.0
+_LOG_BLOCK_IDS: frozenset[BlockId] = frozenset({
+    BlockId.WOOD_LOG,
+    BlockId.PINE_LOG,
+    BlockId.FROST_LOG,
+    BlockId.CRYSTAL_LOG,
+})
+_NON_WEAPON_ATK_SLOTS: tuple[str, ...] = ("offhand", "head", "body", "boots", "accessory")
+_CHEST_STRUCTURE_TYPES: frozenset[str] = frozenset({"chest", "large_chest"})
+_STAIR_STRUCTURE_TYPES: frozenset[str] = frozenset({"wood_stairs", "stone_stairs"})
 _UPGRADE_DELTAS: dict[str, tuple[str, float]] = {"weapon": ("atk", 4.0), "tool": ("tool_power", 0.25), "armor": ("def", 4.0)}
 _AMBIENT_TRACK_MAP: dict[BiomeId, str] = {
     BiomeId.MEADOW_RIVER: "ambient_meadow", BiomeId.FOREST: "ambient_forest",
     BiomeId.ROCK_SNOW_MOUNTAIN: "ambient_mountain", BiomeId.ANCIENT_CRYSTAL: "ambient_crystal",
 }
 _STRUCT_PROMPT_KIND = {
-    "campfire": "campfire", "wood_door": "door", "chest": "chest",
-    "waypoint_obelisk": "waypoint", "farmland_plot": "crop",
+    "campfire": "campfire",
+    "wood_door": "door",
+    "iron_door": "door",
+    "chest": "chest",
+    "large_chest": "chest",
+    "waypoint_obelisk": "waypoint",
+    "farmland_plot": "crop",
+    "rare_boss_trophy": "pedestal",
 }
 _MAX_PLAYER_COORD: float = 1e7
 
@@ -190,6 +209,7 @@ class SimulationEngine:
         self.claimed_landmarks: set[str] = set()
         self.fishing = FishingState()
         self.monsters: list[MonsterEntity] = []
+        self.elite_camps: dict[str, dict[str, Any]] = {}
         self.projectiles: list[ProjectileEntity] = []
         self.drops: list[DropEntity] = []
         self.npcs: dict[str, NpcEntity] = settlements_runtime.hydrate_npcs(self.world.settlement_plan)
@@ -216,6 +236,15 @@ class SimulationEngine:
         self._in_step: bool = False
         self._tick_blocked_cells: set[tuple[int, int, int]] | None = None
         self._tick_trophy_summary: dict[str, float] | None = None
+        self._tick_equip_bonuses: dict[str, Any] | None = None
+        self._berserk_lifesteal_timer: float = 0.0
+        self._berserk_lifesteal_bonus: float = 0.0
+        self._guaranteed_crit_timer: float = 0.0
+        self._hunters_mark_target_id: str | None = None
+        self._hunters_mark_timer: float = 0.0
+        self._aegis_thorns_timer: float = 0.0
+        self._aegis_thorns_bonus: float = 0.0
+        self._camp_check_timer: float = 6.0
 
         if snapshot is not None:
             persistence.restore_snapshot(self, snapshot)
@@ -318,7 +347,7 @@ class SimulationEngine:
         plan = self.world.settlement_plan
         stairs = {
             pos for pos, st in self.structures.items()
-            if st.structure_type == "wood_stairs"
+            if st.structure_type in _STAIR_STRUCTURE_TYPES
         }
         if not stairs:
             return plan.is_road_step
@@ -386,6 +415,18 @@ class SimulationEngine:
     def _invalidate_step_caches(self) -> None:
         self._tick_blocked_cells = None
         self._tick_trophy_summary = None
+        self._tick_equip_bonuses = None
+
+    def on_equipment_changed(self) -> None:
+        """장비 착용·해제·세트 변경 직후 파생 스탯 캐시를 무효화하고 HP·스태미나 상한을 클램프한다."""
+        self._invalidate_step_caches()
+        p = self.player
+        max_hp = self.effective_max_hp()
+        max_stam = self.effective_max_stamina()
+        if _is_finite_real(p.hp):
+            p.hp = min(float(p.hp), max_hp)
+        if _is_finite_real(p.stamina):
+            p.stamina = min(float(p.stamina), max_stam)
 
     def _spawn_monster(self, enemy_id: str, wx: int, wz: int, is_raider: bool = False) -> MonsterEntity | None:
         return bosses.spawn_monster(self, enemy_id, wx, wz, is_raider)
@@ -404,8 +445,17 @@ class SimulationEngine:
         src_x: float | None = None,
         src_z: float | None = None,
         knock: float = 0.0,
+        attacker_mob: MonsterEntity | None = None,
     ) -> None:
-        bosses.damage_player(self, raw_atk, events, src_x=src_x, src_z=src_z, knock=knock)
+        bosses.damage_player(
+            self,
+            raw_atk,
+            events,
+            src_x=src_x,
+            src_z=src_z,
+            knock=knock,
+            attacker_mob=attacker_mob,
+        )
 
     def _update_ambient_spawns(self, dt: float) -> None:
         bosses.update_ambient_spawns(self, dt)
@@ -461,8 +511,68 @@ class SimulationEngine:
             self._tick_trophy_summary = summary
         return summary
 
+    def equipment_bonuses(self) -> dict[str, Any]:
+        """7슬롯 장비 및 세트 보너스 집계 결과를 반환한다(틱 내 캐시 적용)."""
+        if self._in_step and self._tick_equip_bonuses is not None:
+            return self._tick_equip_bonuses
+        comp = getattr(self.inventory, "compute_equipment_bonuses", None)
+        if callable(comp):
+            bonuses = comp()
+        else:
+            bonuses = {
+                "attack": 0,
+                "defense": self.inventory.armor_defense(),
+                "crit_chance": 0.0,
+                "crit_mult": 0.0,
+                "move_speed_mult": 0.0,
+                "max_hp_bonus": 0.0,
+                "max_stamina_bonus": 0.0,
+                "lifesteal": 0.0,
+                "thorns": 0.0,
+                "harvest_yield_bonus": 0.0,
+                "active_sets": {},
+            }
+        if self._in_step:
+            self._tick_equip_bonuses = bonuses
+        return bonuses
+
+    def _non_weapon_equipment_attack_bonus(self) -> int:
+        """보조장비·방어구·장신구 및 활성 세트 보너스의 공격력 합을 반환한다(주무기·도구 중복 합산 방지)."""
+        total = 0
+        eq = getattr(self.inventory, "equipment", None)
+        set_counts: dict[str, int] = {}
+        if isinstance(eq, dict):
+            seen_slots: set[str] = set()
+            for slot_key in _NON_WEAPON_ATK_SLOTS:
+                if slot_key in seen_slots:
+                    continue
+                seen_slots.add(slot_key)
+                stack = eq.get(slot_key)
+                if stack is not None and stack.item_id in ITEMS:
+                    total += int(ITEMS[stack.item_id].atk)
+            for stack in eq.values():
+                if stack is not None and stack.item_id in ITEMS:
+                    sid = getattr(ITEMS[stack.item_id], "set_id", None)
+                    if isinstance(sid, str) and sid:
+                        set_counts[sid] = set_counts.get(sid, 0) + 1
+        for set_id, cnt in set_counts.items():
+            for sb in SET_BONUSES.get(set_id, ()):
+                if cnt >= sb.required_pieces:
+                    total += int(sb.atk_bonus)
+        return total
+
     def effective_max_hp(self) -> float:
-        return self.player.max_hp + self.trophy_buff_summary()["max_hp_bonus"]
+        eq_hp = max(0.0, _finite_float(self.equipment_bonuses().get("max_hp_bonus", 0.0), 0.0))
+        return max(1.0, self.player.max_hp + self.trophy_buff_summary()["max_hp_bonus"] + eq_hp)
+
+    def effective_max_stamina(self) -> float:
+        eq_st = max(0.0, _finite_float(self.equipment_bonuses().get("max_stamina_bonus", 0.0), 0.0))
+        return max(1.0, self.player.max_stamina + eq_st)
+
+    def effective_move_speed_mult(self) -> float:
+        eq_spd = _finite_float(self.equipment_bonuses().get("move_speed_mult", 0.0), 0.0)
+        equip_mult = clamp(1.0 + eq_spd, 0.5, 1.8)
+        return equip_mult * status_engine.move_speed_multiplier(self.player)
 
     def effective_weapon_id(self) -> str | None:
         active = self.active_item_stack()
@@ -472,8 +582,12 @@ class SimulationEngine:
         return eq.item_id if eq and eq.item_id in ITEMS else None
 
     def effective_weapon(self) -> tuple[int, str, float, float, float]:
-        """(weapon_atk, kind, speed, range, stamina_cost) 반환 (제단 공격 가호 포함)."""
-        up_bonus = self.player.gear_upgrades.get("weapon", 0) * 4 + int(self.trophy_buff_summary()["attack_bonus"])
+        """(weapon_atk, kind, speed, range, stamina_cost) 반환 (제단 공격 가호·장비/세트 보너스 포함)."""
+        up_bonus = (
+            self.player.gear_upgrades.get("weapon", 0) * 4
+            + int(self.trophy_buff_summary()["attack_bonus"])
+            + self._non_weapon_equipment_attack_bonus()
+        )
         wid = self.effective_weapon_id()
         if wid is not None:
             idef = ITEMS[wid]
@@ -481,14 +595,54 @@ class SimulationEngine:
         return up_bonus, "weapon_sword", 0.34, 2.2, 0.0
 
     def effective_armor_defense(self) -> int:
-        return self.player.base_defense + self.inventory.armor_defense() + self.player.gear_upgrades.get("armor", 0) * 4 + int(self.trophy_buff_summary()["defense_bonus"])
+        eq_def = int(_finite_float(self.equipment_bonuses().get("defense", self.inventory.armor_defense()), 0.0))
+        return (
+            self.player.base_defense
+            + eq_def
+            + self.player.gear_upgrades.get("armor", 0) * 4
+            + int(self.trophy_buff_summary()["defense_bonus"])
+        )
+
+    def equip_skill(self, slot_index: int, skill_id: str) -> ActionResult:
+        """해금된 스킬을 4슬롯 로드아웃(`equipped_skills[0..3]`)에 장착한다."""
+        if isinstance(slot_index, bool) or not isinstance(slot_index, int) or not (0 <= slot_index < SKILL_SLOT_COUNT):
+            return ActionResult(False, "invalid_slot")
+        if not isinstance(skill_id, str) or skill_id not in SKILLS:
+            return ActionResult(False, "invalid_skill")
+        p = self.player
+        unlocked = getattr(p, "unlocked_skills", None)
+        if unlocked is not None and skill_id not in unlocked:
+            return ActionResult(False, "skill_locked")
+        eq = getattr(p, "equipped_skills", None)
+        if not isinstance(eq, list):
+            return ActionResult(False, "no_loadout")
+        while len(eq) < SKILL_SLOT_COUNT:
+            eq.append("")
+        for i in range(SKILL_SLOT_COUNT):
+            if eq[i] == skill_id and i != slot_index:
+                eq[i] = ""
+        eq[slot_index] = skill_id
+        p.skill_cooldowns.setdefault(skill_id, 0.0)
+        return ActionResult(True, data={"slot": slot_index, "skill_id": skill_id})
+
+    def unequip_skill(self, slot_index: int) -> ActionResult:
+        """지정 스킬 슬롯(`0..3`)의 장착을 해제한다."""
+        if isinstance(slot_index, bool) or not isinstance(slot_index, int) or not (0 <= slot_index < SKILL_SLOT_COUNT):
+            return ActionResult(False, "invalid_slot")
+        eq = getattr(self.player, "equipped_skills", None)
+        if not isinstance(eq, list) or slot_index >= len(eq):
+            return ActionResult(False, "no_loadout")
+        prev = eq[slot_index]
+        eq[slot_index] = ""
+        return ActionResult(True, data={"slot": slot_index, "removed": prev})
 
     def effective_tool(self) -> tuple[float, str]:
         """활성 핫바 또는 장착 도구 슬롯에서 (tool_power, tool_kind)를 반환."""
         for stack in (self.active_item_stack(), self.inventory.equipment.get("tool")):
-            if stack and stack.item_id in ITEMS and ITEMS[stack.item_id].kind in ("tool_pickaxe", "weapon_axe"):
+            if stack and stack.item_id in ITEMS:
                 idef = ITEMS[stack.item_id]
-                return idef.tool_power, idef.kind
+                if idef.kind == "tool_pickaxe" or idef.kind == "weapon_axe" or getattr(idef, "weapon_class", "") == "axe":
+                    return idef.tool_power, ("weapon_axe" if getattr(idef, "weapon_class", "") == "axe" else idef.kind)
         return 1.0, "none"
 
     def near_station(self, station_type: str) -> bool:
@@ -516,7 +670,7 @@ class SimulationEngine:
         level = max(0, min(MAX_UPGRADE_LEVEL, self.player.gear_upgrades.get(slot_key, 0)))
         costs = dict(UPGRADE_COSTS.get(level, ()))
         missing = {iid: (ow, req) for iid, req in costs.items() if (ow := self.inventory.count_item(iid)) < req}
-        has_station = self.near_station("workbench") or self.near_station("furnace")
+        has_station = self.near_station("workbench") or self.near_station("furnace") or self.near_station("smithy_anvil")
         stat_key, stat_val = _UPGRADE_DELTAS[slot_key]
         if level >= MAX_UPGRADE_LEVEL:
             stat_val = 0.0
@@ -632,7 +786,11 @@ class SimulationEngine:
         best, best_dist = None, min(3.8, max_dist)
         for st in self.structures.values():
             sdef = STRUCTURES.get(st.structure_type)
-            if not sdef or (not sdef.interactable and st.structure_type not in bosses.PEDESTAL_BOSS_MAP):
+            if not sdef or (
+                not sdef.interactable
+                and st.structure_type not in bosses.PEDESTAL_BOSS_MAP
+                and st.structure_type != "rare_boss_trophy"
+            ):
                 continue
             if st.structure_type == "farmland_plot" and (st.x, st.y, st.z) in self.crops:
                 continue
@@ -649,7 +807,7 @@ class SimulationEngine:
         sdef = STRUCTURES[best.structure_type]
         if sdef.is_station:
             return InteractPrompt("station", tr(sdef.name_key), "F", station_tab=sdef.craft_category)
-        if best.structure_type in bosses.PEDESTAL_BOSS_MAP:
+        if best.structure_type in bosses.PEDESTAL_BOSS_MAP or best.structure_type == "rare_boss_trophy":
             return InteractPrompt("pedestal", tr(sdef.name_key), "F")
         return InteractPrompt(_STRUCT_PROMPT_KIND.get(best.structure_type, best.structure_type), tr(sdef.name_key), "F")
 
@@ -742,7 +900,7 @@ class SimulationEngine:
         if chest is None:
             return ActionResult(False, "toast.out_of_range")
         chest_st = next((st for st in self.structures.values() if st.struct_id == chest_id), None)
-        if chest_st is None or chest_st.structure_type != "chest" or not self._in_reach((chest_st.x, chest_st.y, chest_st.z)):
+        if chest_st is None or chest_st.structure_type not in _CHEST_STRUCTURE_TYPES or not self._in_reach((chest_st.x, chest_st.y, chest_st.z)):
             return ActionResult(False, "toast.out_of_range")
         moved_slots, moved_qty = 0, 0
         for idx, slot in enumerate(self.inventory.backpack):
@@ -791,6 +949,15 @@ class SimulationEngine:
     ) -> tuple[ActionResult, list[GameEvent]]:
         return settlements_runtime.rest_at_inn(self, settlement_id, advance_to_morning=advance_to_morning)
 
+    def _clear_skill_buff_timers(self) -> None:
+        self._berserk_lifesteal_timer = 0.0
+        self._berserk_lifesteal_bonus = 0.0
+        self._guaranteed_crit_timer = 0.0
+        self._hunters_mark_target_id = None
+        self._hunters_mark_timer = 0.0
+        self._aegis_thorns_timer = 0.0
+        self._aegis_thorns_bonus = 0.0
+
     def respawn_player(self) -> ActionResult:
         p = self.player
         p.riding_vehicle_id = None
@@ -798,7 +965,11 @@ class SimulationEngine:
         self._clear_mining()
         self._reset_fishing()
         self._reset_player_kinematics()
+        self._clear_skill_buff_timers()
         p.dash_inv_timer = 0.0
+        se = getattr(p, "status_effects", None)
+        if isinstance(se, dict):
+            se.clear()
         if not _is_valid_pos(p.respawn_anchor):
             p.respawn_anchor = self._safe_spawn_pos()
         p.pos, p.vel = p.respawn_anchor.copy(), Vec3(0.0, 0.0, 0.0)
@@ -809,7 +980,7 @@ class SimulationEngine:
         p.swim_submersion = submersion
         p.in_water = (submersion > 0.08) or is_in_water(p.pos, PLAYER_HEIGHT, self.world)
         safe_hunger = _finite_float(p.hunger, 50.0)
-        p.hp, p.stamina, p.hunger, p.hit_inv_timer = self.effective_max_hp(), p.max_stamina, max(50.0, safe_hunger), 1.5
+        p.hp, p.stamina, p.hunger, p.hit_inv_timer = self.effective_max_hp(), self.effective_max_stamina(), max(50.0, safe_hunger), 1.5
         cur_sz = self.safe_zone_at()
         self._last_safe_zone_id = cur_sz.settlement_id if cur_sz is not None else None
         self.mode = GameMode.PLAYING
@@ -817,6 +988,9 @@ class SimulationEngine:
 
     def summon_boss(self, boss_id: str, events: list[GameEvent]) -> MonsterEntity | None:
         return bosses.summon_boss(self, boss_id, events)
+
+    def summon_rare_boss(self, boss_id: str, events: list[GameEvent] | None = None) -> MonsterEntity | None:
+        return bosses.summon_rare_boss(self, boss_id, events=events)
 
     def interact_nearest(self) -> tuple[ActionResult, list[GameEvent]]:
         events: list[GameEvent] = []
@@ -869,7 +1043,11 @@ class SimulationEngine:
         fallback_plot, fallback_dist = None, 3.8
         for st in self.structures.values():
             sdef = STRUCTURES.get(st.structure_type)
-            if not sdef or (not sdef.interactable and st.structure_type not in bosses.PEDESTAL_BOSS_MAP):
+            if not sdef or (
+                not sdef.interactable
+                and st.structure_type not in bosses.PEDESTAL_BOSS_MAP
+                and st.structure_type != "rare_boss_trophy"
+            ):
                 continue
             if not _is_valid_xyz(st.x, st.y, st.z):
                 continue
@@ -931,17 +1109,17 @@ class SimulationEngine:
             best.activated = True
             p.respawn_anchor = Vec3(best.x + 0.5, float(best.y) + 0.2, best.z + 0.5)
             if first_act:
-                p.hp = min(self.effective_max_hp(), p.hp + 20.0)
+                p.hp = min(self.effective_max_hp(), p.hp + 20.0 * status_engine.healing_multiplier(p))
             events.append(make_event(EventKind.TOAST, text=tr("toast.campfire_healed") if first_act else tr("toast.campfire_set")))
             return ActionResult(True, data={"station": "campfire", "healed": first_act}), events
-        if best.structure_type == "wood_door":
+        if sdef.is_door:
             defense.toggle_door(self, best, events)
             return ActionResult(True, data={"is_open": best.is_open}), events
-        if best.structure_type == "chest":
+        if best.structure_type in _CHEST_STRUCTURE_TYPES:
             self.active_chest_id = best.struct_id
             self.chests.setdefault(best.struct_id, make_empty_chest())
             self.mode = GameMode.STORAGE
-            return ActionResult(True, data={"station": "chest", "chest_id": best.struct_id}), events
+            return ActionResult(True, data={"station": best.structure_type, "chest_id": best.struct_id}), events
         if best.structure_type == "waypoint_obelisk":
             self.mode = GameMode.WAYPOINT
             return ActionResult(True, data={"station": "waypoint_obelisk"}), events
@@ -949,7 +1127,8 @@ class SimulationEngine:
             if (best.x, best.y, best.z) in self.crops:
                 return ActionResult(False, tr("toast.farmland_occupied")), events
             active = self.active_item_stack()
-            if active and active.item_id == "wheat_seed":
+            active_def = ITEMS.get(active.item_id) if active else None
+            if active_def and active_def.kind == "seed":
                 if lifestyle.try_plant_seed(self, (best.x, best.y, best.z), events):
                     return ActionResult(True, data={"planted": True}), events
                 return ActionResult(False, tr("toast.farmland_blocked")), events
@@ -958,7 +1137,7 @@ class SimulationEngine:
             self.mode = GameMode.INVENTORY
             events.append(make_event(EventKind.TOAST, text=tr("toast.station_ready", name=tr(sdef.name_key))))
             return ActionResult(True, data={"station": best.structure_type, "station_tab": sdef.craft_category}), events
-        if best.structure_type in bosses.PEDESTAL_BOSS_MAP:
+        if best.structure_type in bosses.PEDESTAL_BOSS_MAP or best.structure_type == "rare_boss_trophy":
             events.append(make_event(EventKind.TOAST, text=tr("toast.pedestal_active", name=tr(sdef.name_key))))
             return ActionResult(True, data={"station": "pedestal", "pedestal_id": best.structure_type}), events
         return ActionResult(False), events
@@ -1014,11 +1193,36 @@ class SimulationEngine:
             p.dash_inv_timer = max(0.0, _finite_float(p.dash_inv_timer, 0.0) - dt)
             p.hit_inv_timer = max(0.0, _finite_float(p.hit_inv_timer, 0.0) - dt)
             p.out_of_combat_timer = max(0.0, _finite_float(p.out_of_combat_timer, 0.0)) + dt
-            for k in p.skill_cooldowns:
+            for k in list(p.skill_cooldowns.keys()):
                 p.skill_cooldowns[k] = max(0.0, _finite_float(p.skill_cooldowns[k], 0.0) - dt)
             self._portal_cooldown = max(0.0, _finite_float(self._portal_cooldown, 0.0) - dt)
             self._safe_zone_toast_cd = max(0.0, _finite_float(self._safe_zone_toast_cd, 0.0) - dt)
+            self._berserk_lifesteal_timer = max(0.0, _finite_float(self._berserk_lifesteal_timer, 0.0) - dt)
+            if self._berserk_lifesteal_timer == 0.0:
+                self._berserk_lifesteal_bonus = 0.0
+            self._guaranteed_crit_timer = max(0.0, _finite_float(self._guaranteed_crit_timer, 0.0) - dt)
+            self._hunters_mark_timer = max(0.0, _finite_float(self._hunters_mark_timer, 0.0) - dt)
+            if self._hunters_mark_timer == 0.0:
+                self._hunters_mark_target_id = None
+            self._aegis_thorns_timer = max(0.0, _finite_float(self._aegis_thorns_timer, 0.0) - dt)
+            if self._aegis_thorns_timer == 0.0:
+                self._aegis_thorns_bonus = 0.0
             lifestyle.update_buff_timers(self, dt)
+
+            # 플레이어 상태이상 갱신·DoT 적용 및 안전지대 부정적 상태이상 즉시 정화 (§2.4)
+            if self.is_in_safe_zone():
+                status_engine.cleanse_negative_statuses(p)
+            player_dot, _player_expired = status_engine.tick_statuses(
+                p,
+                dt,
+                defense=float(self.effective_armor_defense()),
+                is_boss=False,
+            )
+            if player_dot > 0.0 and not self.is_in_safe_zone():
+                rem_dot, _ = status_engine.absorb_with_shield(p, player_dot)
+                if rem_dot > 0.0:
+                    p.hp = max(0.0, _finite_float(p.hp, 0.0) - rem_dot)
+                    p.out_of_combat_timer = 0.0
 
             was_raid_active, was_raid_spawned, pre_raid_damage = self.clock.raid_active, self.clock.raid_spawned_today, self.clock.raid_damage_taken
             raid_trigger, dawn_trigger = self.clock.advance(dt)
@@ -1038,6 +1242,8 @@ class SimulationEngine:
             else:
                 self._update_player_movement(dt, inp, events)
             self._ensure_valid_player_pos()
+            if self.is_in_safe_zone():
+                status_engine.cleanse_negative_statuses(p)
             lifestyle.update_survival(self, dt, events)
             if inp.interact_pressed:
                 events.extend(self.interact_nearest()[1])
@@ -1048,12 +1254,16 @@ class SimulationEngine:
                     if p.hp <= 0.0 and self.mode != GameMode.DEAD:
                         self._handle_player_death(events)
                     return events
-            if inp.skill_1_pressed:
-                bosses.cast_skill(self, "whirlwind", events)
-            if inp.skill_2_pressed:
-                bosses.cast_skill(self, "ground_slam", events)
-            if inp.skill_3_pressed:
-                bosses.cast_skill(self, "vital_surge", events)
+            for slot_idx, pressed in enumerate((
+                inp.skill_1_pressed,
+                inp.skill_2_pressed,
+                inp.skill_3_pressed,
+                bool(getattr(inp, "skill_4_pressed", False)),
+            )):
+                if pressed:
+                    sid = resolve_equipped_skill(p, slot_idx)
+                    if sid:
+                        bosses.cast_skill(self, sid, events)
             self._handle_primary_secondary(dt, inp, events)
             self._invalidate_step_caches()
 
@@ -1068,6 +1278,8 @@ class SimulationEngine:
                 self._populate_chunk_landmarks(added, events)
             landmarks.update_landmark_discovery(self, events)
             settlements_runtime.update_settlement_discovery(self, events)
+            if self.is_in_safe_zone():
+                status_engine.cleanse_negative_statuses(p)
             lifestyle.update_crops(self, dt)
             lifestyle.update_fishing(self, dt, events)
             transport.update_vehicles(self, dt)
@@ -1151,11 +1363,15 @@ class SimulationEngine:
 
         is_solid = default_solid_query(self.world, self._blocked_structure_cells())
         step_q = self._stairs_step_query()
-        wx, wz = camera_to_world_move(fwd, rgt, yaw_deg)
+        immobilized = status_engine.is_immobilized(p)
+        if immobilized:
+            wx, wz = 0.0, 0.0
+        else:
+            wx, wz = camera_to_world_move(fwd, rgt, yaw_deg)
         has_input = wx != 0.0 or wz != 0.0
         ground_mat = self._ground_surface_material(p.pos)
 
-        if inp.dash_pressed and p.dash_cooldown <= 0.0 and p.dash_timer <= 0.0:
+        if not immobilized and inp.dash_pressed and p.dash_cooldown <= 0.0 and p.dash_timer <= 0.0:
             if p.stamina >= DASH_STAMINA_COST:
                 p.stamina -= DASH_STAMINA_COST
                 if has_input:
@@ -1184,7 +1400,7 @@ class SimulationEngine:
                 if _finite_float(p.buff_speed_timer, 0.0) > 0.0
                 else 1.0
             )
-            spd = MOVE_SPEED * (0.68 if p.in_water else 1.0) * spd_buff
+            spd = MOVE_SPEED * (0.68 if p.in_water else 1.0) * spd_buff * self.effective_move_speed_mult()
             if has_input:
                 self._move_vel_x = wx * spd
                 self._move_vel_z = wz * spd
@@ -1379,10 +1595,35 @@ class SimulationEngine:
             p.air_time = 0.0
             p.was_on_ground = True
 
+    def _is_consumable_item(self, idef: Any) -> bool:
+        if idef is None:
+            return False
+        if idef.kind in ("food", "potion"):
+            return True
+        if getattr(idef, "unlock_skill_id", None) is not None or getattr(idef, "summon_boss_id", None) is not None:
+            return True
+        if idef.kind == "consumable":
+            return bool(
+                getattr(idef, "grant_status", None)
+                or getattr(idef, "cleanse_negative", False)
+                or idef.hp_restore > 0
+                or idef.stamina_restore > 0
+                or idef.hunger_restore > 0
+            )
+        return False
+
+    def _consume_active_item(self, events: list[GameEvent]) -> bool:
+        use_fn = getattr(lifestyle, "use_consumable", None)
+        if callable(use_fn):
+            res = use_fn(self, events)
+            return bool(res.ok) if isinstance(res, ActionResult) else bool(res)
+        return bool(lifestyle.consume_active_food(self, events))
+
     def _handle_primary_secondary(self, dt: float, inp: InputState, events: list[GameEvent]) -> None:
         p = self.player
         active = self.active_item_stack()
         idef = ITEMS.get(active.item_id) if active else None
+        is_axe = bool(idef and (idef.kind == "weapon_axe" or resolve_weapon_class(idef) == "axe"))
         mined_this_tick = False
         try:
             if inp.secondary_pressed:
@@ -1398,8 +1639,8 @@ class SimulationEngine:
                     lifestyle.try_plant_seed(self, _resolve_action_probe(idef.kind, idef.place_vehicle, inp.place_block, inp.target_block), events)
                 elif idef and (idef.place_block_id is not None or idef.place_structure is not None):
                     self._try_place_active(inp.place_block, events)
-                elif idef and idef.kind in ("food", "potion"):
-                    lifestyle.consume_active_food(self, events)
+                elif self._is_consumable_item(idef):
+                    self._consume_active_item(events)
                 else:
                     bosses.perform_attack(self, is_heavy=True, events=events)
                 return
@@ -1416,19 +1657,19 @@ class SimulationEngine:
                     lifestyle.try_plant_seed(self, _resolve_action_probe(idef.kind, idef.place_vehicle, inp.place_block, inp.target_block), events)
                 elif p.build_mode and inp.primary_pressed and idef and (idef.place_block_id is not None or idef.place_structure is not None):
                     self._try_place_active(inp.place_block, events)
-                elif idef and idef.kind in ("food", "potion") and inp.primary_pressed:
-                    lifestyle.consume_active_food(self, events)
+                elif inp.primary_pressed and self._is_consumable_item(idef):
+                    self._consume_active_item(events)
                 elif inp.target_block is not None and idef and idef.kind == "tool_pickaxe" and self._in_reach(inp.target_block):
                     mined_this_tick = self._mine_block(dt, inp.target_block, idef.tool_power, idef.kind, events)
                 elif (
                     inp.target_block is not None
-                    and idef
-                    and idef.kind == "weapon_axe"
+                    and is_axe
+                    and idef is not None
                     and self._in_reach(inp.target_block)
                     and self._is_axe_mine_target(inp.target_block)
-                    and not self._has_melee_target_in_arc(idef.attack_range, 140.0)
+                    and not self._has_melee_target_in_arc(idef.attack_range, weapon_arc_deg(idef))
                 ):
-                    mined_this_tick = self._mine_block(dt, inp.target_block, idef.tool_power, idef.kind, events)
+                    mined_this_tick = self._mine_block(dt, inp.target_block, idef.tool_power, "weapon_axe", events)
                 elif inp.primary_pressed or (p.attack_cooldown <= 0.0 and idef and idef.kind.startswith("weapon_")):
                     bosses.perform_attack(self, is_heavy=False, events=events)
                 elif (
@@ -1437,9 +1678,7 @@ class SimulationEngine:
                     and not (
                         idef
                         and idef.kind.startswith("weapon_")
-                        and self._has_melee_target_in_arc(
-                            idef.attack_range, 140.0 if idef.kind == "weapon_axe" else 120.0
-                        )
+                        and self._has_melee_target_in_arc(idef.attack_range, weapon_arc_deg(idef))
                     )
                 ):
                     t_power, t_kind = self.effective_tool()
@@ -1505,7 +1744,7 @@ class SimulationEngine:
                 hp=sdef.max_hp, max_hp=sdef.max_hp, activated=(idef.place_structure == "waypoint_obelisk"),
             )
             self._invalidate_step_caches()
-            if idef.place_structure == "chest":
+            if idef.place_structure in _CHEST_STRUCTURE_TYPES:
                 self.chests[sid] = make_empty_chest()
             elif idef.place_structure == "campfire":
                 p.respawn_anchor = Vec3(x + 0.5, float(y) + 0.2, z + 0.5)
@@ -1527,7 +1766,7 @@ class SimulationEngine:
             st = self.structures.pop(bpos)
             self._invalidate_step_caches()
             dpos = Vec3(st.x + 0.5, st.y + 0.4, st.z + 0.5)
-            if st.structure_type == "chest":
+            if st.structure_type in _CHEST_STRUCTURE_TYPES:
                 for stack in self.chests.pop(st.struct_id, []):
                     if stack is not None:
                         self.spawn_drop(stack.item_id, stack.quantity, dpos)
@@ -1543,7 +1782,7 @@ class SimulationEngine:
                     )
             elif st.structure_type == "farmland_plot":
                 lifestyle.cleanup_crop_on_support_break(self, bpos, is_structure=True)
-            elif st.structure_type in bosses.PEDESTAL_BOSS_MAP:
+            elif st.structure_type in bosses.PEDESTAL_BOSS_MAP or st.structure_type == "rare_boss_trophy":
                 self.player.hp = min(self.player.hp, self.effective_max_hp())
             self.spawn_drop(st.structure_type, 1, dpos)
             events.append(make_event(EventKind.BLOCK_BROKEN, x=st.x, y=st.y, z=st.z, block_id=0, structure=st.structure_type))
@@ -1589,13 +1828,21 @@ class SimulationEngine:
         self._clear_mining()
         self.world.set_block(x, y, z, BlockId.AIR, record_delta=True)
         self._mark_chunk_dirty_for_pos(x, z)
+        drop_qty = bdef.drop_qty
+        yield_bonus = max(0.0, _finite_float(self.equipment_bonuses().get("harvest_yield_bonus", 0.0), 0.0))
+        if bdef.drop_item and yield_bonus > 0.0:
+            extra_guaranteed = int(yield_bonus)
+            frac = yield_bonus - extra_guaranteed
+            drop_qty += extra_guaranteed
+            if frac > 0.0 and self.rng.random() < frac:
+                drop_qty += 1
         if bid == BlockId.FARMLAND:
             lifestyle.cleanup_crop_on_support_break(self, bpos, is_structure=False)
-        elif bid == BlockId.WOOD_LOG:
-            p.wood_gathered += bdef.drop_qty
+        elif bid in _LOG_BLOCK_IDS:
+            p.wood_gathered += drop_qty
         dpos = Vec3(x + 0.5, y + 0.4, z + 0.5)
         if bdef.drop_item:
-            self.spawn_drop(bdef.drop_item, bdef.drop_qty, dpos)
+            self.spawn_drop(bdef.drop_item, drop_qty, dpos)
         for bonus_id, bonus_qty, prob in bdef.bonus_drops:
             if self.rng.random() <= prob:
                 self.spawn_drop(bonus_id, bonus_qty, dpos)
@@ -1611,9 +1858,28 @@ class SimulationEngine:
             p.max_hp += 15.0
             p.max_stamina += 8.0
             p.base_attack += 2
-            p.hp, p.stamina = self.effective_max_hp(), p.max_stamina
+            p.hp, p.stamina = self.effective_max_hp(), self.effective_max_stamina()
             events.append(make_event(EventKind.LEVEL_UP, level=p.level))
             events.append(make_event(EventKind.TOAST, text=tr("toast.level_up", lv=p.level)))
+            # 레벨 도달 자동 해금 스킬 (Lv3 piercing_lunge, Lv4 arrow_volley, Lv6 frost_nova)
+            unlocked = getattr(p, "unlocked_skills", None)
+            equipped = getattr(p, "equipped_skills", None)
+            if isinstance(unlocked, set):
+                for sdef in SKILLS.values():
+                    if sdef.unlock_level > 0 and p.level >= sdef.unlock_level and sdef.skill_id not in unlocked:
+                        unlocked.add(sdef.skill_id)
+                        p.skill_cooldowns.setdefault(sdef.skill_id, 0.0)
+                        if isinstance(equipped, list) and sdef.skill_id not in equipped:
+                            for idx in range(min(SKILL_SLOT_COUNT, len(equipped))):
+                                if not equipped[idx]:
+                                    equipped[idx] = sdef.skill_id
+                                    break
+                        events.append(
+                            make_event(
+                                EventKind.TOAST,
+                                text=tr("toast.skill_unlocked", name=tr(sdef.name_key)),
+                            )
+                        )
 
     def spawn_drop(self, item_id: str, qty: int, pos: Vec3) -> None:
         self._drop_seq += 1
@@ -1644,6 +1910,7 @@ class SimulationEngine:
         self.active_settlement_id = None
         self._clear_mining()
         self._reset_fishing()
+        self._clear_skill_buff_timers()
         self._reset_player_kinematics()
         p.dash_inv_timer = 0.0
         self._ensure_valid_player_pos()

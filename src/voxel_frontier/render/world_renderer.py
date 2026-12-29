@@ -63,10 +63,35 @@ _BOSS_TINTS: dict[str, tuple[float, float, float]] = {
     "forest_guardian": (0.14, 0.42, 0.22),
     "mountain_golem_boss": (0.30, 0.34, 0.48),
     "crystal_lord": (0.42, 0.16, 0.62),
+    # 중간보스 8종 대기 틴트
+    "goblin_warlord": (0.28, 0.36, 0.16),
+    "alpha_bloodwolf": (0.44, 0.14, 0.18),
+    "broodmother_arachne": (0.26, 0.18, 0.40),
+    "elder_treant_warden": (0.16, 0.38, 0.20),
+    "frost_tyrant_yeti": (0.36, 0.52, 0.68),
+    "obsidian_crusher": (0.34, 0.16, 0.30),
+    "crystal_arbiter": (0.16, 0.46, 0.58),
+    "ancient_rune_sentinel": (0.18, 0.28, 0.56),
+    # 레어보스 5종 대기 틴트
+    "golden_slime_king": (0.58, 0.48, 0.16),
+    "midnight_reaper": (0.18, 0.12, 0.34),
+    "frostwyrm_drake": (0.16, 0.44, 0.68),
+    "volcanic_behemoth": (0.60, 0.18, 0.14),
+    "void_architect": (0.36, 0.14, 0.64),
 }
 
-_FLAME_STRUCTURES = ("campfire", "torch", "furnace", "cooking_pot")
-_PULSE_STRUCTURES = ("forest_pedestal", "mountain_pedestal", "crystal_pedestal", "waypoint_obelisk")
+_FLAME_STRUCTURES = ("campfire", "torch", "furnace", "cooking_pot", "lantern_post", "flame_turret")
+_PULSE_STRUCTURES = (
+    "forest_pedestal",
+    "mountain_pedestal",
+    "crystal_pedestal",
+    "waypoint_obelisk",
+    "rune_altar",
+    "crystal_lantern",
+    "rare_boss_trophy",
+    "crystal_wall",
+    "crystal_turret",
+)
 
 _SETTLEMENT_ACTIVATE_DIST = 72.0
 _SETTLEMENT_EVICT_DIST = 88.0
@@ -980,6 +1005,209 @@ class VoxelWorldRenderer:
                     "wz": sz + 0.5,
                     "base_rot": rot_deg,
                 }
+        elif t == "smithy_anvil":
+            self._attach_contact_shadow(root, 1.18, 0.94, alpha=94)
+            Entity(parent=root, model="cube", color=color.hex("#334155"), scale=(0.84, 0.24, 0.56), position=(0.0, 0.12, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#475569"), scale=(0.46, 0.32, 0.38), position=(0.0, 0.40, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#64748B"), scale=(0.88, 0.24, 0.48), position=(-0.04, 0.68, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#94A3B8"), scale=(0.34, 0.16, 0.24), position=(0.48, 0.70, 0.0))
+            # 모루 위 대장장이 망치
+            Entity(parent=root, model="cube", color=color.hex("#92400E"), scale=(0.34, 0.06, 0.06), position=(-0.10, 0.83, 0.06), rotation_y=24.0)
+            Entity(parent=root, model="cube", color=color.hex("#CBD5E1"), scale=(0.12, 0.10, 0.18), position=(0.04, 0.85, 0.0), rotation_y=24.0)
+        elif t == "loom_tannery":
+            self._attach_contact_shadow(root, 1.20, 1.00, alpha=90)
+            Entity(parent=root, model="cube", color=color.hex("#78350F"), scale=(0.92, 0.16, 0.72), position=(0.0, 0.08, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#78350F"), scale=(0.14, 1.18, 0.14), position=(-0.36, 0.66, -0.18))
+            Entity(parent=root, model="cube", color=color.hex("#78350F"), scale=(0.14, 1.18, 0.14), position=(0.36, 0.66, -0.18))
+            Entity(parent=root, model="cube", color=color.hex("#92400E"), scale=(0.90, 0.12, 0.14), position=(0.0, 1.20, -0.18))
+            # 팽팽히 걸린 가죽·직물 천 + 무두질 통
+            Entity(parent=root, model="cube", color=color.hex("#D97706"), scale=(0.60, 0.78, 0.06), position=(0.0, 0.72, -0.18))
+            Entity(parent=root, model="cube", color=color.hex("#FEF3C7"), scale=(0.56, 0.16, 0.08), position=(0.0, 0.86, -0.18))
+            Entity(parent=root, model="cube", color=color.hex("#B45309"), scale=(0.58, 0.34, 0.32), position=(0.0, 0.32, 0.18))
+        elif t == "rune_altar":
+            self._attach_contact_shadow(root, 1.28, 1.28, alpha=98)
+            Entity(parent=root, model="cube", color=color.hex("#1E1B4B"), scale=(0.96, 0.24, 0.96), position=(0.0, 0.12, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#3B0764"), scale=(0.74, 0.56, 0.74), position=(0.0, 0.52, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#A855F7"), scale=(0.82, 0.08, 0.82), position=(0.0, 0.82, 0.0), unlit=True)
+            crystal = Entity(parent=root, model="cube", color=color.hex("#C084FC"), scale=(0.30, 0.44, 0.30), position=(0.0, 1.28, 0.0), rotation_y=45.0, unlit=True)
+            shaft = Entity(
+                parent=root,
+                model="cube",
+                color=color.rgba32(168, 85, 247, 58),
+                scale=(0.24, 1.48, 0.24),
+                position=(0.0, 1.78, 0.0),
+                unlit=True,
+            )
+            _safe_set_transparency(shaft, True)
+            apply_additive_blend(shaft)
+            if isinstance(struct_anim, dict):
+                struct_anim[st.struct_id] = {"kind": "crystal", "phase": phase, "crystal": crystal, "base_y": 1.28, "shaft": shaft}
+        elif t == "rare_boss_trophy":
+            self._attach_contact_shadow(root, 1.26, 1.26, alpha=98)
+            Entity(parent=root, model="cube", color=color.hex("#1E293B"), scale=(0.92, 0.26, 0.92), position=(0.0, 0.13, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#B45309"), scale=(0.60, 0.66, 0.60), position=(0.0, 0.59, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#FACC15"), scale=(0.74, 0.10, 0.74), position=(0.0, 0.96, 0.0), unlit=True)
+            Entity(parent=root, model="cube", color=color.hex("#FDE047"), scale=(0.14, 0.36, 0.14), position=(-0.28, 1.18, 0.0), rotation_z=18.0, unlit=True)
+            Entity(parent=root, model="cube", color=color.hex("#FDE047"), scale=(0.14, 0.36, 0.14), position=(0.28, 1.18, 0.0), rotation_z=-18.0, unlit=True)
+            crystal = Entity(parent=root, model="cube", color=color.hex("#FACC15"), scale=(0.34, 0.44, 0.34), position=(0.0, 1.38, 0.0), rotation_y=45.0, unlit=True)
+            shaft = Entity(
+                parent=root,
+                model="cube",
+                color=color.rgba32(250, 204, 21, 62),
+                scale=(0.24, 1.62, 0.24),
+                position=(0.0, 1.92, 0.0),
+                unlit=True,
+            )
+            _safe_set_transparency(shaft, True)
+            apply_additive_blend(shaft)
+            if isinstance(struct_anim, dict):
+                struct_anim[st.struct_id] = {"kind": "crystal", "phase": phase, "crystal": crystal, "base_y": 1.38, "shaft": shaft}
+        elif t == "large_chest":
+            self._attach_contact_shadow(root, 1.18, 0.96, alpha=94)
+            Entity(parent=root, model="cube", color=color.hex("#92400E"), scale=(0.94, 0.66, 0.74), position=(0.0, 0.33, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#475569"), scale=(0.98, 0.10, 0.78), position=(0.0, 0.46, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#475569"), scale=(0.10, 0.68, 0.78), position=(-0.42, 0.33, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#475569"), scale=(0.10, 0.68, 0.78), position=(0.42, 0.33, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#FACC15"), scale=(0.14, 0.18, 0.08), position=(-0.18, 0.44, 0.38))
+            Entity(parent=root, model="cube", color=color.hex("#FACC15"), scale=(0.14, 0.18, 0.08), position=(0.18, 0.44, 0.38))
+        elif t == "iron_wall":
+            Entity(parent=root, model="cube", color=color.hex("#64748B"), scale=(0.98, 1.40, 0.46), position=(0.0, 0.70, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#94A3B8"), scale=(1.00, 0.14, 0.52), position=(0.0, 1.38, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#334155"), scale=(0.14, 1.34, 0.50), position=(-0.34, 0.67, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#334155"), scale=(0.14, 1.34, 0.50), position=(0.34, 0.67, 0.0))
+        elif t == "obsidian_wall":
+            Entity(parent=root, model="cube", color=color.hex("#1E1B4B"), scale=(0.98, 1.46, 0.48), position=(0.0, 0.73, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#4C1D95"), scale=(0.92, 0.20, 0.52), position=(0.0, 1.44, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#7C3AED"), scale=(0.12, 1.18, 0.52), position=(0.0, 0.72, 0.0), unlit=True)
+        elif t == "crystal_wall":
+            Entity(parent=root, model="cube", color=color.hex("#1E3A8A"), scale=(0.98, 0.34, 0.48), position=(0.0, 0.17, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#38BDF8"), scale=(0.94, 1.08, 0.42), position=(0.0, 0.86, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#7DD3FC"), scale=(0.24, 0.30, 0.24), position=(-0.24, 1.46, 0.0), rotation_y=45.0, unlit=True)
+            Entity(parent=root, model="cube", color=color.hex("#7DD3FC"), scale=(0.28, 0.36, 0.28), position=(0.22, 1.50, 0.0), rotation_y=45.0, unlit=True)
+        elif t == "iron_door":
+            target_rot = 85.0 if st.is_open else 0.0
+            if isinstance(door_angles, dict) and st.struct_id in door_angles:
+                start_rot = door_angles[st.struct_id]
+            else:
+                start_rot = target_rot
+                if isinstance(door_angles, dict):
+                    door_angles[st.struct_id] = target_rot
+            door_pivot = Entity(parent=root, position=(-0.44, 0.0, 0.0), rotation_y=start_rot)
+            Entity(parent=door_pivot, model="cube", color=color.hex("#64748B"), scale=(0.88, 1.38, 0.20), position=(0.44, 0.69, 0.0))
+            Entity(parent=door_pivot, model="cube", color=color.hex("#334155"), scale=(0.90, 0.12, 0.24), position=(0.44, 0.34, 0.0))
+            Entity(parent=door_pivot, model="cube", color=color.hex("#334155"), scale=(0.90, 0.12, 0.24), position=(0.44, 1.04, 0.0))
+            Entity(parent=door_pivot, model="cube", color=color.hex("#CBD5E1"), scale=(0.10, 0.14, 0.26), position=(0.74, 0.70, 0.0))
+            if isinstance(struct_anim, dict):
+                struct_anim[st.struct_id] = {
+                    "kind": "door",
+                    "pivot": door_pivot,
+                    "target_rot": target_rot,
+                }
+        elif t == "wood_fence":
+            Entity(parent=root, model="cube", color=color.hex("#78350F"), scale=(0.18, 1.02, 0.18), position=(-0.34, 0.51, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#78350F"), scale=(0.18, 1.02, 0.18), position=(0.34, 0.51, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#A47148"), scale=(0.96, 0.14, 0.10), position=(0.0, 0.36, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#A47148"), scale=(0.96, 0.14, 0.10), position=(0.0, 0.74, 0.0))
+        elif t == "stone_fence":
+            Entity(parent=root, model="cube", color=color.hex("#64748B"), scale=(0.24, 1.04, 0.24), position=(-0.34, 0.52, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#64748B"), scale=(0.24, 1.04, 0.24), position=(0.34, 0.52, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#848B96"), scale=(0.96, 0.62, 0.22), position=(0.0, 0.31, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#94A3B8"), scale=(0.98, 0.10, 0.28), position=(0.0, 0.66, 0.0))
+        elif t == "stone_stairs":
+            Entity(parent=root, model="cube", color=color.hex("#94A3B8"), scale=(0.96, 0.34, 0.96), position=(0.0, 0.17, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#7A828E"), scale=(0.96, 0.34, 0.64), position=(0.0, 0.50, -0.16))
+            Entity(parent=root, model="cube", color=color.hex("#64748B"), scale=(0.96, 0.34, 0.32), position=(0.0, 0.83, -0.32))
+        elif t == "lantern_post":
+            self._attach_contact_shadow(root, 0.74, 0.74, alpha=80)
+            Entity(parent=root, model="cube", color=color.hex("#334155"), scale=(0.28, 0.18, 0.28), position=(0.0, 0.09, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#334155"), scale=(0.14, 1.76, 0.14), position=(-0.08, 0.96, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#475569"), scale=(0.48, 0.10, 0.10), position=(0.10, 1.80, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#1E293B"), scale=(0.26, 0.08, 0.26), position=(0.24, 1.70, 0.0))
+            f_outer = Entity(parent=root, model="cube", color=color.hex("#F59E0B"), scale=(0.22, 0.28, 0.22), position=(0.24, 1.52, 0.0), unlit=True)
+            f_inner = Entity(parent=root, model="cube", color=color.hex("#FDE68A"), scale=(0.12, 0.18, 0.12), position=(0.24, 1.52, 0.0), unlit=True)
+            halo = Entity(
+                parent=root,
+                model="cube",
+                color=color.rgba32(245, 158, 11, 78),
+                scale=(0.46, 0.46, 0.46),
+                position=(0.24, 1.52, 0.0),
+                unlit=True,
+                double_sided=True,
+            )
+            _safe_set_transparency(halo, True)
+            apply_additive_blend(halo)
+            if isinstance(struct_anim, dict):
+                struct_anim[st.struct_id] = {
+                    "kind": "lantern_post",
+                    "phase": phase,
+                    "flames": (f_outer, f_inner),
+                    "halo": halo,
+                }
+        elif t == "crystal_lantern":
+            self._attach_contact_shadow(root, 0.78, 0.78, alpha=82)
+            Entity(parent=root, model="cube", color=color.hex("#334155"), scale=(0.38, 0.20, 0.38), position=(0.0, 0.10, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#475569"), scale=(0.20, 1.24, 0.20), position=(0.0, 0.80, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#64748B"), scale=(0.34, 0.08, 0.34), position=(0.0, 1.44, 0.0))
+            crystal = Entity(parent=root, model="cube", color=color.hex("#22D3EE"), scale=(0.28, 0.38, 0.28), position=(0.0, 1.72, 0.0), rotation_y=45.0, unlit=True)
+            shaft = Entity(
+                parent=root,
+                model="cube",
+                color=color.rgba32(34, 211, 238, 66),
+                scale=(0.44, 0.56, 0.44),
+                position=(0.0, 1.72, 0.0),
+                unlit=True,
+                double_sided=True,
+            )
+            _safe_set_transparency(shaft, True)
+            apply_additive_blend(shaft)
+            if isinstance(struct_anim, dict):
+                struct_anim[st.struct_id] = {
+                    "kind": "crystal",
+                    "phase": phase,
+                    "crystal": crystal,
+                    "base_y": 1.72,
+                    "shaft": shaft,
+                    "compact_halo": True,
+                }
+        elif t in ("frost_turret", "flame_turret", "crystal_turret"):
+            self._attach_contact_shadow(root, 1.16, 1.16, alpha=94)
+            if t == "frost_turret":
+                base_c, trim_c, head_c, barrel_c = "#475569", "#BAE6FD", "#7DD3FC", "#E0F2FE"
+            elif t == "flame_turret":
+                base_c, trim_c, head_c, barrel_c = "#374151", "#EA580C", "#F97316", "#FDE047"
+            else:
+                base_c, trim_c, head_c, barrel_c = "#312E81", "#A855F7", "#9333EA", "#38E0F0"
+            Entity(parent=root, model="cube", color=color.hex(base_c), scale=(0.84, 0.72, 0.84), position=(0.0, 0.36, 0.0))
+            Entity(parent=root, model="cube", color=color.hex(trim_c), scale=(0.88, 0.10, 0.88), position=(0.0, 0.72, 0.0), unlit=True)
+            init_yaw = turret_yaws.get(st.struct_id, 0.0) if isinstance(turret_yaws, dict) else 0.0
+            head_pivot = Entity(parent=root, position=(0.0, 0.94, 0.0), rotation_y=init_yaw)
+            Entity(parent=head_pivot, model="cube", color=color.hex(head_c), scale=(0.58, 0.40, 0.58), position=(0.0, 0.0, 0.0))
+            Entity(parent=head_pivot, model="cube", color=color.hex(barrel_c), scale=(0.18, 0.18, 0.78), position=(0.0, 0.02, 0.40), unlit=True)
+            if isinstance(struct_anim, dict):
+                struct_anim[st.struct_id] = {
+                    "kind": "turret",
+                    "phase": phase,
+                    "head_pivot": head_pivot,
+                    "wx": sx + 0.5,
+                    "wz": sz + 0.5,
+                    "base_rot": rot_deg,
+                }
+        elif t == "poison_trap":
+            Entity(parent=root, model="cube", color=color.hex("#334155"), scale=(0.92, 0.10, 0.92), position=(0.0, 0.05, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#16A34A"), scale=(0.68, 0.08, 0.68), position=(0.0, 0.12, 0.0))
+            for ox, oz in ((-0.22, -0.22), (0.22, -0.22), (-0.22, 0.22), (0.22, 0.22)):
+                Entity(parent=root, model="cube", color=color.hex("#4ADE80"), scale=(0.14, 0.14, 0.14), position=(ox, 0.18, oz), unlit=True)
+        elif t == "flame_trap":
+            Entity(parent=root, model="cube", color=color.hex("#27272A"), scale=(0.92, 0.10, 0.92), position=(0.0, 0.05, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#EA580C"), scale=(0.66, 0.08, 0.66), position=(0.0, 0.12, 0.0), unlit=True)
+            Entity(parent=root, model="cube", color=color.hex("#FDE047"), scale=(0.34, 0.10, 0.34), position=(0.0, 0.15, 0.0), unlit=True)
+        elif t == "bear_trap":
+            Entity(parent=root, model="cube", color=color.hex("#475569"), scale=(0.90, 0.08, 0.90), position=(0.0, 0.04, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#94A3B8"), scale=(0.14, 0.22, 0.78), position=(-0.34, 0.16, 0.0))
+            Entity(parent=root, model="cube", color=color.hex("#94A3B8"), scale=(0.14, 0.22, 0.78), position=(0.34, 0.16, 0.0))
+            for oz in (-0.24, 0.0, 0.24):
+                Entity(parent=root, model="cube", color=color.hex("#E2E8F0"), scale=(0.12, 0.12, 0.10), position=(-0.22, 0.26, oz))
+                Entity(parent=root, model="cube", color=color.hex("#E2E8F0"), scale=(0.12, 0.12, 0.10), position=(0.22, 0.26, oz))
         else:
             sdef = STRUCTURES.get(t)
             fallback_hex = sdef.color_hex if sdef is not None else "#A88255"
@@ -989,14 +1217,26 @@ class VoxelWorldRenderer:
         if t in (
             "workbench",
             "alchemy_bench",
+            "smithy_anvil",
+            "loom_tannery",
             "farmland_plot",
             "spike_trap",
             "slow_trap",
+            "poison_trap",
+            "flame_trap",
+            "bear_trap",
             "rail_track",
             "chest",
+            "large_chest",
             "wood_wall",
             "stone_wall",
+            "iron_wall",
+            "obsidian_wall",
+            "crystal_wall",
+            "wood_fence",
+            "stone_fence",
             "wood_stairs",
+            "stone_stairs",
         ):
             clear_mn = getattr(root, "clear_model_nodes", None)
             flatten_fn = getattr(root, "flatten_strong", None)
@@ -1701,13 +1941,19 @@ class VoxelWorldRenderer:
                         fm = 0.92 + 0.08 * math.sin(play_t * 3.0 + phase)
                     else:
                         fm = 1.0
+                    if st.structure_type in ("lantern_post", "crystal_lantern"):
+                        light_y = _clamp_world_coord(sy + 1.65, sy + 1.1)
+                    elif st.structure_type in ("rune_altar", "rare_boss_trophy"):
+                        light_y = _clamp_world_coord(sy + 1.35, sy + 1.1)
+                    else:
+                        light_y = _clamp_world_coord(sy + 1.1, sy + 1.1)
                     candidates.append(
                         (
                             d - 0.5,
                             f"s:{st.struct_id}",
-                            sx + 0.5,
-                            sy + 1.1,
-                            sz + 0.5,
+                            _clamp_world_coord(sx + 0.5, 0.0),
+                            light_y,
+                            _clamp_world_coord(sz + 0.5, 0.0),
                             float(sdef.light_radius),
                             (float(sdef.light_color[0]), float(sdef.light_color[1]), float(sdef.light_color[2])),
                             1.55,
@@ -1903,6 +2149,15 @@ class VoxelWorldRenderer:
                 f_inner.scale = (0.13 + 0.02 * w2, 0.17 + 0.05 * w1, 0.13 + 0.02 * w1)
                 f_inner.position = (0.012 * w2, 0.90 + 0.03 * w1, 0.012 * w1)
 
+            elif kind == "lantern_post":
+                f_outer, f_inner = info["flames"]
+                halo = info["halo"]
+                w1 = math.sin(anim_t * 9.0 + phase)
+                w2 = math.cos(anim_t * 12.6 + phase * 1.3)
+                f_outer.scale = (0.21 + 0.02 * w1, 0.27 + 0.04 * w2, 0.21 + 0.02 * w2)
+                f_inner.scale = (0.11 + 0.02 * w2, 0.17 + 0.03 * w1, 0.11 + 0.02 * w1)
+                halo.scale = (0.44 + 0.05 * w1, 0.44 + 0.05 * w2, 0.44 + 0.05 * w1)
+
             elif kind == "furnace":
                 hearth = info["hearth"]
                 ember = info["ember"]
@@ -1932,7 +2187,10 @@ class VoxelWorldRenderer:
                 crystal.position = (0.0, base_y + bob, 0.0)
                 crystal.rotation_y = (anim_t * 64.0 + phase * 42.0) % 360.0
                 sh_pulse = 0.5 + 0.5 * math.sin(anim_t * 3.0 + phase)
-                shaft.scale = (0.21 + 0.06 * sh_pulse, 1.50 + 0.22 * sh_pulse, 0.21 + 0.06 * sh_pulse)
+                if info.get("compact_halo"):
+                    shaft.scale = (0.42 + 0.06 * sh_pulse, 0.52 + 0.08 * sh_pulse, 0.42 + 0.06 * sh_pulse)
+                else:
+                    shaft.scale = (0.21 + 0.06 * sh_pulse, 1.50 + 0.22 * sh_pulse, 0.21 + 0.06 * sh_pulse)
 
             elif kind == "door":
                 pivot = info["pivot"]

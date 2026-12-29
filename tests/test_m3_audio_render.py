@@ -607,13 +607,13 @@ def test_audio_player_multi_ambient_channels_mute_and_safety(tmp_path: Path) -> 
 
 
 def test_atlas_versioned_cache_corruption_and_hangul_path(tmp_path: Path) -> None:
-    """256×256 RGBA PNG 생성, 버전 메타데이터, 캐시 히트 보존, 손상/규격오류 재생성을 검증한다."""
+    """512×512 RGBA PNG 생성, 버전 메타데이터, 캐시 히트 보존, 손상/규격오류 재생성을 검증한다."""
     target = tmp_path / "한글_아틀라스" / "voxel_atlas.png"
     out = atlas.ensure_voxel_atlas(target)
     with Image.open(out) as img:
         assert img.format == "PNG"
         assert img.mode == "RGBA"
-        assert img.size == (256, 256)
+        assert img.size == (512, 512)
         assert img.info.get(atlas.ATLAS_VERSION_KEY) == str(atlas.ATLAS_VERSION)
 
     mtime1 = out.stat().st_mtime_ns
@@ -624,16 +624,16 @@ def test_atlas_versioned_cache_corruption_and_hangul_path(tmp_path: Path) -> Non
     bad_img.save(target, format="PNG")
     atlas.ensure_voxel_atlas(target)
     with Image.open(target) as img:
-        assert img.mode == "RGBA" and img.size == (256, 256)
+        assert img.mode == "RGBA" and img.size == (512, 512)
 
     # 손상 바이트 -> 재생성
     target.write_bytes(b"CORRUPT_DATA")
     atlas.ensure_voxel_atlas(target)
     with Image.open(target) as img:
-        assert img.format == "PNG" and img.mode == "RGBA" and img.size == (256, 256)
+        assert img.format == "PNG" and img.mode == "RGBA" and img.size == (512, 512)
 
     # 구버전 메타데이터 -> 재생성
-    old_img = Image.new("RGBA", (256, 256), (10, 20, 30, 255))
+    old_img = Image.new("RGBA", (512, 512), (10, 20, 30, 255))
     from PIL import PngImagePlugin
     info = PngImagePlugin.PngInfo()
     info.add_text(atlas.ATLAS_VERSION_KEY, "1")
@@ -681,7 +681,7 @@ def test_atlas_versioned_cache_corruption_and_hangul_path(tmp_path: Path) -> Non
         crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
         return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
 
-    ihdr = _png_chunk(b"IHDR", struct.pack(">IIBBBBB", 256, 256, 8, 6, 0, 0, 0))
+    ihdr = _png_chunk(b"IHDR", struct.pack(">IIBBBBB", 512, 512, 8, 6, 0, 0, 0))
     text_v2 = _png_chunk(b"tEXt", f"{atlas.ATLAS_VERSION_KEY}\x00{atlas.ATLAS_VERSION}".encode("ascii"))
     iend = _png_chunk(b"IEND", b"")
     for no_idat_png in (b"\x89PNG\r\n\x1a\n" + ihdr + iend, b"\x89PNG\r\n\x1a\n" + ihdr + text_v2 + iend):

@@ -19,6 +19,7 @@ from voxel_frontier.core.types import (
     BlockId,
     CHEST_SIZE,
     CHUNK_SIZE,
+    EQUIP_SLOTS,
     GameMode,
     HOTBAR_SIZE,
     INVENTORY_SIZE,
@@ -29,11 +30,14 @@ from voxel_frontier.core.types import (
 from voxel_frontier.data.catalog import (
     BIOMES,
     BLOCKS,
+    DEFAULT_EQUIPPED_SKILLS,
+    DEFAULT_UNLOCKED_SKILLS,
     ENEMIES,
     ITEMS,
     MAX_UPGRADE_LEVEL,
     MILESTONES,
     RECIPES,
+    SET_BONUSES,
     SKILLS,
     STRUCTURES,
     tr,
@@ -59,8 +63,10 @@ from voxel_frontier.render.ui_theme import (
     BORDER_GOLD,
     BORDER_PANEL,
     BORDER_SAFE_ZONE,
+    BOSS_BAR_MID,
     BOSS_BAR_P1,
     BOSS_BAR_P2,
+    BOSS_BAR_RARE,
     BTN_DEFAULT,
     BTN_DISABLED,
     GOLD_COLOR,
@@ -76,12 +82,15 @@ from voxel_frontier.render.ui_theme import (
     MINIMAP_CAMPFIRE_RGBA,
     MINIMAP_CHEST_RGBA,
     MINIMAP_CITY_RGBA,
+    MINIMAP_ELITE_CAMP_RGBA,
     MINIMAP_ENEMY_RGBA,
     MINIMAP_GRAVESTONE_RGBA,
     MINIMAP_INN_RGBA,
     MINIMAP_PEDESTAL_RGBA,
     MINIMAP_PLAYER_RGBA,
     MINIMAP_PORTAL_RGBA,
+    MINIMAP_RARE_BOSS_ALT_RGBA,
+    MINIMAP_RARE_BOSS_RGBA,
     MINIMAP_ROAD_RGBA,
     MINIMAP_RUIN_LOOT_RGBA,
     MINIMAP_STATION_RGBA,
@@ -93,6 +102,8 @@ from voxel_frontier.render.ui_theme import (
     SKILL_READY_BG,
     SLOT_BG,
     STAMINA_BAR,
+    STATUS_NEG_BG,
+    STATUS_POS_BG,
     TEXT_DISABLED,
     TEXT_MUTED,
     TEXT_ON_GOLD,
@@ -108,14 +119,37 @@ from voxel_frontier.render.ui_theme import (
 )
 
 
-_CRAFT_CATEGORIES: tuple[str, ...] = ("all", "basic", "station", "build", "smelt", "cook", "alchemy", "gear")
-_SKILL_SLOTS: tuple[tuple[str, str], ...] = (("whirlwind", "R"), ("ground_slam", "V"), ("vital_surge", "C"))
-_EQ_KEYS: tuple[str, ...] = ("weapon", "tool", "armor")
+_CRAFT_CATEGORIES: tuple[str, ...] = (
+    "all",
+    "basic",
+    "station",
+    "build",
+    "smelt",
+    "smithy",
+    "loom",
+    "cook",
+    "alchemy",
+    "rune",
+    "gear",
+)
+_SKILL_HOTKEYS: tuple[str, ...] = ("R", "V", "C", "X")
+_SKILL_SLOTS: tuple[tuple[str, str], ...] = (
+    ("whirlwind", "R"),
+    ("ground_slam", "V"),
+    ("vital_surge", "C"),
+    ("", "X"),
+)
+_EQ_KEYS: tuple[str, ...] = ("weapon", "tool", "body")
+_EQ_EXTRA_KEYS: tuple[str, ...] = ("offhand", "head", "boots", "accessory")
+_ITEM_FILTER_CATEGORIES: tuple[str, ...] = ("all", "gear", "resource", "consumable")
 _WORLD_PER_PAGE = 5
 _WAYPOINT_PER_PAGE = 6
-_CRAFT_PER_PAGE = 6
+_CRAFT_PER_PAGE = 5
 _SHOP_PER_PAGE = 6
 _PORTAL_PER_PAGE = 6
+_BP_PER_PAGE = 27
+_CHEST_PER_PAGE = 18
+_SKILLS_PER_PAGE = 6
 _SHOP_MAX_SELL_QTY = 999
 _TOAST_MAX = 4
 _TOAST_DEFAULT_DURATION = 2.6
@@ -133,6 +167,91 @@ _Z_HURT_FLASH = -0.25
 _VALID_MINIMAP_BLOCK_IDS: frozenset[int] = frozenset(int(b) for b in BLOCKS)
 _CANON_INT_RE = re.compile(r"\A-?(?:0|[1-9][0-9]*)\Z")
 _MAX_CANON_INT_LEN = 300
+
+
+def _eq_slot_label(slot_key: str) -> str:
+    """7개 장비 슬롯의 정적 한국어 라벨을 반환한다."""
+    if slot_key == "weapon":
+        return tr("label.eq_weapon")
+    if slot_key == "offhand":
+        return tr("label.eq_offhand")
+    if slot_key == "tool":
+        return tr("label.eq_tool")
+    if slot_key == "head":
+        return tr("label.eq_head")
+    if slot_key == "body":
+        return tr("label.eq_body")
+    if slot_key == "boots":
+        return tr("label.eq_boots")
+    if slot_key == "accessory":
+        return tr("label.eq_accessory")
+    return tr("label.eq_armor")
+
+
+def _filter_btn_label(cat: str) -> str:
+    """가방·상점 카테고리 필터 버튼의 정적 한국어 라벨을 반환한다."""
+    if cat == "gear":
+        return tr("btn.filter_gear")
+    if cat == "resource":
+        return tr("btn.filter_resource")
+    if cat == "consumable":
+        return tr("btn.filter_consumable")
+    return tr("btn.filter_all")
+
+
+def _status_label(status_id: str) -> str:
+    """9종 상태이상 ID의 정적 한국어 라벨을 반환한다."""
+    if status_id == "bleed":
+        return tr("label.status_bleed")
+    if status_id == "burn":
+        return tr("label.status_burn")
+    if status_id == "chill":
+        return tr("label.status_chill")
+    if status_id == "freeze":
+        return tr("label.status_freeze")
+    if status_id == "poison":
+        return tr("label.status_poison")
+    if status_id == "stun":
+        return tr("label.status_stun")
+    if status_id == "shield":
+        return tr("label.status_shield")
+    if status_id == "haste":
+        return tr("label.status_haste")
+    if status_id == "armor_break":
+        return tr("label.status_armor_break")
+    return status_id
+
+
+def _item_matches_filter(item_id: str, category: str) -> bool:
+    """아이템 ID가 가방/상점 필터 카테고리(all/gear/resource/consumable)에 속하는지 판별한다."""
+    if category == "all":
+        return True
+    idef = ITEMS.get(item_id)
+    if idef is None:
+        return False
+    kind = idef.kind
+    if category == "gear":
+        return kind.startswith(("weapon_", "tool_")) or kind in ("armor", "offhand", "accessory") or idef.equip_slot is not None
+    if category == "consumable":
+        return kind in ("food", "consumable", "seed", "ammo", "summon", "tome", "lure")
+    if category == "resource":
+        return kind in ("resource", "block", "structure", "vehicle", "trophy")
+    return True
+
+
+def _resolve_set_display_name(sim: object, set_id: str) -> str:
+    """장착 중인 세트 아이템의 한국어 첫 단어로 세트명을 표시한다."""
+    inv = _safe_getattr(sim, "inventory", None)
+    eq = _safe_getattr(inv, "equipment", None)
+    if isinstance(eq, dict):
+        for st in eq.values():
+            iid = _safe_getattr(st, "item_id", None) if st is not None else None
+            idef = ITEMS.get(iid) if isinstance(iid, str) else None
+            if idef is not None and getattr(idef, "set_id", None) == set_id:
+                parts = tr(idef.name_key).split()
+                if parts:
+                    return parts[0]
+    return set_id
 
 
 def _short_name(name: str, max_len: int = 5) -> str:
@@ -596,6 +715,11 @@ class HudController:
         on_shop_sell: Callable[[str, int], None] | None = None,
         on_portal_travel: Callable[[str], None] | None = None,
         on_inn_rest: Callable[..., None] | None = None,
+        on_sort_backpack: Callable[[], None] | None = None,
+        on_consolidate_backpack: Callable[[], None] | None = None,
+        on_equip_skill: Callable[[int, str], None] | None = None,
+        on_unequip_skill: Callable[[int], None] | None = None,
+        on_open_skills: Callable[[], None] | None = None,
     ) -> None:
         self.on_start_menu = on_start_menu
         self.on_quit = on_quit
@@ -625,6 +749,11 @@ class HudController:
         self.on_shop_sell = on_shop_sell
         self.on_portal_travel = on_portal_travel
         self.on_inn_rest = on_inn_rest
+        self.on_sort_backpack = on_sort_backpack
+        self.on_consolidate_backpack = on_consolidate_backpack
+        self.on_equip_skill = on_equip_skill
+        self.on_unequip_skill = on_unequip_skill
+        self.on_open_skills = on_open_skills
 
         self._is_muted = False
         self._sfx_volume = 1.0
@@ -649,13 +778,24 @@ class HudController:
         self._waypoint_page = 0
         self._craft_page = 0
         self._craft_category = "all"
+        self._craft_station_only = False
+        self._craft_search_query = ""
+        self._backpack_page = 0
+        self._backpack_filter = "all"
+        self._storage_chest_page = 0
+        self._storage_bp_page = 0
         self._shop_tab = "buy"
+        self._shop_category = "all"
         self._shop_page = 0
         self._portal_page = 0
+        self._skills_page = 0
+        self._skills_selected_slot = 0
+        self._skill_slot_ids: list[str] = [sid for sid, _ in _SKILL_SLOTS]
         self._selected_info_id: str | None = None
         self._milestones_open = False
         self._victory_open = False
         self._keybinds_open = False
+        self._skills_open = False
         self._last_sim: SimulationEngine | None = None
 
         self.cam_yaw = 45.0
@@ -726,6 +866,7 @@ class HudController:
         self._milestones_open = False
         self._victory_open = False
         self._keybinds_open = False
+        self._skills_open = False
 
     def _rebuild_toasts(self) -> None:
         toast_root = getattr(self, "toast_root", None)
@@ -889,9 +1030,18 @@ class HudController:
         self._waypoint_page = 0
         self._craft_page = 0
         self._craft_category = "all"
+        self._craft_station_only = False
+        self._craft_search_query = ""
+        self._backpack_page = 0
+        self._backpack_filter = "all"
+        self._storage_chest_page = 0
+        self._storage_bp_page = 0
         self._shop_tab = "buy"
+        self._shop_category = "all"
         self._shop_page = 0
         self._portal_page = 0
+        self._skills_page = 0
+        self._skills_selected_slot = 0
         self._graphics_quality_btn = None
         toast_q = getattr(self, "_toast_queue", None)
         if isinstance(toast_q, list):
@@ -974,18 +1124,20 @@ class HudController:
         self._tracker_txt = Text(parent=self.play_root, text="", position=(-0.835, 0.208), scale=0.68, color=BORDER_GOLD)
         self._aura_txt = Text(parent=self.play_root, text="", position=(-0.835, 0.168), scale=0.58, color=ACCENT_INFO)
 
-        # 분리된 공격/이속 버프 배지
+        # 분리된 공격/이속 버프 배지 + 활성 상태이상 바
         self._buff_atk_txt = Text(parent=self.play_root, text="", position=(-0.835, 0.122), scale=0.62, color=ACCENT_WARNING, background=True)
         self._buff_atk_txt.enabled = False
         self._buff_spd_txt = Text(parent=self.play_root, text="", position=(-0.835, 0.088), scale=0.62, color=STAMINA_BAR, background=True)
         self._buff_spd_txt.enabled = False
+        self._status_effect_txt = Text(parent=self.play_root, text="", position=(-0.835, 0.052), scale=0.58, color=ACCENT_WARNING, background=True)
+        self._status_effect_txt.enabled = False
 
         # 상단 중앙 보스 HP 바
         self._boss_root = Entity(parent=self.play_root, enabled=False)
-        _make_panel(self._boss_root, (0.58, 0.072), (0, 0.435), bg=BG_PANEL_DARK, border=ACCENT_DANGER)
-        self._boss_name_txt = Text(parent=self._boss_root, text="", position=(0, 0.452), origin=(0, 0), scale=0.82, color=BORDER_GOLD)
-        Entity(parent=self._boss_root, model="quad", scale=(0.52, 0.022), position=(0, 0.418, 0.005), color=BAR_TRACK)
-        self._boss_hp_fill = Entity(parent=self._boss_root, model="quad", scale=(0.52, 0.022), position=(-0.26, 0.418, 0.002), origin=(-0.5, 0), color=BOSS_BAR_P1)
+        _make_panel(self._boss_root, (0.64, 0.072), (0, 0.435), bg=BG_PANEL_DARK, border=ACCENT_DANGER)
+        self._boss_name_txt = Text(parent=self._boss_root, text="", position=(0, 0.452), origin=(0, 0), scale=0.78, color=BORDER_GOLD)
+        Entity(parent=self._boss_root, model="quad", scale=(0.56, 0.022), position=(0, 0.418, 0.005), color=BAR_TRACK)
+        self._boss_hp_fill = Entity(parent=self._boss_root, model="quad", scale=(0.56, 0.022), position=(-0.28, 0.418, 0.002), origin=(-0.5, 0), color=BOSS_BAR_P1)
 
         # 상단 중앙 야간 습격 지속 배너
         self._raid_root = Entity(parent=self.play_root, enabled=False)
@@ -1059,21 +1211,30 @@ class HudController:
         )
         self._minimap_settlement_hint_txt.enabled = False
 
-        # 클릭 가능한 액티브 스킬 3슬롯 (R/V/C)
+        # 클릭 가능한 액티브 스킬 4슬롯 (R/V/C/X)
         self._skill_btns: list[tuple[str, str, Button]] = []
+        self._skill_slot_ids = [sid for sid, _ in _SKILL_SLOTS]
         for i, (sid, key_lbl) in enumerate(_SKILL_SLOTS):
-            x = -0.185 + i * 0.185
-            sdef = SKILLS[sid]
-            cost_str = tr("label.skill_cost", cost=int(sdef.stamina_cost))
+            x = -0.273 + i * 0.182
+            sdef = SKILLS.get(sid) if sid else None
+            if sdef is not None:
+                cost_str = tr("label.skill_cost", cost=int(sdef.stamina_cost))
+                init_txt = f"[{key_lbl}] {_short_name(tr(sdef.name_key), 5)} · {cost_str}"
+                init_bg = SKILL_READY_BG
+                init_fg = TEXT_PRIMARY
+            else:
+                init_txt = tr("label.skill_slot_empty", hotkey=key_lbl)
+                init_bg = SKILL_CD_BG
+                init_fg = TEXT_DISABLED
             btn = Button(
                 parent=self.play_root,
-                text=f"[{key_lbl}] {_short_name(tr(sdef.name_key), 5)} · {cost_str}",
-                scale=(0.176, 0.044),
+                text=init_txt,
+                scale=(0.174, 0.042),
                 position=(x, -0.268, 0.0),
-                color=SKILL_READY_BG,
-                text_color=TEXT_PRIMARY,
-                text_size=0.52,
-                on_click=lambda s=sid, k=key_lbl: self._trigger_skill_click(s, k),
+                color=init_bg,
+                text_color=init_fg,
+                text_size=0.50,
+                on_click=lambda idx=i, k=key_lbl: self._trigger_skill_slot_click(idx, k),
             )
             self._skill_btns.append((sid, key_lbl, btn))
 
@@ -1115,6 +1276,16 @@ class HudController:
             self._hotbar_bgs.append(border)
             self._hotbar_swatches.append(swatch)
             self._hotbar_texts.append(txt)
+
+    def _trigger_skill_slot_click(self, slot_idx: int, key_lbl: str) -> None:
+        slot_ids = getattr(self, "_skill_slot_ids", None)
+        sid = slot_ids[slot_idx] if isinstance(slot_ids, list) and 0 <= slot_idx < len(slot_ids) else ""
+        if sid and sid in SKILLS:
+            self._trigger_skill_click(sid, key_lbl)
+        elif callable(getattr(self, "on_open_skills", None)):
+            self.on_open_skills()
+        else:
+            self.show_toast(tr("toast.skill_key_hint", hotkey=key_lbl), duration=1.5)
 
     def _trigger_skill_click(self, skill_id: str, key_lbl: str) -> None:
         if self.on_use_skill is not None:
@@ -1455,8 +1626,10 @@ class HudController:
     def show_playing(self) -> None:
         self._confirm_delete_slot = None
         self._shop_tab = "buy"
+        self._shop_category = "all"
         self._shop_page = 0
         self._portal_page = 0
+        self._skills_page = 0
         self._reset_modal_flags()
         self._clear_children(getattr(self, "screen_root", None))
         self._clear_children(getattr(self, "modal_root", None))
@@ -1703,28 +1876,96 @@ class HudController:
         self._last_sim = sim
         self._reset_modal_flags()
         self._clear_children(self.modal_root)
-        _make_panel(self.modal_root, (1.38, 0.80), (0, 0.02))
-        Text(parent=self.modal_root, text=tr("label.inventory"), position=(-0.64, 0.37), scale=1.12, color=BORDER_GOLD)
-        Button(parent=self.modal_root, text="X", scale=(0.055, 0.048), position=(0.64, 0.37), color=ACCENT_DANGER, text_color=TEXT_PRIMARY, **_click_kw(getattr(self, "on_resume", None)))
+        _make_panel(self.modal_root, (1.38, 0.84), (0, 0.02))
+        Text(parent=self.modal_root, text=tr("label.inventory"), position=(-0.64, 0.395), scale=1.08, color=BORDER_GOLD)
+
+        def _do_sort() -> None:
+            cb = getattr(self, "on_sort_backpack", None)
+            if callable(cb):
+                cb()
+            else:
+                sort_fn = _safe_getattr(_safe_getattr(sim, "inventory", None), "sort_backpack", None)
+                if callable(sort_fn):
+                    sort_fn()
+                self.show_inventory(sim)
+
+        def _do_consolidate() -> None:
+            cb = getattr(self, "on_consolidate_backpack", None)
+            if callable(cb):
+                cb()
+            else:
+                cons_fn = _safe_getattr(_safe_getattr(sim, "inventory", None), "consolidate_stacks", None)
+                if callable(cons_fn):
+                    cons_fn()
+                self.show_inventory(sim)
+
+        def _do_open_skills() -> None:
+            cb = getattr(self, "on_open_skills", None)
+            if callable(cb):
+                cb()
+            else:
+                self.show_skills(sim)
+
+        Button(
+            parent=self.modal_root,
+            text=tr("btn.sort_backpack"),
+            scale=(0.082, 0.038),
+            position=(-0.295, 0.395),
+            color=BTN_DEFAULT,
+            text_color=TEXT_PRIMARY,
+            text_size=0.52,
+            **_click_kw(_do_sort),
+        )
+        Button(
+            parent=self.modal_root,
+            text=tr("btn.consolidate_backpack"),
+            scale=(0.082, 0.038),
+            position=(-0.205, 0.395),
+            color=BTN_DEFAULT,
+            text_color=TEXT_PRIMARY,
+            text_size=0.52,
+            **_click_kw(_do_consolidate),
+        )
+        Button(
+            parent=self.modal_root,
+            text=tr("btn.open_skills"),
+            scale=(0.112, 0.038),
+            position=(-0.095, 0.395),
+            color=ACCENT_CRAFT,
+            text_color=TEXT_PRIMARY,
+            text_size=0.52,
+            **_click_kw(_do_open_skills),
+        )
+        Button(
+            parent=self.modal_root,
+            text="X",
+            scale=(0.055, 0.044),
+            position=(0.64, 0.395),
+            color=ACCENT_DANGER,
+            text_color=TEXT_PRIMARY,
+            **_click_kw(getattr(self, "on_resume", None)),
+        )
 
         # 장비 슬롯 강화 안내 (슬롯 기준 영구 누적 강화)
-        Text(parent=self.modal_root, text=tr("label.upgrade_slot_hint"), position=(-0.64, 0.330), scale=0.60, color=TEXT_MUTED)
+        Text(parent=self.modal_root, text=tr("label.upgrade_slot_hint"), position=(-0.64, 0.358), scale=0.54, color=TEXT_MUTED)
 
+        # 상단 강화 가능 3슬롯 (weapon / tool / body)
         for i, ek in enumerate(_EQ_KEYS):
             x = -0.545 + i * 0.215
-            elbl = tr(f"label.eq_{ek}")
-            st = sim.inventory.equipment.get(ek)
-            info = sim.upgrade_info(ek)
+            elbl = _eq_slot_label(ek)
+            up_key = "armor" if ek == "body" else ek
+            st = sim.inventory.equipment.get(ek) or (sim.inventory.equipment.get("armor") if ek == "body" else None)
+            info = sim.upgrade_info(up_key)
             has_eq = st is not None and st.item_id in ITEMS
             name = tr(ITEMS[st.item_id].name_key) if has_eq else tr("label.eq_default")
             Button(
                 parent=self.modal_root,
                 text=f"{elbl}+{info.level}: {_short_name(name, 4)}",
-                scale=(0.160, 0.036),
-                position=(x - 0.020, 0.292),
+                scale=(0.160, 0.032),
+                position=(x - 0.020, 0.326),
                 color=hex_color(ITEMS[st.item_id].color_hex, 0.35) if has_eq else SLOT_BG,
                 text_color=TEXT_PRIMARY if has_eq else TEXT_MUTED,
-                text_size=0.52,
+                text_size=0.48,
                 disabled=not has_eq,
                 **_click_kw((lambda k=ek: self.on_unequip and self.on_unequip(k)) if has_eq else None),
             )
@@ -1735,30 +1976,30 @@ class HudController:
                 Button(
                     parent=self.modal_root,
                     text=tr("btn.info"),
-                    scale=(0.042, 0.036),
-                    position=(x + 0.082, 0.292),
+                    scale=(0.040, 0.032),
+                    position=(x + 0.082, 0.326),
                     color=BTN_DEFAULT,
                     text_color=TEXT_PRIMARY,
-                    text_size=0.46,
-                    on_click=_pick_eq,
+                    text_size=0.44,
+                    **_click_kw(_pick_eq),
                 )
 
             up_btn = Button(
                 parent=self.modal_root,
                 text=tr("btn.enhance"),
-                scale=(0.072, 0.032),
-                position=(x - 0.064, 0.252),
+                scale=(0.068, 0.028),
+                position=(x - 0.066, 0.292),
                 color=ACCENT_CRAFT if info.can_upgrade else BTN_DISABLED,
                 text_color=TEXT_PRIMARY if info.can_upgrade else TEXT_DISABLED,
-                text_size=0.56,
+                text_size=0.50,
                 disabled=not info.can_upgrade,
-                **_click_kw((lambda k=ek: self.on_upgrade_gear and self.on_upgrade_gear(k)) if info.can_upgrade else None),
+                **_click_kw((lambda k=up_key: self.on_upgrade_gear and self.on_upgrade_gear(k)) if info.can_upgrade else None),
             )
             up_btn.disabled = not info.can_upgrade
 
             if info.level >= MAX_UPGRADE_LEVEL:
                 meta_txt = tr("label.upgrade_maxed", max_lv=MAX_UPGRADE_LEVEL)
-                Text(parent=self.modal_root, text=meta_txt, position=(x - 0.022, 0.252), origin=(-0.5, 0), scale=0.42, color=ACCENT_SUCCESS)
+                Text(parent=self.modal_root, text=meta_txt, position=(x - 0.024, 0.292), origin=(-0.5, 0), scale=0.40, color=ACCENT_SUCCESS)
             else:
                 delta_lbl = _upgrade_delta_label(info.stat_delta_key, info.stat_delta_val)
                 if not info.has_station:
@@ -1775,62 +2016,191 @@ class HudController:
                     meta_col = ACCENT_WARNING
                 else:
                     meta_col = TEXT_MUTED
-                Text(parent=self.modal_root, text=meta_txt, position=(x - 0.100, 0.232), origin=(-0.5, 0.5), scale=0.42, color=meta_col)
+                Text(parent=self.modal_root, text=meta_txt, position=(x - 0.100, 0.273), origin=(-0.5, 0.5), scale=0.38, color=meta_col)
 
-        # 백팩 27칸 (9×3)
-        for idx in range(INVENTORY_SIZE):
-            col = idx % 9
-            row = idx // 9
+        # 확장 4슬롯 장비 (offhand / head / boots / accessory)
+        for ei, ek in enumerate(_EQ_EXTRA_KEYS):
+            ex = -0.562 + ei * 0.160
+            elbl = _eq_slot_label(ek)
+            st = sim.inventory.equipment.get(ek)
+            has_eq = st is not None and st.item_id in ITEMS
+            name = tr(ITEMS[st.item_id].name_key) if has_eq else tr("label.eq_default")
+            Button(
+                parent=self.modal_root,
+                text=f"{elbl}: {_short_name(name, 4)}",
+                scale=(0.150, 0.032),
+                position=(ex, 0.224),
+                color=hex_color(ITEMS[st.item_id].color_hex, 0.35) if has_eq else SLOT_BG,
+                text_color=TEXT_PRIMARY if has_eq else TEXT_MUTED,
+                text_size=0.46,
+                disabled=not has_eq,
+                **_click_kw((lambda k=ek: self.on_unequip and self.on_unequip(k)) if has_eq else None),
+            )
+
+        # 확장 스탯 요약 & 활성 세트 효과 요약
+        bonuses: dict[str, object] = {}
+        bonus_fn = _safe_getattr(sim.inventory, "compute_equipment_bonuses", None)
+        if callable(bonus_fn):
+            try:
+                raw_b = bonus_fn()
+                if isinstance(raw_b, dict):
+                    bonuses = raw_b
+            except Exception:  # noqa: BLE001
+                bonuses = {}
+        w_atk, _, _, _, _ = sim.effective_weapon()
+        eq_def = sim.effective_armor_defense()
+        p_base_atk = _safe_finite_float(_safe_getattr(_safe_getattr(sim, "player", None), "base_attack", 0.0), 0.0)
+        tot_atk = int(round(p_base_atk + _safe_finite_float(w_atk, 0.0)))
+        crit_pct = int(round(_safe_nonneg_finite(bonuses.get("crit_chance", 0.0), 0.0) * 100.0))
+        ls_pct = int(round(_safe_nonneg_finite(bonuses.get("lifesteal", 0.0), 0.0) * 100.0))
+        th_pct = int(round(_safe_nonneg_finite(bonuses.get("thorns", 0.0), 0.0) * 100.0))
+        spd_pct = int(round((1.0 + _safe_finite_float(bonuses.get("move_speed_mult", 0.0), 0.0)) * 100.0))
+        Text(
+            parent=self.modal_root,
+            text=tr("label.eq_stats_summary", atk=tot_atk, df=eq_def, crit=crit_pct, ls=ls_pct, th=th_pct, spd=spd_pct),
+            position=(-0.64, 0.190),
+            scale=0.50,
+            color=ACCENT_INFO,
+        )
+        raw_sets = bonuses.get("active_sets", ())
+        active_set_parts: list[str] = []
+        if isinstance(raw_sets, dict):
+            for s_id, req_pc in raw_sets.items():
+                if isinstance(s_id, str) and s_id in SET_BONUSES:
+                    pc_i = _safe_int_value(req_pc, lo=1, hi=99)
+                    if pc_i is not None:
+                        active_set_parts.append(f"{_resolve_set_display_name(sim, s_id)}({pc_i})")
+        elif isinstance(raw_sets, (list, tuple)):
+            for entry in raw_sets:
+                if isinstance(entry, (list, tuple)) and len(entry) >= 2:
+                    s_id, req_pc = entry[0], entry[1]
+                    if isinstance(s_id, str) and s_id in SET_BONUSES:
+                        active_set_parts.append(f"{_resolve_set_display_name(sim, s_id)}({req_pc})")
+        sets_txt = tr("label.eq_sets_active", sets=", ".join(active_set_parts)) if active_set_parts else tr("label.eq_sets_none")
+        Text(
+            parent=self.modal_root,
+            text=sets_txt,
+            position=(-0.64, 0.164),
+            scale=0.50,
+            color=BORDER_GOLD if active_set_parts else TEXT_MUTED,
+        )
+
+        # 백팩 54칸 필터 탭 + 페이지네이션 (27칸/페이지, 9×3)
+        cur_bp_filter = getattr(self, "_backpack_filter", "all")
+        if cur_bp_filter not in _ITEM_FILTER_CATEGORIES:
+            cur_bp_filter = "all"
+            self._backpack_filter = "all"
+
+        def _set_bp_filter(cat_id: str) -> None:
+            self._backpack_filter = cat_id
+            self._backpack_page = 0
+            self.show_inventory(sim)
+
+        for fi, fcat in enumerate(_ITEM_FILTER_CATEGORIES):
+            sel = cur_bp_filter == fcat
+            Button(
+                parent=self.modal_root,
+                text=_filter_btn_label(fcat),
+                scale=(0.082, 0.032),
+                position=(-0.595 + fi * 0.088, 0.126),
+                color=BORDER_GOLD if sel else BTN_DEFAULT,
+                text_color=TEXT_ON_GOLD if sel else TEXT_PRIMARY,
+                text_size=0.48,
+                **_click_kw(lambda c=fcat: _set_bp_filter(c)),
+            )
+
+        bp_len = len(sim.inventory.backpack)
+        filter_fn = _safe_getattr(sim.inventory, "filter_indices", None)
+        if cur_bp_filter == "all":
+            bp_indices = list(range(bp_len))
+        elif callable(filter_fn):
+            try:
+                bp_indices = [i for i in filter_fn(cur_bp_filter) if isinstance(i, int) and 0 <= i < bp_len]
+            except Exception:  # noqa: BLE001
+                bp_indices = [
+                    i for i in range(bp_len)
+                    if sim.inventory.backpack[i] is not None and _item_matches_filter(sim.inventory.backpack[i].item_id, cur_bp_filter)
+                ]
+        else:
+            bp_indices = [
+                i for i in range(bp_len)
+                if sim.inventory.backpack[i] is not None and _item_matches_filter(sim.inventory.backpack[i].item_id, cur_bp_filter)
+            ]
+
+        bp_total_pages = max(1, (len(bp_indices) + _BP_PER_PAGE - 1) // _BP_PER_PAGE)
+        cur_bp_page = max(0, min(_safe_int_value(getattr(self, "_backpack_page", 0)) or 0, bp_total_pages - 1))
+        self._backpack_page = cur_bp_page
+
+        def _turn_bp(delta: int) -> None:
+            self._backpack_page = (cur_bp_page + delta) % bp_total_pages
+            self.show_inventory(sim)
+
+        if bp_total_pages > 1:
+            Button(parent=self.modal_root, text=tr("btn.prev"), scale=(0.068, 0.030), position=(-0.220, 0.126), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.46, **_click_kw(lambda: _turn_bp(-1)))
+            Text(parent=self.modal_root, text=tr("label.page_indicator", page=cur_bp_page + 1, total=bp_total_pages), position=(-0.145, 0.126), origin=(0, 0), scale=0.56, color=TEXT_PRIMARY)
+            Button(parent=self.modal_root, text=tr("btn.next"), scale=(0.068, 0.030), position=(-0.070, 0.126), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.46, **_click_kw(lambda: _turn_bp(1)))
+
+        bp_slice = bp_indices[cur_bp_page * _BP_PER_PAGE : (cur_bp_page + 1) * _BP_PER_PAGE]
+        for slot_pos, real_idx in enumerate(bp_slice):
+            col = slot_pos % 9
+            row = slot_pos // 9
             x = -0.60 + col * 0.068
-            y = 0.165 - row * 0.088
-            st = sim.inventory.backpack[idx]
+            y = 0.072 - row * 0.078
+            st = sim.inventory.backpack[real_idx]
             txt, bg = _slot_visual(st)
             Button(
                 parent=self.modal_root,
                 text=txt,
-                scale=(0.062, 0.078),
+                scale=(0.062, 0.070),
                 position=(x, y),
                 color=bg,
                 text_color=TEXT_PRIMARY,
-                text_size=0.58,
-                on_click=lambda i=idx: self.on_inv_click("backpack", i),
+                text_size=0.54,
+                **_click_kw(lambda i=real_idx: self.on_inv_click("backpack", i)),
             )
 
         # 핫바 9칸
-        Text(parent=self.modal_root, text=tr("label.hotbar_move_hint"), position=(-0.64, -0.105), scale=0.74, color=TEXT_MUTED)
+        Text(parent=self.modal_root, text=tr("label.hotbar_move_hint"), position=(-0.64, -0.145), scale=0.68, color=TEXT_MUTED)
         for idx in range(HOTBAR_SIZE):
             x = -0.60 + idx * 0.068
-            y = -0.185
+            y = -0.215
             st = sim.inventory.hotbar[idx]
             txt, bg = _slot_visual(st)
             Button(
                 parent=self.modal_root,
                 text=txt,
-                scale=(0.062, 0.078),
+                scale=(0.062, 0.072),
                 position=(x, y),
                 color=bg,
                 text_color=TEXT_PRIMARY,
-                text_size=0.58,
-                on_click=lambda i=idx: self.on_inv_click("hotbar", i),
+                text_size=0.56,
+                **_click_kw(lambda i=idx: self.on_inv_click("hotbar", i)),
             )
 
-        # 제작 스테이션 상태 (SSoT near_stations)
+        # 우측 제작 스테이션 상태 (기존 4종 + 확장 3종 모루/베틀/룬제단)
         near = sim.near_stations()
+        st_line = tr(
+            "label.station_status",
+            wb="OK" if "workbench" in near else "-",
+            fn="OK" if "furnace" in near else "-",
+            cp="OK" if "cooking_pot" in near else "-",
+            ab="OK" if "alchemy_bench" in near else "-",
+        )
+        st_ext = tr(
+            "label.station_status_ext",
+            sm="OK" if "smithy_anvil" in near else "-",
+            lm="OK" if "loom_tannery" in near else "-",
+            rn="OK" if "rune_altar" in near else "-",
+        )
         Text(
             parent=self.modal_root,
-            text=tr(
-                "label.station_status",
-                wb="OK" if "workbench" in near else "-",
-                fn="OK" if "furnace" in near else "-",
-                cp="OK" if "cooking_pot" in near else "-",
-                ab="OK" if "alchemy_bench" in near else "-",
-            ),
-            position=(0.05, 0.328),
-            scale=0.66,
+            text=f"{st_line}  {st_ext}",
+            position=(0.04, 0.355),
+            scale=0.52,
             color=STAMINA_BAR if near else TEXT_MUTED,
         )
 
-        # 8개 카테고리 필터 탭 (전체/기초/시설/건축/제련/요리/연금/장비)
+        # 11개 카테고리 필터 탭 (2행 배치: 6 + 5)
         def _set_cat(cat_id: str) -> None:
             self._craft_category = cat_id
             self._craft_page = 0
@@ -1839,24 +2209,86 @@ class HudController:
         for ci, cid in enumerate(_CRAFT_CATEGORIES):
             lbl = tr(f"cat.{cid}")
             selected = self._craft_category == cid
+            c_row = 0 if ci < 6 else 1
+            c_col = ci if ci < 6 else (ci - 6)
             Button(
                 parent=self.modal_root,
                 text=lbl,
-                scale=(0.072, 0.036),
-                position=(0.082 + ci * 0.076, 0.285),
+                scale=(0.098, 0.032),
+                position=(0.092 + c_col * 0.104, 0.316 - c_row * 0.038),
                 color=BORDER_GOLD if selected else BTN_DEFAULT,
                 text_color=TEXT_ON_GOLD if selected else TEXT_PRIMARY,
-                text_size=0.54,
-                on_click=lambda c=cid: _set_cat(c),
+                text_size=0.48,
+                **_click_kw(lambda c=cid: _set_cat(c)),
             )
 
-        # 연금대 탭 선택 시 crystal_sigil 처럼 station == "alchemy_bench" 인 레시피도 함께 노출
+        # 검색어 입력 + 근처 제작대 전용 토글
+        search_q = getattr(self, "_craft_search_query", "")
+        if not isinstance(search_q, str):
+            search_q = ""
+            self._craft_search_query = ""
+        station_only = _safe_bool(getattr(self, "_craft_station_only", False))
+
+        search_field = InputField(
+            parent=self.modal_root,
+            default_value=search_q,
+            scale=(0.21, 0.034),
+            position=(0.148, 0.236),
+        )
+
+        def _apply_search() -> None:
+            raw_txt = _safe_getattr(search_field, "text", "")
+            self._craft_search_query = raw_txt.strip() if isinstance(raw_txt, str) else ""
+            self._craft_page = 0
+            self.show_inventory(sim)
+
+        def _clear_search() -> None:
+            self._craft_search_query = ""
+            self._craft_page = 0
+            self.show_inventory(sim)
+
+        def _toggle_station_only() -> None:
+            self._craft_station_only = not _safe_bool(getattr(self, "_craft_station_only", False))
+            self._craft_page = 0
+            self.show_inventory(sim)
+
+        Button(parent=self.modal_root, text=tr("btn.craft_search"), scale=(0.070, 0.032), position=(0.295, 0.236), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.48, **_click_kw(_apply_search))
+        Button(parent=self.modal_root, text=tr("btn.craft_search_clear"), scale=(0.076, 0.032), position=(0.372, 0.236), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.48, **_click_kw(_clear_search))
+        Button(
+            parent=self.modal_root,
+            text=tr("btn.craft_station_only_on") if station_only else tr("btn.craft_station_only_off"),
+            scale=(0.230, 0.032),
+            position=(0.535, 0.236),
+            color=ACCENT_CRAFT if station_only else BTN_DEFAULT,
+            text_color=TEXT_PRIMARY,
+            text_size=0.46,
+            **_click_kw(_toggle_station_only),
+        )
+
+        # 카테고리 + 근처 제작대 + 검색어 통합 필터링 (285 레시피 지원)
         if self._craft_category == "all":
             filtered = list(RECIPES)
         elif self._craft_category == "alchemy":
             filtered = [r for r in RECIPES if r.category == "alchemy" or r.station == "alchemy_bench"]
+        elif self._craft_category == "smithy":
+            filtered = [r for r in RECIPES if r.category == "smithy" or r.station == "smithy_anvil"]
+        elif self._craft_category == "loom":
+            filtered = [r for r in RECIPES if r.category == "loom" or r.station == "loom_tannery"]
+        elif self._craft_category == "rune":
+            filtered = [r for r in RECIPES if r.category == "rune" or r.station == "rune_altar"]
         else:
             filtered = [r for r in RECIPES if r.category == self._craft_category]
+
+        if station_only:
+            filtered = [r for r in filtered if r.station is None or r.station in near]
+
+        if search_q:
+            q_low = search_q.lower()
+            filtered = [
+                r
+                for r in filtered
+                if q_low in tr(ITEMS[r.output_item].name_key).lower() or q_low in r.output_item.lower()
+            ]
 
         total_pages = max(1, (len(filtered) + _CRAFT_PER_PAGE - 1) // _CRAFT_PER_PAGE)
         self._craft_page = max(0, min(self._craft_page, total_pages - 1))
@@ -1864,10 +2296,10 @@ class HudController:
         page_recipes = filtered[start : start + _CRAFT_PER_PAGE]
 
         if not page_recipes:
-            Text(parent=self.modal_root, text=tr("label.craft_empty"), position=(0.05, 0.14), scale=0.72, color=TEXT_MUTED)
+            Text(parent=self.modal_root, text=tr("label.craft_empty"), position=(0.05, 0.12), scale=0.72, color=TEXT_MUTED)
 
         for i, rec in enumerate(page_recipes):
-            y = 0.220 - i * 0.062
+            y = 0.175 - i * 0.064
             avail = sim.craft_availability(rec)
             out_name = tr(ITEMS[rec.output_item].name_key)
             ings = ", ".join(
@@ -1879,7 +2311,7 @@ class HudController:
                 parent=self.modal_root,
                 text=f"{out_name}×{rec.output_qty} {st_tag} ({ings})",
                 position=(0.05, y + 0.012),
-                scale=0.48,
+                scale=0.46,
                 color=TEXT_PRIMARY if avail.ok else TEXT_MUTED,
             )
             if not avail.ok:
@@ -1892,7 +2324,7 @@ class HudController:
                     parent=self.modal_root,
                     text=" · ".join(reasons),
                     position=(0.05, y - 0.012),
-                    scale=0.50,
+                    scale=0.48,
                     color=ACCENT_WARNING if avail.missing_station else ACCENT_DANGER,
                 )
 
@@ -1908,7 +2340,7 @@ class HudController:
                 color=BTN_DEFAULT,
                 text_color=TEXT_PRIMARY,
                 text_size=0.50,
-                on_click=_pick_rec,
+                **_click_kw(_pick_rec),
             )
             cbtn = Button(
                 parent=self.modal_root,
@@ -1927,9 +2359,9 @@ class HudController:
             self._craft_page = (self._craft_page + delta) % total_pages
             self.show_inventory(sim)
 
-        Button(parent=self.modal_root, text=tr("btn.prev"), scale=(0.085, 0.036), position=(0.20, -0.175), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.58, on_click=lambda: _turn(-1))
+        Button(parent=self.modal_root, text=tr("btn.prev"), scale=(0.085, 0.036), position=(0.20, -0.175), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.58, **_click_kw(lambda: _turn(-1)))
         Text(parent=self.modal_root, text=tr("label.page_indicator", page=self._craft_page + 1, total=total_pages), position=(0.34, -0.175), origin=(0, 0), scale=0.72, color=TEXT_PRIMARY)
-        Button(parent=self.modal_root, text=tr("btn.next"), scale=(0.085, 0.036), position=(0.48, -0.175), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.58, on_click=lambda: _turn(1))
+        Button(parent=self.modal_root, text=tr("btn.next"), scale=(0.085, 0.036), position=(0.48, -0.175), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.58, **_click_kw(lambda: _turn(1)))
 
         # 툴팁 / 상세 패널 (선택 아이템 → 활성 핫바 → 현재 페이지 첫 레시피 → 첫 인벤토리 슬롯 순)
         info_id = self._selected_info_id
@@ -1950,23 +2382,37 @@ class HudController:
         self._last_sim = sim
         self._reset_modal_flags()
         self._clear_children(self.modal_root)
-        _make_panel(self.modal_root, (1.36, 0.72), (0, 0.02))
+        _make_panel(self.modal_root, (1.36, 0.76), (0, 0.02))
 
         chest = sim.chests.get(sim.active_chest_id or "", [])
         used = sum(1 for slot in chest if slot is not None)
         cap = max(CHEST_SIZE, len(chest))
-        Text(parent=self.modal_root, text=f"{tr('label.storage')} ({used}/{cap})", position=(-0.62, 0.32), scale=1.10, color=BORDER_GOLD)
-        Button(parent=self.modal_root, text="X", scale=(0.055, 0.05), position=(0.63, 0.32), color=ACCENT_DANGER, text_color=TEXT_PRIMARY, **_click_kw(getattr(self, "on_resume", None)))
+        Text(parent=self.modal_root, text=f"{tr('label.storage')} ({used}/{cap})", position=(-0.62, 0.34), scale=1.10, color=BORDER_GOLD)
+        Button(parent=self.modal_root, text="X", scale=(0.055, 0.05), position=(0.63, 0.34), color=ACCENT_DANGER, text_color=TEXT_PRIMARY, **_click_kw(getattr(self, "on_resume", None)))
 
-        # 좌측: 보관함 18슬롯 (6×3)
-        for idx in range(min(CHEST_SIZE, len(chest))):
-            col = idx % 6
-            row = idx // 6
+        # 좌측: 보관함 36슬롯 (18슬롯/페이지, 6×3, 2페이지)
+        chest_len = min(cap, len(chest))
+        chest_pages = max(1, (chest_len + _CHEST_PER_PAGE - 1) // _CHEST_PER_PAGE)
+        cur_c_page = max(0, min(_safe_int_value(getattr(self, "_storage_chest_page", 0)) or 0, chest_pages - 1))
+        self._storage_chest_page = cur_c_page
+        c_start = cur_c_page * _CHEST_PER_PAGE
+        for offset, idx in enumerate(range(c_start, min(chest_len, c_start + _CHEST_PER_PAGE))):
+            col = offset % 6
+            row = offset // 6
             x = -0.58 + col * 0.072
-            y = 0.14 - row * 0.095
+            y = 0.17 - row * 0.095
             st = chest[idx]
             txt, bg = _slot_visual(st)
-            Button(parent=self.modal_root, text=txt, scale=(0.066, 0.082), position=(x, y), color=bg, text_color=TEXT_PRIMARY, text_size=0.58, on_click=lambda i=idx: self.on_chest_click(i))
+            Button(parent=self.modal_root, text=txt, scale=(0.066, 0.082), position=(x, y), color=bg, text_color=TEXT_PRIMARY, text_size=0.58, **_click_kw(lambda i=idx: self.on_chest_click(i)))
+
+        if chest_pages > 1:
+            def _turn_chest(delta: int) -> None:
+                self._storage_chest_page = (cur_c_page + delta) % chest_pages
+                self.show_storage(sim)
+
+            Button(parent=self.modal_root, text=tr("btn.prev"), scale=(0.085, 0.038), position=(-0.53, -0.125), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.52, **_click_kw(lambda: _turn_chest(-1)))
+            Text(parent=self.modal_root, text=tr("label.page_indicator", page=cur_c_page + 1, total=chest_pages), position=(-0.40, -0.125), origin=(0, 0), scale=0.66, color=TEXT_PRIMARY)
+            Button(parent=self.modal_root, text=tr("btn.next"), scale=(0.085, 0.038), position=(-0.27, -0.125), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.52, **_click_kw(lambda: _turn_chest(1)))
 
         def _handle_deposit_all() -> None:
             active_id = sim.active_chest_id
@@ -2002,32 +2448,46 @@ class HudController:
         Button(
             parent=self.modal_root,
             text=tr("btn.deposit_all"),
-            scale=(0.24, 0.056),
-            position=(-0.39, -0.175),
+            scale=(0.24, 0.052),
+            position=(-0.39, -0.205),
             color=ACCENT_CRAFT,
             text_color=TEXT_PRIMARY,
-            text_size=0.70,
-            on_click=_handle_deposit_all,
+            text_size=0.68,
+            **_click_kw(_handle_deposit_all),
         )
 
-        # 우측: 백팩 27슬롯 (9×3) + 핫바 9슬롯 (9×1)
-        Text(parent=self.modal_root, text=tr("label.backpack_label"), position=(-0.01, 0.235), scale=0.76, color=TEXT_MUTED)
-        for idx in range(INVENTORY_SIZE):
-            col = idx % 9
-            row = idx // 9
+        # 우측: 백팩 54슬롯 (27슬롯/페이지, 9×3, 2페이지) + 핫바 9슬롯 (9×1)
+        Text(parent=self.modal_root, text=tr("label.backpack_label"), position=(-0.01, 0.255), scale=0.76, color=TEXT_MUTED)
+        bp_len = len(sim.inventory.backpack)
+        bp_pages = max(1, (bp_len + _BP_PER_PAGE - 1) // _BP_PER_PAGE)
+        cur_sbp_page = max(0, min(_safe_int_value(getattr(self, "_storage_bp_page", 0)) or 0, bp_pages - 1))
+        self._storage_bp_page = cur_sbp_page
+        if bp_pages > 1:
+            def _turn_sbp(delta: int) -> None:
+                self._storage_bp_page = (cur_sbp_page + delta) % bp_pages
+                self.show_storage(sim)
+
+            Button(parent=self.modal_root, text=tr("btn.prev"), scale=(0.072, 0.034), position=(0.35, 0.255), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.50, **_click_kw(lambda: _turn_sbp(-1)))
+            Text(parent=self.modal_root, text=tr("label.page_indicator", page=cur_sbp_page + 1, total=bp_pages), position=(0.445, 0.255), origin=(0, 0), scale=0.62, color=TEXT_PRIMARY)
+            Button(parent=self.modal_root, text=tr("btn.next"), scale=(0.072, 0.034), position=(0.54, 0.255), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.50, **_click_kw(lambda: _turn_sbp(1)))
+
+        bp_start = cur_sbp_page * _BP_PER_PAGE
+        for offset, idx in enumerate(range(bp_start, min(bp_len, bp_start + _BP_PER_PAGE))):
+            col = offset % 9
+            row = offset // 9
             x = 0.02 + col * 0.068
-            y = 0.16 - row * 0.088
+            y = 0.175 - row * 0.088
             st = sim.inventory.backpack[idx]
             txt, bg = _slot_visual(st)
-            Button(parent=self.modal_root, text=txt, scale=(0.062, 0.078), position=(x, y), color=bg, text_color=TEXT_PRIMARY, text_size=0.58, on_click=lambda i=idx: self.on_inv_click("backpack", i))
+            Button(parent=self.modal_root, text=txt, scale=(0.062, 0.078), position=(x, y), color=bg, text_color=TEXT_PRIMARY, text_size=0.58, **_click_kw(lambda i=idx: self.on_inv_click("backpack", i)))
 
-        Text(parent=self.modal_root, text=tr("label.hotbar_storage_hint"), position=(-0.01, -0.09), scale=0.76, color=TEXT_MUTED)
+        Text(parent=self.modal_root, text=tr("label.hotbar_storage_hint"), position=(-0.01, -0.095), scale=0.76, color=TEXT_MUTED)
         for idx in range(HOTBAR_SIZE):
             x = 0.02 + idx * 0.068
-            y = -0.165
+            y = -0.175
             st = sim.inventory.hotbar[idx]
             txt, bg = _slot_visual(st)
-            Button(parent=self.modal_root, text=txt, scale=(0.062, 0.078), position=(x, y), color=bg, text_color=TEXT_PRIMARY, text_size=0.58, on_click=lambda i=idx: self.on_inv_click("hotbar", i))
+            Button(parent=self.modal_root, text=txt, scale=(0.062, 0.078), position=(x, y), color=bg, text_color=TEXT_PRIMARY, text_size=0.58, **_click_kw(lambda i=idx: self.on_inv_click("hotbar", i)))
 
     def show_waypoint(self, sim: SimulationEngine) -> None:
         self._last_sim = sim
@@ -2201,8 +2661,34 @@ class HudController:
             color=BORDER_GOLD if cur_tab == "sell" else BTN_DEFAULT,
             text_color=TEXT_ON_GOLD if cur_tab == "sell" else TEXT_PRIMARY,
             text_size=0.72,
-            on_click=lambda: _switch_tab("sell"),
+            **_click_kw(lambda: _switch_tab("sell")),
         )
+
+        # 카테고리 필터 탭 (전체 / 장비 / 재료 / 소비)
+        cur_shop_cat = getattr(self, "_shop_category", "all")
+        if cur_shop_cat not in _ITEM_FILTER_CATEGORIES:
+            cur_shop_cat = "all"
+            self._shop_category = "all"
+
+        def _switch_shop_cat(cat_id: str) -> None:
+            if getattr(self, "_shop_category", "all") == cat_id:
+                return
+            self._shop_category = cat_id
+            self._shop_page = 0
+            self.show_shop(sim)
+
+        for ci, sc in enumerate(_ITEM_FILTER_CATEGORIES):
+            sel = cur_shop_cat == sc
+            Button(
+                parent=modal_root,
+                text=_filter_btn_label(sc),
+                scale=(0.105, 0.042),
+                position=(0.145 + ci * 0.115, 0.305),
+                color=BORDER_GOLD if sel else BTN_DEFAULT,
+                text_color=TEXT_ON_GOLD if sel else TEXT_PRIMARY,
+                text_size=0.58,
+                **_click_kw(lambda c=sc: _switch_shop_cat(c)),
+            )
 
         inv = _safe_getattr(sim, "inventory", None)
         count_fn = _safe_getattr(inv, "count_item", None)
@@ -2232,7 +2718,7 @@ class HudController:
             catalog: list[tuple[str, object]] = []
             for entry in catalog_iter:
                 iid = _safe_getattr(entry, "item_id", None)
-                if isinstance(iid, str) and iid in ITEMS:
+                if isinstance(iid, str) and iid in ITEMS and _item_matches_filter(iid, cur_shop_cat):
                     catalog.append((iid, entry))
             total_pages = max(1, (len(catalog) + _SHOP_PER_PAGE - 1) // _SHOP_PER_PAGE)
             cur_page = max(0, min(_safe_int_value(getattr(self, "_shop_page", 0)) or 0, total_pages - 1))
@@ -2272,7 +2758,7 @@ class HudController:
                     color=BTN_DEFAULT,
                     text_color=TEXT_PRIMARY,
                     text_size=0.58,
-                    on_click=lambda target_iid=iid: _select_info(target_iid),
+                    **_click_kw(lambda target_iid=iid: _select_info(target_iid)),
                 )
                 can_buy_1 = safe_gold >= price
                 btn_buy_1 = Button(
@@ -2301,7 +2787,7 @@ class HudController:
                 )
                 btn_buy_5.disabled = not can_buy_5
         else:
-            sellables = _collect_sellable_inventory(sim)
+            sellables = [row for row in _collect_sellable_inventory(sim) if _item_matches_filter(row[0], cur_shop_cat)]
             if not sellables:
                 self._shop_page = 0
                 Text(
@@ -2669,6 +3155,197 @@ class HudController:
             **_click_kw(getattr(self, "on_resume", None)),
         )
 
+    def show_skills(self, sim: SimulationEngine) -> None:
+        """15종 액티브 스킬 해금 현황과 4슬롯(R/V/C/X) 로드아웃 장착·해제 모달을 표시한다."""
+        self._last_sim = sim
+        self._reset_modal_flags()
+        self._skills_open = True
+        modal_root = getattr(self, "modal_root", None)
+        if modal_root is None:
+            return
+        self._clear_children(modal_root)
+        _make_panel(modal_root, (1.18, 0.80), (0, 0.02), border=ACCENT_INFO)
+        Text(parent=modal_root, text=tr("label.skills_title"), position=(-0.54, 0.375), scale=1.10, color=BORDER_GOLD)
+        Button(
+            parent=modal_root,
+            text="X",
+            scale=(0.055, 0.048),
+            position=(0.54, 0.375),
+            color=ACCENT_DANGER,
+            text_color=TEXT_PRIMARY,
+            **_click_kw(getattr(self, "on_resume", None)),
+        )
+
+        p = _safe_getattr(sim, "player", None)
+        raw_unlocked = _safe_getattr(p, "unlocked_skills", None)
+        if isinstance(raw_unlocked, (set, frozenset, list, tuple)):
+            unlocked_set = {s for s in raw_unlocked if isinstance(s, str) and s in SKILLS}
+        else:
+            unlocked_set = set(DEFAULT_UNLOCKED_SKILLS)
+
+        raw_eq = _safe_getattr(p, "equipped_skills", None)
+        if isinstance(raw_eq, (list, tuple)):
+            equipped_list = [
+                (raw_eq[i] if i < len(raw_eq) and isinstance(raw_eq[i], str) and raw_eq[i] in SKILLS else "")
+                for i in range(4)
+            ]
+        else:
+            equipped_list = [
+                (DEFAULT_EQUIPPED_SKILLS[i] if i < len(DEFAULT_EQUIPPED_SKILLS) else "")
+                for i in range(4)
+            ]
+
+        sel_slot = _safe_int_value(getattr(self, "_skills_selected_slot", 0), lo=0, hi=3)
+        if sel_slot is None:
+            sel_slot = 0
+        self._skills_selected_slot = sel_slot
+
+        Text(
+            parent=modal_root,
+            text=tr("label.skills_equipped_hdr", slot=_SKILL_HOTKEYS[sel_slot]),
+            position=(-0.54, 0.322),
+            scale=0.68,
+            color=ACCENT_INFO,
+        )
+
+        def _select_slot(idx: int) -> None:
+            self._skills_selected_slot = idx
+            self.show_skills(sim)
+
+        def _do_unequip(idx: int) -> None:
+            cb = getattr(self, "on_unequip_skill", None)
+            if callable(cb):
+                cb(idx)
+            else:
+                un_fn = _safe_getattr(sim, "unequip_skill", None)
+                if callable(un_fn):
+                    un_fn(idx)
+                self.show_skills(sim)
+
+        def _do_equip(sid: str) -> None:
+            cb = getattr(self, "on_equip_skill", None)
+            if callable(cb):
+                cb(sel_slot, sid)
+            else:
+                eq_fn = _safe_getattr(sim, "equip_skill", None)
+                if callable(eq_fn):
+                    eq_fn(sel_slot, sid)
+                self.show_skills(sim)
+
+        # 상단 4개 장착 슬롯 (R / V / C / X)
+        for idx, key_lbl in enumerate(_SKILL_HOTKEYS):
+            sx = -0.39 + idx * 0.26
+            cur_sid = equipped_list[idx]
+            sdef = SKILLS.get(cur_sid) if cur_sid else None
+            is_sel = idx == sel_slot
+            slot_txt = (
+                f"[{key_lbl}] {_short_name(tr(sdef.name_key), 6)}"
+                if sdef is not None
+                else tr("label.skill_slot_empty", hotkey=key_lbl)
+            )
+            Button(
+                parent=modal_root,
+                text=slot_txt,
+                scale=(0.24, 0.044),
+                position=(sx, 0.268),
+                color=BORDER_GOLD if is_sel else (SKILL_READY_BG if sdef is not None else SLOT_BG),
+                text_color=TEXT_ON_GOLD if is_sel else (TEXT_PRIMARY if sdef is not None else TEXT_MUTED),
+                text_size=0.52,
+                **_click_kw(lambda i=idx: _select_slot(i)),
+            )
+            has_skill = sdef is not None
+            ubtn = Button(
+                parent=modal_root,
+                text=tr("btn.skill_unequip"),
+                scale=(0.11, 0.032),
+                position=(sx, 0.222),
+                color=ACCENT_DANGER if has_skill else BTN_DISABLED,
+                text_color=TEXT_PRIMARY if has_skill else TEXT_DISABLED,
+                text_size=0.48,
+                disabled=not has_skill,
+                **_click_kw((lambda i=idx: _do_unequip(i)) if has_skill else None),
+            )
+            ubtn.disabled = not has_skill
+
+        all_skills = list(SKILLS.values())
+        Text(
+            parent=modal_root,
+            text=tr("label.skills_list_hdr", unlocked=len(unlocked_set), total=len(all_skills)),
+            position=(-0.54, 0.172),
+            scale=0.70,
+            color=TEXT_PRIMARY,
+        )
+
+        total_pages = max(1, (len(all_skills) + _SKILLS_PER_PAGE - 1) // _SKILLS_PER_PAGE)
+        cur_page = max(0, min(_safe_int_value(getattr(self, "_skills_page", 0)) or 0, total_pages - 1))
+        self._skills_page = cur_page
+        start = cur_page * _SKILLS_PER_PAGE
+        page_skills = all_skills[start : start + _SKILLS_PER_PAGE]
+
+        for offset, sdef in enumerate(page_skills):
+            y = 0.118 - offset * 0.064
+            sid = sdef.skill_id
+            is_unlocked = sid in unlocked_set
+            is_equipped = sid in equipped_list
+            if is_equipped:
+                tag = tr("label.skill_equipped_tag")
+                row_col = BORDER_GOLD
+            elif is_unlocked:
+                tag = tr("label.skill_unlocked_tag")
+                row_col = TEXT_PRIMARY
+            else:
+                tag = tr("label.skill_locked")
+                row_col = TEXT_MUTED
+
+            cost_str = tr("label.skill_cost", cost=int(sdef.stamina_cost))
+            unlock_req = ""
+            if not is_unlocked:
+                ulv = getattr(sdef, "unlock_level", 1)
+                if isinstance(ulv, int) and ulv > 1:
+                    unlock_req = f" · {tr('label.skill_unlock_lv', lv=ulv)}"
+                else:
+                    unlock_req = f" · {tr('label.skill_unlock_tome')}"
+            row_txt = f"{tag} {tr(sdef.name_key)} · {cost_str} · {sdef.cooldown:.0f}s{unlock_req}"
+            Text(
+                parent=modal_root,
+                text=row_txt,
+                position=(-0.54, y + 0.008),
+                scale=0.58,
+                color=row_col,
+            )
+            ebtn = Button(
+                parent=modal_root,
+                text=tr("btn.skill_equip"),
+                scale=(0.135, 0.044),
+                position=(0.46, y),
+                color=ACCENT_CRAFT if is_unlocked else BTN_DISABLED,
+                text_color=TEXT_PRIMARY if is_unlocked else TEXT_DISABLED,
+                text_size=0.54,
+                disabled=not is_unlocked,
+                **_click_kw((lambda target_sid=sid: _do_equip(target_sid)) if is_unlocked else None),
+            )
+            ebtn.disabled = not is_unlocked
+
+        if total_pages > 1:
+            def _turn_sk(delta: int) -> None:
+                self._skills_page = (cur_page + delta) % total_pages
+                self.show_skills(sim)
+
+            Button(parent=modal_root, text=tr("btn.prev"), scale=(0.10, 0.042), position=(-0.22, -0.305), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.56, **_click_kw(lambda: _turn_sk(-1)))
+            Text(parent=modal_root, text=tr("label.page_indicator", page=cur_page + 1, total=total_pages), position=(-0.08, -0.305), origin=(0, 0), scale=0.74, color=TEXT_PRIMARY)
+            Button(parent=modal_root, text=tr("btn.next"), scale=(0.10, 0.042), position=(0.06, -0.305), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.56, **_click_kw(lambda: _turn_sk(1)))
+
+        Button(
+            parent=modal_root,
+            text=tr("btn.close"),
+            scale=(0.18, 0.044),
+            position=(0.44, -0.305),
+            color=BTN_DEFAULT,
+            text_color=TEXT_PRIMARY,
+            text_size=0.60,
+            **_click_kw(getattr(self, "on_resume", None)),
+        )
+
     def update_hud(self, sim: SimulationEngine, dt: float, *, cam_yaw: float | None = None) -> None:
         self._last_sim = sim
         dt_f = _safe_nonneg_finite(dt, 0.0)
@@ -2832,6 +3509,47 @@ class HudController:
             _set_enabled_if_changed(self._buff_spd_txt, False)
             _set_bg_text(self._buff_spd_txt, "")
 
+        # 활성 상태이상 인디케이터 바 (출혈/화상/냉기/빙결/중독/기절/보호막/가속/방어파괴, 엄격 dirty-check)
+        st_bar = _safe_getattr(self, "_status_effect_txt", None)
+        if st_bar is not None:
+            raw_effects = _safe_getattr(p, "status_effects", None)
+            effect_tokens: list[str] = []
+            has_neg = False
+            if isinstance(raw_effects, dict):
+                for sid_k, eff in raw_effects.items():
+                    if not isinstance(sid_k, str) or eff is None:
+                        continue
+                    if isinstance(eff, dict):
+                        raw_rem = eff.get("remaining", 0.0)
+                        raw_pwr = eff.get("power", 0.0)
+                        raw_stk = eff.get("stacks", 1)
+                    else:
+                        raw_rem = _safe_getattr(eff, "remaining", 0.0)
+                        raw_pwr = _safe_getattr(eff, "power", 0.0)
+                        raw_stk = _safe_getattr(eff, "stacks", 1)
+                    rem = _safe_nonneg_finite(raw_rem, 0.0)
+                    if rem <= 0.0:
+                        continue
+                    lbl = _status_label(sid_k)
+                    if sid_k == "shield":
+                        pwr = int(round(_safe_nonneg_finite(raw_pwr, 0.0)))
+                        effect_tokens.append(f"{lbl} {pwr}({math.ceil(rem)}s)")
+                    else:
+                        if sid_k != "haste":
+                            has_neg = True
+                        stacks = _safe_int_value(raw_stk, lo=1, hi=99) or 1
+                        if stacks > 1:
+                            effect_tokens.append(f"{lbl}×{stacks}({math.ceil(rem)}s)")
+                        else:
+                            effect_tokens.append(f"{lbl}({math.ceil(rem)}s)")
+            if effect_tokens:
+                _set_enabled_if_changed(st_bar, True)
+                _set_bg_text(st_bar, " · ".join(effect_tokens))
+                _set_color_if_changed(st_bar, ACCENT_WARNING if has_neg else STAMINA_BAR)
+            else:
+                _set_enabled_if_changed(st_bar, False)
+                _set_bg_text(st_bar, "")
+
         # 채굴 진행 게이지
         mining_needed = _safe_finite_float(_safe_getattr(p, "mining_needed", 0.0), 0.0)
         mining_progress = _safe_nonneg_finite(_safe_getattr(p, "mining_progress", 0.0), 0.0)
@@ -2841,7 +3559,7 @@ class HudController:
         else:
             _set_enabled_if_changed(self._mine_root, False)
 
-        # 상단 중앙 보스 HP 바 (SimulationEngine 단일 쿼리 사용)
+        # 상단 중앙 보스 HP 바 (메인보스·중간보스·레어보스 티어 배지 + 호위 수)
         boss_eid = _safe_getattr(active_boss, "enemy_id", None)
         bdef = ENEMIES.get(boss_eid) if isinstance(boss_eid, str) else None
         if active_boss is not None and bdef is not None:
@@ -2850,10 +3568,31 @@ class HudController:
             boss_max_hp = raw_boss_max if raw_boss_max > 0.0 else 1.0
             raw_bphase = _safe_int_value(_safe_getattr(active_boss, "boss_phase", 1))
             boss_phase = max(1, min(99, raw_bphase)) if raw_bphase is not None else 1
+            boss_tier = str(_safe_getattr(bdef, "tier", "main_boss"))
+            if boss_tier == "rare_boss":
+                tier_badge = tr("label.boss_tier_rare")
+                bar_col = BOSS_BAR_P2 if boss_phase >= 2 else BOSS_BAR_RARE
+            elif boss_tier == "mid_boss":
+                tier_badge = tr("label.boss_tier_mid")
+                bar_col = BOSS_BAR_P2 if boss_phase >= 2 else BOSS_BAR_MID
+            else:
+                tier_badge = tr("label.boss_tier_main")
+                bar_col = BOSS_BAR_P2 if boss_phase >= 2 else BOSS_BAR_P1
+            boss_ent_id = _safe_getattr(active_boss, "entity_id", None)
+            escort_cnt = 0
+            all_mobs = _safe_getattr(sim, "monsters", None)
+            if isinstance(boss_ent_id, str) and boss_ent_id and isinstance(all_mobs, (list, tuple, set, frozenset)):
+                for m in all_mobs:
+                    if _safe_getattr(m, "escort_leader_id", None) == boss_ent_id and _safe_nonneg_finite(_safe_getattr(m, "hp", 0.0), 0.0) > 0.0:
+                        escort_cnt += 1
+            escort_suffix = f" · {tr('label.boss_escort_count', count=escort_cnt)}" if escort_cnt > 0 else ""
             _set_enabled_if_changed(self._boss_root, True)
-            _set_text_if_changed(self._boss_name_txt, f"{tr(bdef.name_key)} [P{boss_phase}]  {int(boss_hp)}/{int(boss_max_hp)}")
-            _set_scale_x_if_changed(self._boss_hp_fill, 0.52 * max(0.0, min(1.0, boss_hp / max(1.0, boss_max_hp))))
-            _set_color_if_changed(self._boss_hp_fill, BOSS_BAR_P2 if boss_phase >= 2 else BOSS_BAR_P1)
+            _set_text_if_changed(
+                self._boss_name_txt,
+                f"{tier_badge} {tr(bdef.name_key)} [P{boss_phase}]{escort_suffix}  {int(boss_hp)}/{int(boss_max_hp)}",
+            )
+            _set_scale_x_if_changed(self._boss_hp_fill, 0.56 * max(0.0, min(1.0, boss_hp / max(1.0, boss_max_hp))))
+            _set_color_if_changed(self._boss_hp_fill, bar_col)
         else:
             _set_enabled_if_changed(self._boss_root, False)
 
@@ -2995,11 +3734,25 @@ class HudController:
         _set_text_if_changed(self._build_badge, tr("label.build_on") if build_mode else tr("label.build_off"))
         _set_color_if_changed(self._build_badge, BORDER_GOLD if build_mode else TEXT_MUTED)
 
-        # 스킬 쿨타임 및 스태미나 소모 상태 표시
+        # 스킬 4슬롯 (R/V/C/X) 동적 로드아웃 · 쿨타임 · 스태미나 소모 상태 표시 (엄격 dirty-check)
         skill_cds = _safe_getattr(p, "skill_cooldowns", None)
-        for sid, key_lbl, btn in self._skill_btns:
-            sdef = SKILLS[sid]
-            cd = _safe_nonneg_finite(skill_cds.get(sid, 0.0), 0.0) if isinstance(skill_cds, dict) else 0.0
+        raw_eq_skills = _safe_getattr(p, "equipped_skills", None)
+        if not isinstance(getattr(self, "_skill_slot_ids", None), list) or len(self._skill_slot_ids) < len(self._skill_btns):
+            self._skill_slot_ids = [sid for sid, _, _ in self._skill_btns]
+        for slot_idx, (default_sid, key_lbl, btn) in enumerate(self._skill_btns):
+            if isinstance(raw_eq_skills, (list, tuple)) and slot_idx < len(raw_eq_skills):
+                cand = raw_eq_skills[slot_idx]
+                cur_sid = cand if isinstance(cand, str) and cand in SKILLS else ""
+            else:
+                cur_sid = default_sid if default_sid in SKILLS else ""
+            self._skill_slot_ids[slot_idx] = cur_sid
+            sdef = SKILLS.get(cur_sid) if cur_sid else None
+            if sdef is None:
+                _set_color_if_changed(btn, SKILL_CD_BG)
+                _set_text_color_if_changed(btn, TEXT_DISABLED)
+                _set_text_if_changed(btn, tr("label.skill_slot_empty", hotkey=key_lbl))
+                continue
+            cd = _safe_nonneg_finite(skill_cds.get(cur_sid, 0.0), 0.0) if isinstance(skill_cds, dict) else 0.0
             low_stamina = cur_st < sdef.stamina_cost
             ready = cd <= 0.0 and not low_stamina
             _set_color_if_changed(btn, SKILL_READY_BG if ready else SKILL_CD_BG)
@@ -3338,7 +4091,7 @@ class HudController:
                 st_z = _safe_getattr(st, "z", None)
                 if isinstance(sid, str) and sid.startswith("loot_"):
                     _plot(st_x, st_z, MINIMAP_RUIN_LOOT_RGBA, 2)
-                elif stype == "chest":
+                elif stype in ("chest", "large_chest"):
                     _plot(st_x, st_z, MINIMAP_CHEST_RGBA, 1)
                 elif stype == "campfire":
                     _plot(st_x, st_z, MINIMAP_CAMPFIRE_RGBA, 2)
@@ -3348,6 +4101,42 @@ class HudController:
                     _plot(st_x, st_z, MINIMAP_STATION_RGBA, 2)
                 elif isinstance(stype, str) and stype.endswith("_pedestal"):
                     _plot(st_x, st_z, MINIMAP_PEDESTAL_RGBA, 2)
+
+        # 미처치 정예/중간보스 캠프 마커 (주황색 핍)
+        raw_camps = _safe_getattr(sim, "elite_camps", None)
+        if isinstance(raw_camps, dict):
+            for camp in raw_camps.values():
+                if camp is None:
+                    continue
+                if isinstance(camp, dict):
+                    if _safe_bool(camp.get("defeated"), False):
+                        continue
+                    if camp.get("respawn_ready") is False:
+                        continue
+                    c_pos = camp.get("home_pos")
+                    cx_v: object = None
+                    cz_v: object = None
+                    if isinstance(c_pos, (list, tuple)) and len(c_pos) >= 3:
+                        cx_v, cz_v = c_pos[0], c_pos[2]
+                    elif c_pos is not None:
+                        cx_v = _safe_getattr(c_pos, "x", None)
+                        cz_v = _safe_getattr(c_pos, "z", None)
+                    else:
+                        cx_v, cz_v = camp.get("x"), camp.get("z")
+                    if cx_v is not None and cz_v is not None:
+                        _plot(cx_v, cz_v, MINIMAP_ELITE_CAMP_RGBA, 2)
+                else:
+                    if _safe_bool(_safe_getattr(camp, "defeated", False)):
+                        continue
+                    if _safe_getattr(camp, "respawn_ready", True) is False:
+                        continue
+                    c_pos = _safe_getattr(camp, "home_pos", None)
+                    if isinstance(c_pos, (list, tuple)) and len(c_pos) >= 3:
+                        _plot(c_pos[0], c_pos[2], MINIMAP_ELITE_CAMP_RGBA, 2)
+                    elif c_pos is not None:
+                        _plot(_safe_getattr(c_pos, "x", None), _safe_getattr(c_pos, "z", None), MINIMAP_ELITE_CAMP_RGBA, 2)
+                    else:
+                        _plot(_safe_getattr(camp, "x", None), _safe_getattr(camp, "z", None), MINIMAP_ELITE_CAMP_RGBA, 2)
 
         # 탑승물 & 활성 부활 앵커 (모닥불과 구분되는 밝은 연두색)
         vehicles = _safe_getattr(sim, "vehicles", None)
@@ -3360,13 +4149,15 @@ class HudController:
         if anchor is not None:
             _plot(_safe_getattr(anchor, "x", None), _safe_getattr(anchor, "z", None), MINIMAP_ANCHOR_RGBA, 2)
 
-        # 묘비, 몬스터, 보스
+        # 묘비, 몬스터, 중간보스(주황), 레어보스(황금/보라 펄스), 메인보스
         gravestones = _safe_getattr(sim, "gravestones", None)
         if isinstance(gravestones, (list, tuple)):
             for g in gravestones:
                 gpos = _safe_getattr(g, "pos", None)
                 if gpos is not None:
                     _plot(_safe_getattr(gpos, "x", None), _safe_getattr(gpos, "z", None), MINIMAP_GRAVESTONE_RGBA, 2)
+        rare_pulse_on = int(_safe_nonneg_finite(_safe_getattr(sim, "play_seconds", 0.0), 0.0) * 2.0) % 2 == 0
+        rare_rgba = MINIMAP_RARE_BOSS_RGBA if rare_pulse_on else MINIMAP_RARE_BOSS_ALT_RGBA
         monsters = _safe_getattr(sim, "monsters", None)
         if isinstance(monsters, (list, tuple, set, frozenset)):
             for mob in monsters:
@@ -3379,7 +4170,12 @@ class HudController:
                     continue
                 mx_v = _safe_getattr(mpos, "x", None)
                 mz_v = _safe_getattr(mpos, "z", None)
-                if edef.is_boss:
+                mtier = str(_safe_getattr(edef, "tier", "regular"))
+                if mtier == "rare_boss":
+                    _plot(mx_v, mz_v, rare_rgba, 2)
+                elif mtier == "mid_boss":
+                    _plot(mx_v, mz_v, MINIMAP_ELITE_CAMP_RGBA, 2)
+                elif edef.is_boss:
                     _plot(mx_v, mz_v, MINIMAP_BOSS_RGBA, 2)
                 else:
                     _plot(mx_v, mz_v, MINIMAP_ENEMY_RGBA, 1)

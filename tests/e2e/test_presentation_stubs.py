@@ -534,7 +534,7 @@ def test_atlas_direct_unstubbed_256_rgba_and_cache(tmp_path: Path) -> None:
     with Image.open(out) as img:
         assert img.format == "PNG"
         assert img.mode == "RGBA"
-        assert img.size == (256, 256)
+        assert img.size == (512, 512)
     mtime1 = out.stat().st_mtime_ns
     out2 = atlas.ensure_voxel_atlas(target)
     assert out2 == out
@@ -547,7 +547,7 @@ def test_atlas_direct_unstubbed_256_rgba_and_cache(tmp_path: Path) -> None:
     with Image.open(out3) as img:
         assert img.format == "PNG"
         assert img.mode == "RGBA"
-        assert img.size == (256, 256)
+        assert img.size == (512, 512)
 
 
 # ---------------- 6. sys.modules 및 부모 패키지 속성 누수 가드 ----------------

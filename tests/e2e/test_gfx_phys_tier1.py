@@ -2121,9 +2121,9 @@ def test_gp_t1_a5_atlas_v3_resolution_tile_craft_and_helper_images(tmp_path: Pat
     """atlas v3가 256x256 RGBA 16타일 고품질 픽셀과 순수 PIL 그림자/비네트 이미지를 생성한다."""
     from voxel_frontier.render.atlas import build_radial_shadow_image, build_vignette_image
 
-    assert atlas.ATLAS_VERSION == 3
+    assert atlas.ATLAS_VERSION == 4
     assert atlas.TILE_PX == 32
-    assert atlas.GRID == 4
+    assert atlas.GRID == 8
     assert atlas.UPSCALE == 2
 
     out_path = tmp_path / "voxel_atlas.png"
@@ -2133,18 +2133,18 @@ def test_gp_t1_a5_atlas_v3_resolution_tile_craft_and_helper_images(tmp_path: Pat
     with Image.open(out_path) as img:
         assert img.format == "PNG"
         assert img.mode == "RGBA"
-        assert img.size == (256, 256)
-        assert img.info.get(atlas.ATLAS_VERSION_KEY) == "3"
+        assert img.size == (512, 512)
+        assert img.info.get(atlas.ATLAS_VERSION_KEY) == "4"
 
         tile_digests: set[bytes] = set()
-        for gy in range(4):
-            for gx in range(4):
+        for gy in range(8):
+            for gx in range(8):
                 crop = img.crop((gx * 64, gy * 64, (gx + 1) * 64, (gy + 1) * 64))
                 pixels = list(crop.get_flattened_data() if hasattr(crop, "get_flattened_data") else crop.getdata())
                 distinct_rgb = {p[:3] for p in pixels}
                 assert len(distinct_rgb) >= 6, f"타일 ({gx},{gy}) 디테일 부족: {len(distinct_rgb)}색"
                 tile_digests.add(crop.tobytes())
-        assert len(tile_digests) == 16
+        assert len(tile_digests) == 64
 
     shadow_img = build_radial_shadow_image(64)
     assert isinstance(shadow_img, Image.Image)

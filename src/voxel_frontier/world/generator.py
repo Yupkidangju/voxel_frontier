@@ -14,6 +14,22 @@ from voxel_frontier.core.types import BiomeId, BlockId, CHUNK_SIZE, SEA_LEVEL, W
 if TYPE_CHECKING:
     from voxel_frontier.world.settlements import SettlementPlan
 
+# 스폰 보호 구역(settlements.py SPAWN_SANCTUARY_* 와 동일 경계, 신규 약초/수종 침범 차단)
+_SPAWN_SANCTUARY_MIN_X = -12
+_SPAWN_SANCTUARY_MAX_X = 18
+_SPAWN_SANCTUARY_MIN_Z = -5
+_SPAWN_SANCTUARY_MAX_Z = 17
+
+_HERB_GROUND_BLOCKS: frozenset[int] = frozenset(
+    (
+        int(BlockId.GRASS),
+        int(BlockId.SNOW),
+        int(BlockId.STONE),
+        int(BlockId.SLATE_STONE),
+        int(BlockId.CRYSTAL_BLOCK),
+    )
+)
+
 
 class WorldGenerator:
     """동일한 seed 와 청크 좌표에 대해 항상 동일한 지형을 생성한다."""
@@ -246,8 +262,47 @@ class WorldGenerator:
             return BlockId.COPPER_ORE
         if y <= 26 and 0.922 < r <= 0.950:
             return BlockId.COAL_ORE
+
+        # 신규 8종 광석: 기존 광맥 판정(seed+777) 폴백(r <= 0.922) 내부에서만 별도 솔트(seed+787)로 바이옴·심도별 계층 분포
+        r2 = hash3f(wx, y, wz, self.seed + 787)
         if biome == BiomeId.ANCIENT_CRYSTAL:
+            if y <= 10 and r2 > 0.978:
+                return BlockId.AETHER_ORE
+            if y <= 20 and 0.952 < r2 <= 0.978:
+                return BlockId.RUNE_STONE_ORE
+            if y <= 12 and 0.924 < r2 <= 0.952:
+                return BlockId.ANCIENT_GOLD_ORE
+            if y <= 8 and 0.900 < r2 <= 0.924:
+                return BlockId.OBSIDIAN_ORE
             return BlockId.SLATE_STONE
+
+        if biome == BiomeId.ROCK_SNOW_MOUNTAIN:
+            if y <= 26 and r2 > 0.972:
+                return BlockId.FROST_IRON_ORE
+            if 6 <= y <= 18 and 0.946 < r2 <= 0.972:
+                return BlockId.SILVER_ORE
+            if y <= 12 and 0.924 < r2 <= 0.946:
+                return BlockId.ANCIENT_GOLD_ORE
+            if y <= 10 and 0.900 < r2 <= 0.924:
+                return BlockId.OBSIDIAN_ORE
+            return BlockId.STONE
+
+        if biome == BiomeId.FOREST:
+            if 8 <= y <= 22 and r2 > 0.970:
+                return BlockId.TIN_ORE
+            if 6 <= y <= 18 and 0.946 < r2 <= 0.970:
+                return BlockId.SILVER_ORE
+            if 4 <= y <= 16 and 0.924 < r2 <= 0.946:
+                return BlockId.AMBER_ORE
+            if y <= 8 and 0.900 < r2 <= 0.924:
+                return BlockId.OBSIDIAN_ORE
+            return BlockId.STONE
+
+        # 들판·강변 (MEADOW_RIVER)
+        if 8 <= y <= 22 and r2 > 0.970:
+            return BlockId.TIN_ORE
+        if y <= 8 and 0.900 < r2 <= 0.924:
+            return BlockId.OBSIDIAN_ORE
         return BlockId.STONE
 
     def _populate_features(
@@ -280,11 +335,20 @@ class WorldGenerator:
 
                 roll = hash2f(wx, wz, self.seed + 991)
                 in_tree_margin = 2 <= lx <= CHUNK_SIZE - 3 and 2 <= lz <= CHUNK_SIZE - 3
+                in_sanctuary = (
+                    _SPAWN_SANCTUARY_MIN_X <= wx <= _SPAWN_SANCTUARY_MAX_X
+                    and _SPAWN_SANCTUARY_MIN_Z <= wz <= _SPAWN_SANCTUARY_MAX_Z
+                )
 
                 if biome == BiomeId.FOREST and in_tree_margin and roll > 0.925:
-                    self._place_tree(set_local, lx, h + 1, lz, wx, wz, tall=True)
+                    log_bid = (
+                        BlockId.PINE_LOG
+                        if (not in_sanctuary and hash2f(wx, wz, self.seed + 1301) > 0.45)
+                        else BlockId.WOOD_LOG
+                    )
+                    self._place_tree(set_local, lx, h + 1, lz, wx, wz, tall=True, log_block=log_bid)
                 elif biome == BiomeId.MEADOW_RIVER and in_tree_margin and roll > 0.972:
-                    self._place_tree(set_local, lx, h + 1, lz, wx, wz, tall=False)
+                    self._place_tree(set_local, lx, h + 1, lz, wx, wz, tall=False, log_block=BlockId.WOOD_LOG)
                 elif biome == BiomeId.MEADOW_RIVER and 0.04 < roll < 0.085:
                     set_local(lx, h + 1, lz, BlockId.FLOWER_PATCH)
                 elif biome in (BiomeId.MEADOW_RIVER, BiomeId.FOREST) and 0.0 < roll <= 0.022:
@@ -293,18 +357,76 @@ class WorldGenerator:
                     # 지표 노출 석탄/구리/철 광맥
                     ore = BlockId.IRON_ORE if h >= 26 else (BlockId.COPPER_ORE if roll > 0.982 else BlockId.COAL_ORE)
                     set_local(lx, h, lz, ore, overwrite=True)
+                elif (
+                    biome == BiomeId.ROCK_SNOW_MOUNTAIN
+                    and not in_sanctuary
+                    and in_tree_margin
+                    and 18 <= h <= 35
+                    and 0.935 < roll <= 0.965
+                ):
+                    self._place_tree(set_local, lx, h + 1, lz, wx, wz, tall=False, log_block=BlockId.FROST_LOG)
                 elif biome == BiomeId.ANCIENT_CRYSTAL and in_tree_margin and roll > 0.958:
                     spire_h = 3 + int(hash2f(wx, wz, self.seed + 1234) * 4)
                     for dy in range(spire_h):
                         bid = BlockId.CRYSTAL_BLOCK if dy >= 1 else BlockId.CRYSTAL_ORE
                         set_local(lx, h + 1 + dy, lz, bid)
+                elif (
+                    biome == BiomeId.ANCIENT_CRYSTAL
+                    and not in_sanctuary
+                    and in_tree_margin
+                    and 0.932 < roll <= 0.958
+                ):
+                    self._place_tree(set_local, lx, h + 1, lz, wx, wz, tall=False, log_block=BlockId.CRYSTAL_LOG)
+                elif not in_sanctuary and 0.100 < roll <= 0.165:
+                    # 바이옴별 채집 약초(32..39): 스폰 보호 구역·no_foliage 외부의 건조 지반 위 AIR 셀에만 배치
+                    ground_bid = blocks[(h * CHUNK_SIZE + lz) * CHUNK_SIZE + lx]
+                    if ground_bid in _HERB_GROUND_BLOCKS:
+                        herb_bid = self._pick_biome_herb(biome, roll)
+                        if herb_bid is not None:
+                            set_local(lx, h + 1, lz, herb_bid, overwrite=False)
+
+    @staticmethod
+    def _pick_biome_herb(biome: BiomeId, roll: float) -> BlockId | None:
+        if biome == BiomeId.MEADOW_RIVER:
+            if roll <= 0.138:
+                return BlockId.HERB_SUNLEAF
+            if roll <= 0.156:
+                return BlockId.HERB_STARFLOWER
+            return None
+        if biome == BiomeId.FOREST:
+            if roll <= 0.132:
+                return BlockId.HERB_BRIAR
+            if roll <= 0.160:
+                return BlockId.HERB_MOONSHROOM
+            return None
+        if biome == BiomeId.ROCK_SNOW_MOUNTAIN:
+            if roll <= 0.132:
+                return BlockId.HERB_FROSTMINT
+            if roll <= 0.160:
+                return BlockId.HERB_SULFURMOSS
+            return None
+        if biome == BiomeId.ANCIENT_CRYSTAL:
+            if roll <= 0.125:
+                return BlockId.HERB_CRYSTALLOTUS
+            if roll <= 0.145:
+                return BlockId.HERB_STARFLOWER
+            return BlockId.HERB_BLOODTHORN
+        return None
 
     def _place_tree(
-        self, set_local, lx: int, y0: int, lz: int, wx: int, wz: int, tall: bool
+        self,
+        set_local,
+        lx: int,
+        y0: int,
+        lz: int,
+        wx: int,
+        wz: int,
+        tall: bool,
+        log_block: BlockId = BlockId.WOOD_LOG,
     ) -> None:
         trunk_h = (5 if tall else 4) + int(hash2f(wx, wz, self.seed + 443) * 2)
         for dy in range(trunk_h):
-            set_local(lx, y0 + dy, lz, BlockId.WOOD_LOG, overwrite=True)
+            set_local(lx, y0 + dy, lz, log_block, overwrite=True)
 
         top_y = y0 + trunk_h - 1
         for dy in (-1, 0, 1, 2):

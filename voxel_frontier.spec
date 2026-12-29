@@ -23,6 +23,7 @@ CONSOLE_MODE = os.environ.get("VF_BUILD_CONSOLE", "0") == "1"
 
 datas = [
     (str(SRC_DIR / "voxel_frontier" / "data" / "i18n"), "voxel_frontier/data/i18n"),
+    (str(SRC_DIR / "voxel_frontier" / "data" / "models"), "voxel_frontier/data/models"),
 ]
 binaries = []
 hiddenimports = [

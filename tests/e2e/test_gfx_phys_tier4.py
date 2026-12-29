@@ -153,7 +153,7 @@ def test_gp_t4_scenario_kinetic_traversal_water_combat_boss_and_save_roundtrip(
     store = SaveStore(tmp_path / "saves")
     meta = store.create_world("시나리오1", seed=DEFAULT_SEED)
     snap = sim.export_snapshot()
-    assert CURRENT_SCHEMA_VERSION == 3
+    assert CURRENT_SCHEMA_VERSION == 4
     assert "impulse_x" not in snap.player and "swim_submersion" not in snap.player
     assert store.save_world(meta, snap).ok is True
 
@@ -480,8 +480,8 @@ def test_gp_t4_scenario_headless_self_check_atlas_v3_audio_29_and_clean_logs(
     atlas_file = sc_home / ".cache" / "voxel_atlas.png"
     assert atlas_file.exists(), ".cache/voxel_atlas.png 미생성"
     with Image.open(atlas_file) as img:
-        assert img.format == "PNG" and img.mode == "RGBA" and img.size == (256, 256)
-        assert img.info.get(atlas.ATLAS_VERSION_KEY) == "3"
+        assert img.format == "PNG" and img.mode == "RGBA" and img.size == (512, 512)
+        assert img.info.get(atlas.ATLAS_VERSION_KEY) == "4"
 
     audio_dir = sc_home / ".cache" / "audio"
     wavs = sorted(audio_dir.glob("*.wav"))

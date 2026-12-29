@@ -776,9 +776,9 @@ def test_s_t2_econ_catalog_partition_79_items_and_strict_buy_gt_sell() -> None:
     """79 ITEMS = 73 SELL_PRICES + 6 PROTECTED_ITEMS 정확한 분할 및 구매가 > 판매가 > 0을 검증한다."""
     from voxel_frontier.game.economy import PROTECTED_ITEMS, SELL_PRICES, SHOP_BUY_PRICES
 
-    assert len(ITEMS) == 79
+    assert len(ITEMS) == 380
     assert len(SHOP_BUY_PRICES) == 22
-    assert len(SELL_PRICES) == 73
+    assert len(SELL_PRICES) == 374
     assert len(PROTECTED_ITEMS) == 6
     assert set(SELL_PRICES).isdisjoint(PROTECTED_ITEMS)
     assert (set(SELL_PRICES) | set(PROTECTED_ITEMS)) == set(ITEMS)
@@ -789,10 +789,10 @@ def test_s_t2_econ_catalog_partition_79_items_and_strict_buy_gt_sell() -> None:
 
 
 def test_s_t2_econ_zero_crafting_arbitrage_all_57_recipes_and_chains() -> None:
-    """57개 전체 레시피 및 다단계 연쇄 조합에서도 상점 구매->제작->판매 골드 복사 차익이 0이다."""
+    """285개 전체 레시피 및 다단계 연쇄 조합에서도 상점 구매->제작->판매 골드 복사 차익이 0이다."""
     from voxel_frontier.game.economy import SELL_PRICES, SHOP_BUY_PRICES
 
-    assert len(RECIPES) == 57
+    assert len(RECIPES) == 285
 
     # 1. 단일 레시피 직접 검사
     for rec in RECIPES:
@@ -824,10 +824,10 @@ def test_s_t2_econ_zero_crafting_arbitrage_all_57_recipes_and_chains() -> None:
 
 
 def test_s_t2_econ_zero_block_place_and_break_arbitrage_all_21_blocks() -> None:
-    """21개 블록 설치->채굴 루프(crystal_block->crystal_shard*2 등)에서 골드 차익이 0이다."""
+    """40개 블록 설치->채굴 루프(crystal_block->crystal_shard*2 등)에서 골드 차익이 0이다."""
     from voxel_frontier.game.economy import SELL_PRICES, SHOP_BUY_PRICES
 
-    assert len(BLOCKS) == 21
+    assert len(BLOCKS) == 40
     for iid, idef in ITEMS.items():
         if idef.place_block_id is None:
             continue
@@ -1443,8 +1443,8 @@ def test_s_t2_sz14_protected_blocks_unmineable_and_starvation_hp_clamped() -> No
 
 
 def test_s_t2_persist_legacy_v1_v2_v3_snapshot_defaults_gold_0_and_empty_discovered() -> None:
-    """CURRENT_SCHEMA_VERSION == 3이며 gold/discovered_settlements 누락 레거시 스냅샷을 안전 로드한다."""
-    assert CURRENT_SCHEMA_VERSION == 3
+    """CURRENT_SCHEMA_VERSION == 4이며 gold/discovered_settlements 누락 레거시 스냅샷을 안전 로드한다."""
+    assert CURRENT_SCHEMA_VERSION == 4
     for sv in (1, 2, 3):
         snap = WorldSnapshot(player={"hp": 70.0, "level": 2})
         meta = make_meta(schema_version=sv)
@@ -1667,8 +1667,8 @@ def test_s_t2_ko_json_integrity_prefixes_placeholders_collisions_and_no_hardcode
         if sdef.is_station:
             used_keys.add(f"toast.need_{sid}")
             used_keys.add(f"struct.{sid}")
-    catalog_path = PKG_ROOT / "data" / "catalog.py"
-    if extract_catalog_field_refs(exclude_paths={catalog_path}).get(("ItemDef", "desc_key")):
+    catalog_paths = set((PKG_ROOT / "data" / "catalog").glob("*.py"))
+    if extract_catalog_field_refs(exclude_paths=catalog_paths).get(("ItemDef", "desc_key")):
         for idef in ITEMS.values():
             used_keys.add(idef.desc_key)
 
@@ -1713,11 +1713,11 @@ def test_s_t2_ko_json_integrity_prefixes_placeholders_collisions_and_no_hardcode
 
 
 def test_s_t2_locked_baseline_catalog_events_audio_atlas_and_interact_prompt(tmp_path: Path) -> None:
-    """BlockId==21, EventKind==34, synth v3/29, atlas v3/256x256, STRUCTURES==20, MILESTONES==8, InteractPrompt 4필드."""
-    assert len(BlockId) == 21
-    assert len(BLOCKS) == 21
+    """BlockId==40, EventKind==34, synth v3/29, atlas v4/512x512, STRUCTURES==40, MILESTONES==8, InteractPrompt 4필드."""
+    assert len(BlockId) == 40
+    assert len(BLOCKS) == 40
     assert issubclass(EventKind, str) and len(EventKind) == 34
-    assert len(STRUCTURES) == 20
+    assert len(STRUCTURES) == 40
     assert len(MILESTONES) == 8
     assert dataclasses.is_dataclass(InteractPrompt)
     assert InteractPrompt.__dataclass_params__.frozen is True
@@ -1729,10 +1729,10 @@ def test_s_t2_locked_baseline_catalog_events_audio_atlas_and_interact_prompt(tmp
     tracks = synth.ensure_audio_assets(tmp_path / "audio")
     assert len(tracks) == 29
 
-    assert atlas.ATLAS_VERSION == 3
+    assert atlas.ATLAS_VERSION == 4
     ap = atlas.ensure_voxel_atlas(tmp_path / "voxel_atlas.png")
     with Image.open(ap) as img:
-        assert img.size == (256, 256) and img.mode == "RGBA"
+        assert img.size == (512, 512) and img.mode == "RGBA"
 
 
 def test_s_t2_render_hud_import_boundaries_modal_order_and_minimap_apply() -> None:
@@ -1905,7 +1905,7 @@ def test_s_t2_world_snapshot_save_store_roundtrip_gold_and_discovered(tmp_path: 
     loaded = store.load_world(meta.slot_id)
     assert loaded is not None
     loaded_meta, loaded_snap = loaded
-    assert loaded_meta.schema_version == 3
+    assert loaded_meta.schema_version == 4
     assert loaded_snap is not None
 
     sim2 = SimulationEngine(loaded_meta, loaded_snap)

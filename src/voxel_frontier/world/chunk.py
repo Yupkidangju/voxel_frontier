@@ -29,6 +29,15 @@ _CANON_INT_RE = re.compile(r"\A-?(?:0|[1-9][0-9]*)\Z")
 _MAX_CANON_INT_LEN = 300
 _MAX_WORLD_COORD = 10_000_000
 WATER_SURFACE_OFFSET: float = 0.84
+_TERRAIN_SKIP_BLOCKS: frozenset[BlockId] = frozenset(
+    (
+        BlockId.LEAVES,
+        BlockId.WOOD_LOG,
+        BlockId.PINE_LOG,
+        BlockId.FROST_LOG,
+        BlockId.CRYSTAL_LOG,
+    )
+)
 
 
 def _parse_canon_ints(raw: object, expected_count: int) -> tuple[int, ...] | None:
@@ -415,7 +424,7 @@ class WorldMap:
         """
         for y in range(WORLD_HEIGHT - 1, 0, -1):
             bid = self.get_block(x, y, z)
-            if BLOCKS[bid].solid and bid not in (BlockId.LEAVES, BlockId.WOOD_LOG):
+            if BLOCKS[bid].solid and bid not in _TERRAIN_SKIP_BLOCKS:
                 return y + 1
         return 16
 

@@ -135,9 +135,9 @@ def test_surface_material_dataclass_frozen_and_hashable() -> None:
 
 
 def test_locked_schema_and_event_kind_contracts_unchanged() -> None:
-    assert CURRENT_SCHEMA_VERSION == 3
+    assert CURRENT_SCHEMA_VERSION == 4
     assert len(EventKind) == 34
-    assert len(BlockId) == 21
+    assert len(BlockId) == 40
     assert set(BLOCKS.keys()) == set(BlockId)
 
 
@@ -216,7 +216,7 @@ def test_g1_modules_zero_engine_or_numpy_imports() -> None:
     banned = {"ursina", "panda3d", "direct", "numpy"}
     targets = (
         root / "core" / "types.py",
-        root / "data" / "catalog.py",
+        *sorted((root / "data" / "catalog").glob("*.py")),
         root / "world" / "chunk.py",
         root / "world" / "physics.py",
         root / "world" / "mesher.py",

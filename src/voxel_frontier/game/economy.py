@@ -6,12 +6,14 @@ Spec: PROJECT.md §3 F5, §5.3
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 import math
+from statistics import median
 from typing import TYPE_CHECKING, Any
 
 from voxel_frontier.core.events import EventKind, GameEvent, make_event
 from voxel_frontier.core.types import ActionResult, GameMode, ItemStack
-from voxel_frontier.data.catalog import ITEMS, tr
+from voxel_frontier.data.catalog import BLOCKS, ITEMS, RECIPES, tr
 
 if TYPE_CHECKING:
     from voxel_frontier.game.simulation import SimulationEngine
@@ -22,6 +24,7 @@ MAX_TRADE_QTY: int = 999
 SHOP_INTERACT_RADIUS: float = 5.0
 SHOP_INTERACT_MAX_DY: float = 3.0
 _MAX_SHOP_COORD: float = 1e7
+_CRAFT_TARGET_MARGIN: float = 1.28
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,9 +100,9 @@ SHOP_CATEGORIES: dict[str, str] = {
     "stamina_potion": "consumable",
 }
 
-# 상점 판매 가능 품목 73종(원자재 16 + 시작 목재 장비 3 + 제작 생산품 54)
-# 불변식: set(SELL_PRICES) | PROTECTED_ITEMS == set(ITEMS) (73 + 6 = 79)
-SELL_PRICES: dict[str, int] = {
+# 계층 1A: 기존 73종 원형 가격표(절대 불변) + 선행 채집 40종 기준가
+# 원목 3종(pine/frost/crystal)은 wood_log(4) 및 판자 4장(4)과 동일하게 4로 정합 유지
+BASE_SELL_PRICES: dict[str, int] = {
     # 채집 원자재 16종
     "dirt": 1,
     "sand": 2,
@@ -121,7 +124,7 @@ SELL_PRICES: dict[str, int] = {
     "wood_sword": 5,
     "wood_pickaxe": 5,
     "wood_axe": 5,
-    # 제작 생산품 54종(원재료 판매합 대비 중앙값 +29% 마진, 상점 구매원가 대비 <= 70.1%)
+    # 기존 제작 생산품 54종(절대 불변)
     "planks": 1,
     "wood_stick": 1,
     "bridge_plank": 1,
@@ -176,7 +179,230 @@ SELL_PRICES: dict[str, int] = {
     "forest_totem": 88,
     "mountain_core": 151,
     "crystal_sigil": 338,
+    # 신규 광석 8종
+    "tin_ore": 7,
+    "silver_ore": 14,
+    "frost_iron_ore": 16,
+    "obsidian_ore": 22,
+    "amber_ore": 11,
+    "ancient_gold_ore": 26,
+    "rune_stone_ore": 30,
+    "aether_ore": 36,
+    # 신규 원목 3종 (설치-채굴 드랍 가치 == 판매가, 판자 4장 변환 무손실)
+    "pine_log": 4,
+    "frost_log": 4,
+    "crystal_log": 4,
+    # 신규 약초 8종
+    "herb_sunleaf": 4,
+    "herb_briar": 5,
+    "herb_moonshroom": 6,
+    "herb_frostmint": 7,
+    "herb_sulfurmoss": 8,
+    "herb_crystallotus": 10,
+    "herb_starflower": 9,
+    "herb_bloodthorn": 12,
+    # 신규 작물 씨앗 5종
+    "carrot_seed": 3,
+    "potato_seed": 3,
+    "pumpkin_seed": 4,
+    "frostberry_seed": 5,
+    "crystal_herb_seed": 8,
+    # 신규 수확 작물 5종
+    "carrot": 5,
+    "potato": 5,
+    "pumpkin": 8,
+    "frostberry": 9,
+    "crystal_herb": 14,
+    # 신규 어종 8종 + 인양물 3종
+    "river_trout": 8,
+    "forest_carp": 9,
+    "golden_crucian": 15,
+    "glacier_salmon": 12,
+    "frost_cod": 12,
+    "crystal_eel": 16,
+    "night_catfish": 10,
+    "void_koi": 22,
+    "sunken_pouch": 18,
+    "ancient_pearl": 32,
+    "rune_fragment": 35,
+    # 계층 1B: 비제작 몬스터 전리품·보스 드랍·고정 연료·드랍 전용 장비/소모품
+    "charcoal": 5,
+    "bat_wing": 6,
+    "boar_tusk": 7,
+    "goblin_cloth": 8,
+    "wolf_pelt": 9,
+    "toxic_mucus": 8,
+    "spider_silk": 10,
+    "treant_bark": 12,
+    "frost_pelt": 14,
+    "yeti_fur": 16,
+    "magma_shard": 18,
+    "prism_shard": 24,
+    "rune_dust": 22,
+    "shadow_cloth": 24,
+    "void_essence": 28,
+    "warlord_seal": 45,
+    "bloodwolf_fang": 48,
+    "arachne_gland": 46,
+    "elder_heartwood": 55,
+    "frost_tyrant_pelt": 65,
+    "obsidian_core": 75,
+    "arbiter_prism": 85,
+    "ancient_rune_core": 95,
+    "frostwyrm_scale": 140,
+    "obsidian_heart": 150,
+    "rare_boss_trophy": 250,
+    "architect_aether_blade": 520,
+    "amber_staff": 95,
+    "treant_staff": 135,
+    "frost_staff": 185,
+    "amber_grimoire": 85,
+    "crystal_grimoire": 175,
+    "sunleaf_brew": 18,
+    "moonlight_draught": 28,
+    "bleed_blade_oil": 26,
+    "recall_scroll": 35,
+    "warding_salve": 30,
+    "mana_draft": 32,
+    "hunters_tonic": 38,
+    "void_elixir": 95,
 }
+
+
+def compute_min_acquisition_costs() -> dict[str, Fraction]:
+    """정확한 유리수 Bellman-Ford로 상점 도달 가능 품목의 최소 취득원가를 계산한다."""
+    min_acq: dict[str, Fraction] = {
+        iid: Fraction(price, 1) for iid, price in SHOP_BUY_PRICES.items()
+    }
+    for _ in range(len(ITEMS) + 10):
+        changed = False
+        for recipe in RECIPES:
+            if all(ing in min_acq for ing, _ in recipe.ingredients):
+                cost = sum((min_acq[ing] * q for ing, q in recipe.ingredients), Fraction(0, 1))
+                unit_cost = cost / Fraction(recipe.output_qty, 1)
+                out_id = recipe.output_item
+                if out_id not in min_acq or unit_cost < min_acq[out_id]:
+                    min_acq[out_id] = unit_cost
+                    changed = True
+        for iid, idef in ITEMS.items():
+            if idef.place_block_id is None or iid not in min_acq:
+                continue
+            bdef = BLOCKS[idef.place_block_id]
+            if bdef.drop_item and bdef.drop_qty > 0:
+                unit_cost = min_acq[iid] / Fraction(bdef.drop_qty, 1)
+                if bdef.drop_item not in min_acq or unit_cost < min_acq[bdef.drop_item]:
+                    min_acq[bdef.drop_item] = unit_cost
+                    changed = True
+        if not changed:
+            break
+    return min_acq
+
+
+def _build_sell_prices() -> dict[str, int]:
+    """2계층(기준가 + 레시피 DAG 위상 계산) 제로-차익거래 판매가 테이블을 결정론적으로 생성한다."""
+    min_acq = compute_min_acquisition_costs()
+    by_output: dict[str, list[Any]] = {}
+    for recipe in RECIPES:
+        by_output.setdefault(recipe.output_item, []).append(recipe)
+
+    prices: dict[str, int] = dict(BASE_SELL_PRICES)
+    for _ in range(len(ITEMS) + 10):
+        progress = False
+        for out_id, recipe_list in by_output.items():
+            if out_id in prices or out_id in PROTECTED_ITEMS:
+                continue
+            if not all(all(ing in prices for ing, _ in r.ingredients) for r in recipe_list):
+                continue
+            lo_exact = max(
+                sum((Fraction(prices[ing] * q, 1) for ing, q in r.ingredients), Fraction(0, 1))
+                / Fraction(r.output_qty, 1)
+                for r in recipe_list
+            )
+            lo_int = max(1, math.ceil(lo_exact))
+            hi_strict: list[Fraction] = []
+            hi_cap75: list[Fraction] = []
+            if out_id in min_acq:
+                hi_strict.append(min_acq[out_id])
+                hi_cap75.append(min_acq[out_id] * Fraction(3, 4))
+            for r in recipe_list:
+                if all(ing in min_acq for ing, _ in r.ingredients):
+                    ing_acq = (
+                        sum((min_acq[ing] * q for ing, q in r.ingredients), Fraction(0, 1))
+                        / Fraction(r.output_qty, 1)
+                    )
+                    hi_strict.append(ing_acq)
+                    hi_cap75.append(ing_acq * Fraction(3, 4))
+            target = max(lo_int, int(round(float(lo_exact) * _CRAFT_TARGET_MARGIN)))
+            if hi_strict:
+                strict_lim = min(hi_strict)
+                hi_int = (strict_lim.numerator - 1) // strict_lim.denominator
+                cap75_int = math.floor(min(hi_cap75))
+                if cap75_int >= lo_int:
+                    target = min(target, cap75_int)
+                else:
+                    target = min(target, hi_int)
+            prices[out_id] = max(lo_int, target)
+            progress = True
+        if not progress:
+            break
+
+    # 비보호 신규 아이템 누락 방지 폴백 (모든 비보호 아이템 > 0 보장)
+    for iid in ITEMS:
+        if iid not in prices and iid not in PROTECTED_ITEMS:
+            prices[iid] = 1
+    return prices
+
+
+# 상점 판매 가능 품목 374종 (보호 아이템 6종 제외 전 ITEMS 380종 1:1 분할)
+# 불변식: set(SELL_PRICES) | PROTECTED_ITEMS == set(ITEMS) (374 + 6 = 380)
+SELL_PRICES: dict[str, int] = _build_sell_prices()
+
+
+def verify_zero_arbitrage() -> tuple[float, int, int]:
+    """전체 아이템·레시피·블록 드랍에 대한 유리수 Bellman-Ford 무차익거래 불변식을 검증한다."""
+    if set(SELL_PRICES) | set(PROTECTED_ITEMS) != set(ITEMS):
+        raise AssertionError("SELL_PRICES | PROTECTED_ITEMS must equal ITEMS")
+    if set(SELL_PRICES) & set(PROTECTED_ITEMS):
+        raise AssertionError("SELL_PRICES and PROTECTED_ITEMS must be disjoint")
+    min_acq = compute_min_acquisition_costs()
+    for iid, buy_p in SHOP_BUY_PRICES.items():
+        sell_p = SELL_PRICES[iid]
+        if sell_p <= 0 or sell_p >= buy_p or (sell_p / buy_p) > 0.72:
+            raise AssertionError(f"shop spread violation: {iid} ({sell_p}/{buy_p})")
+    for iid, acq in min_acq.items():
+        if iid in SELL_PRICES and Fraction(SELL_PRICES[iid], 1) >= acq:
+            raise AssertionError(f"acquisition arbitrage violation: {iid} (sell={SELL_PRICES[iid]} >= acq={acq})")
+    margins: list[float] = []
+    for recipe in RECIPES:
+        if recipe.output_item in PROTECTED_ITEMS:
+            continue
+        out_sell = Fraction(SELL_PRICES[recipe.output_item] * recipe.output_qty, 1)
+        ing_sell = sum((Fraction(SELL_PRICES[ing] * q, 1) for ing, q in recipe.ingredients), Fraction(0, 1))
+        if out_sell < ing_sell:
+            raise AssertionError(f"negative craft margin: {recipe.recipe_id}")
+        margins.append(float(out_sell / ing_sell))
+        if all(ing in min_acq for ing, _ in recipe.ingredients):
+            ing_acq = sum((min_acq[ing] * q for ing, q in recipe.ingredients), Fraction(0, 1))
+            if out_sell >= ing_acq:
+                raise AssertionError(f"recipe arbitrage violation: {recipe.recipe_id}")
+    for iid, idef in ITEMS.items():
+        if idef.place_block_id is None:
+            continue
+        bdef = BLOCKS[idef.place_block_id]
+        ev = Fraction(0, 1)
+        if bdef.drop_item and bdef.drop_item in SELL_PRICES:
+            ev += Fraction(SELL_PRICES[bdef.drop_item] * bdef.drop_qty, 1)
+        for bi, bq, prob in bdef.bonus_drops:
+            if bi in SELL_PRICES:
+                ev += Fraction(SELL_PRICES[bi] * bq, 1) * Fraction(str(prob))
+        if ev > Fraction(SELL_PRICES[iid], 1):
+            raise AssertionError(f"block drop value exceeds sell_price: {iid}")
+        if iid in min_acq and ev >= min_acq[iid]:
+            raise AssertionError(f"block place/mine arbitrage violation: {iid}")
+    med_margin = median(margins)
+    if not (1.20 <= med_margin <= 1.35):
+        raise AssertionError(f"median craft margin out of range: {med_margin:.4f}")
+    return med_margin, len(SELL_PRICES), len(margins)
 
 
 def _is_finite_real(v: object) -> bool:

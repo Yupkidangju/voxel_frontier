@@ -20,10 +20,20 @@ LOAD_RADIUS = 3
 UNLOAD_RADIUS = 4
 DAY_CYCLE_SECONDS = 360.0
 MAX_DAY_NUMBER = 1_000_000
-INVENTORY_SIZE = 27
+INVENTORY_SIZE = 54
 HOTBAR_SIZE = 9
-CHEST_SIZE = 18
-CURRENT_SCHEMA_VERSION = 3
+CHEST_SIZE = 36
+CURRENT_SCHEMA_VERSION = 4
+MAX_ACTIVE_MOBS = 36
+EQUIP_SLOTS: tuple[str, ...] = (
+    "weapon",
+    "offhand",
+    "tool",
+    "head",
+    "body",
+    "boots",
+    "accessory",
+)
 
 
 def _finite_float(val: Any, default: float) -> float:
@@ -98,6 +108,101 @@ class BlockId(IntEnum):
     BERRY_BUSH = 18
     FARMLAND = 19
     BRIDGE_PLANK = 20
+    # v0.8.0 Phase 1 채집 광석·목재·약초 (21..39)
+    TIN_ORE = 21
+    SILVER_ORE = 22
+    FROST_IRON_ORE = 23
+    OBSIDIAN_ORE = 24
+    AMBER_ORE = 25
+    ANCIENT_GOLD_ORE = 26
+    RUNE_STONE_ORE = 27
+    AETHER_ORE = 28
+    PINE_LOG = 29
+    FROST_LOG = 30
+    CRYSTAL_LOG = 31
+    HERB_SUNLEAF = 32
+    HERB_BRIAR = 33
+    HERB_MOONSHROOM = 34
+    HERB_FROSTMINT = 35
+    HERB_SULFURMOSS = 36
+    HERB_CRYSTALLOTUS = 37
+    HERB_STARFLOWER = 38
+    HERB_BLOODTHORN = 39
+
+
+class StatusEffectId(str, Enum):
+    """공용 상태이상·버프 식별자 9종 (v0.8.0)."""
+
+    def __str__(self) -> str:
+        return self.value
+
+    BLEED = "bleed"
+    BURN = "burn"
+    CHILL = "chill"
+    FREEZE = "freeze"
+    POISON = "poison"
+    STUN = "stun"
+    SHIELD = "shield"
+    HASTE = "haste"
+    ARMOR_BREAK = "armor_break"
+
+
+_VALID_STATUS_EFFECT_IDS: frozenset[str] = frozenset(m.value for m in StatusEffectId)
+
+
+@dataclass(slots=True)
+class StatusEffectInstance:
+    """엔티티에 활성화된 단일 상태이상·버프 런타임 인스턴스."""
+
+    effect_id: str
+    remaining: float
+    stacks: int = 1
+    power: float = 0.0
+    source: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        rem = max(0.0, _finite_float(self.remaining, 0.0))
+        pwr = max(0.0, _finite_float(self.power, 0.0))
+        st = _safe_int(self.stacks, 1)
+        return {
+            "effect_id": str(self.effect_id),
+            "remaining": round(rem, 4),
+            "stacks": max(1, st if st is not None else 1),
+            "power": round(pwr, 4),
+            "source": str(self.source) if isinstance(self.source, str) else "",
+        }
+
+    @staticmethod
+    def from_dict(data: dict[str, Any] | None) -> StatusEffectInstance | None:
+        if not isinstance(data, dict):
+            return None
+        raw_id = data.get("effect_id")
+        if not isinstance(raw_id, str) or raw_id not in _VALID_STATUS_EFFECT_IDS:
+            return None
+        raw_rem = data.get("remaining")
+        if isinstance(raw_rem, bool) or not isinstance(raw_rem, (int, float)):
+            return None
+        rem = float(raw_rem)
+        if not math.isfinite(rem) or rem <= 0.0:
+            return None
+        st = _safe_int(data.get("stacks", 1))
+        if st is None or st <= 0:
+            return None
+        raw_power = data.get("power", 0.0)
+        if isinstance(raw_power, bool) or not isinstance(raw_power, (int, float)):
+            return None
+        pwr = float(raw_power)
+        if not math.isfinite(pwr) or pwr < 0.0:
+            return None
+        raw_src = data.get("source", "")
+        src = raw_src if isinstance(raw_src, str) else ""
+        return StatusEffectInstance(
+            effect_id=raw_id,
+            remaining=rem,
+            stacks=st,
+            power=pwr,
+            source=src,
+        )
 
 
 @dataclass(slots=True)
@@ -235,6 +340,7 @@ class InputState:
     skill_1_pressed: bool = False  # R: whirlwind
     skill_2_pressed: bool = False  # V: ground_slam
     skill_3_pressed: bool = False  # C: vital_surge
+    skill_4_pressed: bool = False  # X: 4th equipped skill
     build_toggle_pressed: bool = False
     rotate_build_pressed: bool = False
     aim_dir_x: float = 0.0

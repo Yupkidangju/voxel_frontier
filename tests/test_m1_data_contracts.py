@@ -76,7 +76,7 @@ def test_event_kind_enum_compatibility() -> None:
 
 
 def test_catalog_ssot_constants_and_stations() -> None:
-    assert CURRENT_SCHEMA_VERSION == 3
+    assert CURRENT_SCHEMA_VERSION == 4
     assert MAX_UPGRADE_LEVEL == 5
     assert list(sorted(UPGRADE_COSTS.keys())) == [0, 1, 2, 3, 4]
     assert UPGRADE_COSTS[0] == (("copper_ingot", 2),)
@@ -87,6 +87,9 @@ def test_catalog_ssot_constants_and_stations() -> None:
         "furnace": "smelt",
         "cooking_pot": "cook",
         "alchemy_bench": "alchemy",
+        "smithy_anvil": "smithy",
+        "loom_tannery": "loom",
+        "rune_altar": "rune",
     }
     for rec in RECIPES:
         assert rec.output_item in ITEMS

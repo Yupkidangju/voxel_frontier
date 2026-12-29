@@ -138,7 +138,7 @@ def test_entity_transient_kinematic_defaults_and_isolation() -> None:
     fs.reset()
     assert fs.active is False and fs.phase == "idle" and fs.cast_progress == 1.0 and fs.line_tension == 0.0
 
-    assert CURRENT_SCHEMA_VERSION == 3
+    assert CURRENT_SCHEMA_VERSION == 4
     assert len(EventKind) == 34
 
 
@@ -988,7 +988,7 @@ def test_persistence_excludes_transient_physics_and_resets_on_load() -> None:
     sim.fishing.line_tension = 0.95
 
     snap = persistence.export_snapshot(sim)
-    assert CURRENT_SCHEMA_VERSION == 3
+    assert CURRENT_SCHEMA_VERSION == 4
     for banned_key in ("impulse_x", "impulse_z", "land_impact", "jump_buffer_timer", "swim_submersion", "step_distance"):
         assert banned_key not in snap.player
     assert "vel" not in snap.drops[0] and "bounce_count" not in snap.drops[0]

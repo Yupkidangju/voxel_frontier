@@ -10,8 +10,10 @@ import math
 from typing import TYPE_CHECKING, Any
 
 from voxel_frontier.core.types import (
+    CURRENT_SCHEMA_VERSION,
     DayPhase,
     GameMode,
+    HOTBAR_SIZE,
     ItemStack,
     MAX_DAY_NUMBER,
     StructureInstance,
@@ -21,6 +23,8 @@ from voxel_frontier.core.types import (
     _safe_int,
 )
 from voxel_frontier.data.catalog import (
+    DEFAULT_EQUIPPED_SKILLS,
+    DEFAULT_UNLOCKED_SKILLS,
     ENEMIES,
     ITEMS,
     MAX_UPGRADE_LEVEL,
@@ -28,7 +32,6 @@ from voxel_frontier.data.catalog import (
     SKILLS,
     STRUCTURES,
 )
-from voxel_frontier.core.types import HOTBAR_SIZE
 from voxel_frontier.game.bosses import repel_monster_out_of_safe_zone
 from voxel_frontier.game.day_night import DayNightClock
 from voxel_frontier.game.entities import (
@@ -38,10 +41,13 @@ from voxel_frontier.game.entities import (
     GravestoneEntity,
     MonsterEntity,
     PlayerState,
+    VALID_AI_STATES,
+    VALID_MONSTER_TIERS,
     VehicleEntity,
 )
 from voxel_frontier.game.inventory import InventoryState, make_empty_chest
 from voxel_frontier.game.save_store import WorldSnapshot
+from voxel_frontier.game.status import sanitize_status_map, serialize_status_map
 
 if TYPE_CHECKING:
     from voxel_frontier.game.simulation import SimulationEngine
@@ -57,6 +63,16 @@ _MAX_LEVEL = 1_000
 _MAX_COUNTER = 1_000_000_000
 _MAX_BASE_STAT = 100_000
 _MAX_ID_LEN = 64
+_MAX_ELITE_CAMPS = 256
+_MAX_DEFEATED_SET = 256
+_EQUIPPED_SKILL_SLOTS = 4
+
+
+def _clean_id(raw: Any) -> str:
+    if not isinstance(raw, str):
+        return ""
+    cleaned = "".join(ch for ch in raw.strip() if ord(ch) >= 32)
+    return cleaned[:_MAX_ID_LEN]
 
 
 def _is_valid_pos(pos: Vec3) -> bool:
@@ -97,6 +113,105 @@ def _sanitize_str_list(raw: Any, *, allow_set: Collection[str] | None = None) ->
             continue
         seen.add(cleaned)
         out.append(cleaned)
+    return out
+
+
+def _sanitize_str_set(raw: Any, *, max_entries: int = _MAX_DEFEATED_SET) -> set[str]:
+    """문자열 집합(list/tuple/set)을 길이·제어문자 검증 후 중복 제거한다."""
+    if not isinstance(raw, (list, tuple, set, frozenset)):
+        return set()
+    out: set[str] = set()
+    for entry in raw:
+        cleaned = _clean_id(entry)
+        if cleaned:
+            out.add(cleaned)
+            if len(out) >= max_entries:
+                break
+    return out
+
+
+def _sanitize_skill_cooldowns_map(raw: Any, extra_ids: Collection[str] = ()) -> dict[str, float]:
+    """모든 유효 skill_id의 쿨타임을 유한 비음수 범위로 정제한다."""
+    out: dict[str, float] = {sid: 0.0 for sid in SKILLS}
+    for sid in DEFAULT_UNLOCKED_SKILLS:
+        out.setdefault(sid, 0.0)
+    for sid in extra_ids:
+        cleaned = _clean_id(sid)
+        if cleaned:
+            out.setdefault(cleaned, 0.0)
+    if isinstance(raw, dict):
+        for raw_key, raw_val in raw.items():
+            sid = _clean_id(raw_key)
+            if not sid:
+                continue
+            out[sid] = round(max(0.0, min(_MAX_SKILL_CD, _finite_float(raw_val, 0.0))), 3)
+            if len(out) >= 256:
+                break
+    return out
+
+
+def _parse_pos_any(raw: Any) -> Vec3 | None:
+    if isinstance(raw, Vec3):
+        return raw.copy() if _is_valid_pos(raw) else None
+    if isinstance(raw, (list, tuple)) and len(raw) >= 3:
+        try:
+            vec = Vec3.from_list(list(raw))
+        except (TypeError, ValueError):
+            return None
+        return vec if _is_valid_pos(vec) else None
+    if isinstance(raw, dict):
+        if "x" in raw and "y" in raw and "z" in raw:
+            try:
+                vec = Vec3.from_list([raw["x"], raw["y"], raw["z"]])
+            except (TypeError, ValueError):
+                return None
+            return vec if _is_valid_pos(vec) else None
+    return None
+
+
+def _sanitize_elite_camps(raw: Any) -> dict[str, dict[str, Any]]:
+    """엘리트 캠프 메타데이터 맵을 최대 256개, 좌표 1e7 이내로 엄격 정제한다."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for raw_cid, raw_entry in raw.items():
+        if len(out) >= _MAX_ELITE_CAMPS:
+            break
+        camp_id = _clean_id(raw_cid)
+        if not camp_id or camp_id in out or not isinstance(raw_entry, dict):
+            continue
+        enemy_id = _clean_id(raw_entry.get("enemy_id"))
+        if not enemy_id:
+            continue
+        home_pos = _parse_pos_any(raw_entry.get("home_pos"))
+        if home_pos is None:
+            continue
+        raw_defeated_day = raw_entry.get("defeated_day")
+        if raw_defeated_day is None:
+            defeated_day: int | None = None
+        else:
+            parsed_day = _safe_int(raw_defeated_day)
+            if parsed_day is None or parsed_day < 0:
+                defeated_day = None
+            else:
+                defeated_day = min(MAX_DAY_NUMBER, parsed_day)
+        raw_ready = raw_entry.get("respawn_ready", True)
+        respawn_ready = raw_ready if isinstance(raw_ready, bool) else True
+        clean_entry: dict[str, Any] = {
+            "enemy_id": enemy_id,
+            "home_pos": [
+                round(home_pos.x, 4),
+                round(home_pos.y, 4),
+                round(home_pos.z, 4),
+            ],
+            "defeated_day": defeated_day,
+            "respawn_ready": respawn_ready,
+        }
+        if "respawn_day" in raw_entry and raw_entry["respawn_day"] is not None:
+            rday = _safe_int(raw_entry["respawn_day"])
+            if rday is not None and rday >= 0:
+                clean_entry["respawn_day"] = min(MAX_DAY_NUMBER, rday)
+        out[camp_id] = clean_entry
     return out
 
 
@@ -160,7 +275,7 @@ def _sanitize_drop(
 
 
 def _sanitize_active_boss(raw: Any, seq: int) -> tuple[MonsterEntity | None, int]:
-    """저장된 활성 보스 엔티티 딕셔너리를 검증·복원한다."""
+    """저장된 활성 보스 엔티티 딕셔너리를 검증·복원한다(v1~v3 -> v4 기본값 이관 포함)."""
     if not isinstance(raw, dict):
         return None, seq
     enemy_id = raw.get("enemy_id")
@@ -175,6 +290,7 @@ def _sanitize_active_boss(raw: Any, seq: int) -> tuple[MonsterEntity | None, int
         return None, seq
     if not _is_valid_pos(pos):
         return None, seq
+    home_pos = _parse_pos_any(raw.get("home_pos")) or pos.copy()
     base_max = float(edef.max_hp)
     max_hp = max(1.0, min(base_max * 2.0, _finite_float(raw.get("max_hp", base_max), base_max)))
     hp = _finite_float(raw.get("hp", 0.0), 0.0)
@@ -188,6 +304,14 @@ def _sanitize_active_boss(raw: Any, seq: int) -> tuple[MonsterEntity | None, int
     slow_timer = max(0.0, min(10.0, _finite_float(raw.get("slow_timer", 0.0), 0.0)))
     facing_x = max(-1.0, min(1.0, _finite_float(raw.get("facing_x", 0.0), 0.0)))
     facing_z = max(-1.0, min(1.0, _finite_float(raw.get("facing_z", 1.0), 1.0)))
+    raw_ai = raw.get("ai_state", "idle")
+    ai_state = raw_ai if isinstance(raw_ai, str) and raw_ai in VALID_AI_STATES else "idle"
+    default_tier = edef.tier if edef.tier in VALID_MONSTER_TIERS else "main_boss"
+    raw_tier = raw.get("tier", default_tier)
+    tier = raw_tier if isinstance(raw_tier, str) and raw_tier in VALID_MONSTER_TIERS else default_tier
+    escort_leader_id = _clean_id(raw.get("escort_leader_id")) or None
+    camp_id = _clean_id(raw.get("camp_id")) or None
+    status_effects = sanitize_status_map(raw.get("status_effects"))
     raw_id = raw.get("entity_id")
     candidate = raw_id.strip() if isinstance(raw_id, str) else ""
     if candidate and len(candidate) <= _MAX_ID_LEN:
@@ -208,6 +332,12 @@ def _sanitize_active_boss(raw: Any, seq: int) -> tuple[MonsterEntity | None, int
             boss_skill_timer=skill_timer,
             facing_x=facing_x,
             facing_z=facing_z,
+            home_pos=home_pos,
+            ai_state=ai_state,
+            tier=tier,
+            escort_leader_id=escort_leader_id,
+            camp_id=camp_id,
+            status_effects=status_effects,
         ),
         seq,
     )
@@ -270,8 +400,8 @@ def _restore_clock(sim: SimulationEngine, raw_dn: Any) -> DayNightClock:
     return DayNightClock.from_dict(merged)
 
 
-def _restore_player(sim: SimulationEngine, pd: dict[str, Any]) -> tuple[PlayerState, float]:
-    """플레이어 상태를 안전하게 복원하고 제단 반영 전 원본 HP 값을 함께 반환한다."""
+def _restore_player(sim: SimulationEngine, pd: dict[str, Any]) -> tuple[PlayerState, float, float]:
+    """플레이어 상태를 안전하게 복원하고 보너스 반영 전 원본 HP·스태미나 값을 함께 반환한다."""
     spawn_fallback = Vec3(0.5, float(sim.world.get_surface_y(0, 0)) + 0.05, 0.5)
     pos = Vec3.from_list(pd.get("pos", spawn_fallback.to_list()), fallback=spawn_fallback)
     if not _is_valid_pos(pos):
@@ -292,7 +422,8 @@ def _restore_player(sim: SimulationEngine, pd: dict[str, Any]) -> tuple[PlayerSt
     raw_hp = max(0.0, min(max_stat_cap, _finite_float(pd.get("hp", max_hp), max_hp)))
     hp = min(max_hp, raw_hp)
     max_stam = max(1.0, min(max_stat_cap, _finite_float(pd.get("max_stamina", 100.0), 100.0)))
-    stamina = max(0.0, min(max_stam, _finite_float(pd.get("stamina", max_stam), max_stam)))
+    raw_stamina = max(0.0, min(max_stat_cap, _finite_float(pd.get("stamina", max_stam), max_stam)))
+    stamina = min(max_stam, raw_stamina)
     max_hg = max(1.0, min(max_stat_cap, _finite_float(pd.get("max_hunger", 100.0), 100.0)))
     hunger = max(0.0, min(max_hg, _finite_float(pd.get("hunger", max_hg), max_hg)))
 
@@ -309,6 +440,8 @@ def _restore_player(sim: SimulationEngine, pd: dict[str, Any]) -> tuple[PlayerSt
 
     boss_allow = {bid for bid, edef in ENEMIES.items() if edef.is_boss}
     defeated_bosses = _sanitize_str_list(pd.get("defeated_bosses", []), allow_set=boss_allow)
+    defeated_midbosses = _sanitize_str_set(pd.get("defeated_midbosses"))
+    defeated_rare_bosses = _sanitize_str_set(pd.get("defeated_rare_bosses"))
     completed_milestones = _sanitize_str_list(pd.get("completed_milestones", []), allow_set=MILESTONE_MAP)
     discovered_landmarks = _sanitize_str_list(pd.get("discovered_landmarks", []))
     plan = getattr(sim.world, "settlement_plan", None)
@@ -337,12 +470,30 @@ def _restore_player(sim: SimulationEngine, pd: dict[str, Any]) -> tuple[PlayerSt
     if buff_spd_timer <= 0.0:
         buff_spd_mult = 1.0
 
-    skill_cooldowns = {sid: 0.0 for sid in SKILLS}
-    raw_cds = pd.get("skill_cooldowns", {})
-    if isinstance(raw_cds, dict):
-        for sid in SKILLS:
-            if sid in raw_cds:
-                skill_cooldowns[sid] = max(0.0, min(_MAX_SKILL_CD, _finite_float(raw_cds[sid], 0.0)))
+    raw_unlocked = pd.get("unlocked_skills")
+    if isinstance(raw_unlocked, (list, tuple, set, frozenset)):
+        unlocked_skills = _sanitize_str_set(raw_unlocked)
+        if not unlocked_skills:
+            unlocked_skills = set(DEFAULT_UNLOCKED_SKILLS)
+    else:
+        unlocked_skills = set(DEFAULT_UNLOCKED_SKILLS)
+
+    raw_equipped = pd.get("equipped_skills")
+    if isinstance(raw_equipped, (list, tuple)):
+        equipped_skills: list[str] = []
+        for entry in raw_equipped[:_EQUIPPED_SKILL_SLOTS]:
+            cleaned = _clean_id(entry)
+            equipped_skills.append(cleaned if cleaned and cleaned in unlocked_skills else "")
+        while len(equipped_skills) < _EQUIPPED_SKILL_SLOTS:
+            equipped_skills.append("")
+    else:
+        equipped_skills = [
+            sid if (not sid or sid in unlocked_skills) else ""
+            for sid in DEFAULT_EQUIPPED_SKILLS
+        ]
+
+    skill_cooldowns = _sanitize_skill_cooldowns_map(pd.get("skill_cooldowns", {}), extra_ids=unlocked_skills)
+    status_effects = sanitize_status_map(pd.get("status_effects"))
 
     def _counter(key: str) -> int:
         val = _safe_int(pd.get(key, 0), 0)
@@ -368,7 +519,12 @@ def _restore_player(sim: SimulationEngine, pd: dict[str, Any]) -> tuple[PlayerSt
         buff_attack_timer=buff_atk_timer,
         buff_speed_timer=buff_spd_timer,
         skill_cooldowns=skill_cooldowns,
+        unlocked_skills=unlocked_skills,
+        equipped_skills=equipped_skills,
+        status_effects=status_effects,
         defeated_bosses=defeated_bosses,
+        defeated_midbosses=defeated_midbosses,
+        defeated_rare_bosses=defeated_rare_bosses,
         gear_upgrades={
             "weapon": _clamp_up("weapon"),
             "tool": _clamp_up("tool"),
@@ -384,11 +540,11 @@ def _restore_player(sim: SimulationEngine, pd: dict[str, Any]) -> tuple[PlayerSt
         gold=gold,
         discovered_settlements=discovered_settlements,
     )
-    return player, raw_hp
+    return player, raw_hp, raw_stamina
 
 
 def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
-    """현재 시뮬레이션 상태를 JSON 안전 스냅샷으로 내보낸다."""
+    """현재 시뮬레이션 상태를 JSON 안전 스냅샷(v4)으로 내보낸다."""
     day_val = _safe_int(sim.clock.day_number, 1)
     sim.meta.day_number = max(1, min(MAX_DAY_NUMBER, day_val if day_val is not None else 1))
     tod_val = _sanitize_time_of_day(sim.clock.time_of_day, 0.15)
@@ -398,6 +554,8 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
     p = sim.player
     boss_allow = {bid for bid, edef in ENEMIES.items() if edef.is_boss}
     defeated_bosses = _sanitize_str_list(list(p.defeated_bosses), allow_set=boss_allow)
+    defeated_midbosses = sorted(_sanitize_str_set(getattr(p, "defeated_midbosses", set())))
+    defeated_rare_bosses = sorted(_sanitize_str_set(getattr(p, "defeated_rare_bosses", set())))
     completed_milestones = _sanitize_str_list(list(p.completed_milestones), allow_set=MILESTONE_MAP)
     discovered_landmarks = _sanitize_str_list(list(p.discovered_landmarks))
     plan = getattr(sim.world, "settlement_plan", None)
@@ -417,16 +575,27 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
     atk_mult = max(1.0, min(_MAX_BUFF_MULT, _finite_float(p.buff_attack_mult, 1.0))) if atk_timer > 0.0 else 1.0
     spd_mult = max(1.0, min(_MAX_BUFF_MULT, _finite_float(p.buff_speed_mult, 1.0))) if spd_timer > 0.0 else 1.0
 
-    skill_cooldowns = {
-        sid: round(max(0.0, min(_MAX_SKILL_CD, _finite_float(p.skill_cooldowns.get(sid, 0.0), 0.0))), 3)
-        for sid in SKILLS
-    }
+    unlocked_skills = _sanitize_str_set(getattr(p, "unlocked_skills", DEFAULT_UNLOCKED_SKILLS))
+    if not unlocked_skills:
+        unlocked_skills = set(DEFAULT_UNLOCKED_SKILLS)
+    raw_eq_skills = getattr(p, "equipped_skills", DEFAULT_EQUIPPED_SKILLS)
+    equipped_skills: list[str] = []
+    if isinstance(raw_eq_skills, (list, tuple)):
+        for entry in raw_eq_skills[:_EQUIPPED_SKILL_SLOTS]:
+            cleaned = _clean_id(entry)
+            equipped_skills.append(cleaned if cleaned and cleaned in unlocked_skills else "")
+    while len(equipped_skills) < _EQUIPPED_SKILL_SLOTS:
+        equipped_skills.append("")
+
+    skill_cooldowns = _sanitize_skill_cooldowns_map(p.skill_cooldowns, extra_ids=unlocked_skills)
+    status_effects = serialize_status_map(p)
 
     safe_max_hp = max(1.0, _finite_float(p.max_hp, 100.0))
     safe_max_stamina = max(1.0, _finite_float(p.max_stamina, 100.0))
     safe_max_hunger = max(1.0, _finite_float(p.max_hunger, 100.0))
 
     player_data: dict[str, Any] = {
+        "schema_version": CURRENT_SCHEMA_VERSION,
         "pos": [round(_finite_float(p.pos.x, 0.5), 4), round(_finite_float(p.pos.y, 18.0), 4), round(_finite_float(p.pos.z, 0.5), 4)],
         "respawn_anchor": [
             round(_finite_float(p.respawn_anchor.x, 0.5), 4),
@@ -450,7 +619,12 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
         "buff_attack_timer": round(atk_timer, 3),
         "buff_speed_timer": round(spd_timer, 3),
         "skill_cooldowns": skill_cooldowns,
+        "unlocked_skills": sorted(unlocked_skills),
+        "equipped_skills": equipped_skills,
+        "status_effects": status_effects,
         "defeated_bosses": defeated_bosses,
+        "defeated_midbosses": defeated_midbosses,
+        "defeated_rare_bosses": defeated_rare_bosses,
         "gear_upgrades": {
             k: max(0, min(MAX_UPGRADE_LEVEL, _safe_int(p.gear_upgrades.get(k, 0), 0) or 0))
             for k in ("weapon", "tool", "armor")
@@ -506,6 +680,10 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
             if hp <= 0.0:
                 continue
             raw_phase = _safe_int(mob.boss_phase, 1)
+            home_vec = mob.home_pos if isinstance(mob.home_pos, Vec3) and _is_valid_pos(mob.home_pos) else mob.pos
+            ai_state = mob.ai_state if isinstance(mob.ai_state, str) and mob.ai_state in VALID_AI_STATES else "idle"
+            default_tier = edef.tier if edef.tier in VALID_MONSTER_TIERS else "main_boss"
+            tier = mob.tier if isinstance(mob.tier, str) and mob.tier in VALID_MONSTER_TIERS else default_tier
             active_boss_data = {
                 "entity_id": mob.entity_id,
                 "enemy_id": mob.enemy_id,
@@ -514,6 +692,11 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
                     round(_finite_float(mob.pos.y, 0.0), 4),
                     round(_finite_float(mob.pos.z, 0.0), 4),
                 ],
+                "home_pos": [
+                    round(_finite_float(home_vec.x, 0.0), 4),
+                    round(_finite_float(home_vec.y, 0.0), 4),
+                    round(_finite_float(home_vec.z, 0.0), 4),
+                ],
                 "hp": round(hp, 2),
                 "max_hp": round(max_hp, 2),
                 "boss_phase": 2 if (raw_phase is not None and raw_phase >= 2) else 1,
@@ -521,6 +704,11 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
                 "slow_timer": round(max(0.0, min(10.0, _finite_float(mob.slow_timer, 0.0))), 3),
                 "facing_x": round(max(-1.0, min(1.0, _finite_float(mob.facing_x, 0.0))), 4),
                 "facing_z": round(max(-1.0, min(1.0, _finite_float(mob.facing_z, 1.0))), 4),
+                "ai_state": ai_state,
+                "tier": tier,
+                "escort_leader_id": _clean_id(mob.escort_leader_id) or None,
+                "camp_id": _clean_id(mob.camp_id) or None,
+                "status_effects": serialize_status_map(mob),
             }
             break
 
@@ -555,6 +743,7 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
         (sim.clock.raid_active or sim.clock.raid_spawned_today)
         and getattr(sim, "_raid_sheltered_in_safe_zone", False)
     )
+    elite_camps = _sanitize_elite_camps(getattr(sim, "elite_camps", None))
     return WorldSnapshot(
         player=player_data,
         deltas=sim.world.export_deltas(),
@@ -568,11 +757,12 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
         drops=drops_data,
         active_boss=active_boss_data,
         riding_vehicle_id=riding_id,
+        elite_camps=elite_camps,
     )
 
 
 def restore_snapshot(sim: SimulationEngine, snap: WorldSnapshot) -> None:
-    """저장 스냅샷을 검증·정제하여 시뮬레이션 엔진 상태를 복원한다."""
+    """저장 스냅샷(v1/v2/v3/v4)을 검증·정제하여 시뮬레이션 엔진 상태를 복원한다."""
     sim.structures.clear()
     sim.chests.clear()
     sim.gravestones.clear()
@@ -601,7 +791,7 @@ def restore_snapshot(sim: SimulationEngine, snap: WorldSnapshot) -> None:
     sim.fishing = FishingState()
     sim.clock = _restore_clock(sim, snap.day_night_state)
     pd = snap.player if isinstance(snap.player, dict) else {}
-    sim.player, raw_hp = _restore_player(sim, pd)
+    sim.player, raw_hp, raw_stamina = _restore_player(sim, pd)
     sim.inventory = InventoryState.from_dict(pd.get("inventory", {}))
 
     seen_struct_ids: set[str] = set()
@@ -685,8 +875,22 @@ def restore_snapshot(sim: SimulationEngine, snap: WorldSnapshot) -> None:
             repel_monster_out_of_safe_zone(sim, boss, extra_margin=2.0)
             sim.monsters.append(boss)
 
-    # 제단 가호가 포함된 유효 최대 체력 범위로 원본 HP를 최종 클램프
+    clean_camps = _sanitize_elite_camps(getattr(snap, "elite_camps", None))
+    existing_camps = getattr(sim, "elite_camps", None)
+    if isinstance(existing_camps, dict):
+        existing_camps.clear()
+        existing_camps.update(clean_camps)
+    else:
+        try:
+            sim.elite_camps = clean_camps
+        except AttributeError:
+            pass
+
+    # 제단 가호 및 장비 보너스가 포함된 유효 최대 체력·스태미나 범위로 최종 클램프
     sim.player.hp = min(raw_hp, sim.effective_max_hp())
+    eff_max_stamina_fn = getattr(sim, "effective_max_stamina", None)
+    eff_max_stam = eff_max_stamina_fn() if callable(eff_max_stamina_fn) else sim.player.max_stamina
+    sim.player.stamina = min(raw_stamina, eff_max_stam)
     if sim.player.hp <= 0.0:
         sim.player.hp = 0.0
         sim.mode = GameMode.DEAD

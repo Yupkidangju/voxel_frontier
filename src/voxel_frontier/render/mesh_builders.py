@@ -10,6 +10,7 @@ import math
 from typing import Any
 
 from voxel_frontier.data.catalog import ENEMIES, load_i18n, tr
+from voxel_frontier.render.atlas import load_character_texture_128
 from voxel_frontier.render.shaders import (
     apply_additive_blend,
     apply_alpha_transparency,
@@ -334,6 +335,48 @@ def build_contact_shadow_entity(
     return shadow
 
 
+def _apply_texture_safe(ent: Any, tex: Any) -> None:
+    """128×128 절차적 텍스처를 엔티티에 안전 적용한다(스텁에서 tex=None이면 단색 유지)."""
+    if ent is None or tex is None:
+        return
+    try:
+        ent.texture = tex
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def resolve_hero_texture_128(
+    armor_hex: str = "#2563EB",
+    head_hex: str | None = None,
+    cloak_hex: str | None = None,
+) -> Any | None:
+    """장착 방어구·투구·망토 팔레트를 반영한 영웅용 128×128 텍스처를 로드한다."""
+    armor_rgb = _hex_to_rgb255(armor_hex)
+    trim_rgb = _hex_to_rgb255(head_hex) if isinstance(head_hex, str) and head_hex else _rgb_tinted(armor_rgb, 0.72)
+    accent_rgb = _hex_to_rgb255(cloak_hex) if isinstance(cloak_hex, str) and cloak_hex else (234, 179, 8)
+    seed_val = (armor_rgb[0] * 7 + armor_rgb[1] * 13 + armor_rgb[2] * 19 + trim_rgb[0] * 3 + accent_rgb[2] * 5) & 0xFFFF
+    return load_character_texture_128("hero", (armor_rgb, trim_rgb, accent_rgb), seed=seed_val)
+
+
+def _monster_texture_kind(enemy_id: str, tier: str) -> str:
+    if tier == "rare_boss":
+        return "rare_boss"
+    if tier == "mid_boss":
+        return "mid_boss"
+    if tier == "main_boss":
+        return "main_boss"
+    eid = enemy_id.lower()
+    if "slime" in eid:
+        return "slime"
+    if any(tok in eid for tok in ("wolf", "boar", "yeti", "spider", "bat")):
+        return "beast"
+    if any(tok in eid for tok in ("golem", "treant")):
+        return "stone"
+    if any(tok in eid for tok in ("wisp", "drone", "wraith", "crystal", "void")):
+        return "crystal"
+    return "regular"
+
+
 def build_hero_arms(root: Any, armor_hex: str = "#2563EB") -> dict[str, Any]:
     """영웅 좌·우 어깨 피벗 다관절 팔(소매·완갑·전완·손)을 생성해 root에 부착한다."""
     from ursina import Entity, color
@@ -343,6 +386,7 @@ def build_hero_arms(root: Any, armor_hex: str = "#2563EB") -> dict[str, Any]:
     skin_col = color.rgb32(253, 230, 138)
     cuff_col = color.rgb32(120, 53, 15)
     glove_col = color.rgb32(71, 85, 105)
+    hero_tex = resolve_hero_texture_128(armor_hex)
 
     arm_l = Entity(parent=root, position=(-0.38, 1.08, 0.0))
     sleeve_l = Entity(parent=arm_l, model="cube", color=sleeve_col, scale=(0.18, 0.28, 0.20), position=(0.0, -0.14, 0.0))
@@ -355,6 +399,9 @@ def build_hero_arms(root: Any, armor_hex: str = "#2563EB") -> dict[str, Any]:
     cuff_r = Entity(parent=arm_r, model="cube", color=cuff_col, scale=(0.19, 0.08, 0.21), position=(0.0, -0.28, 0.01))
     forearm_r = Entity(parent=arm_r, model="cube", color=skin_col, scale=(0.15, 0.22, 0.16), position=(0.0, -0.40, 0.02))
     hand_r = Entity(parent=arm_r, model="cube", color=glove_col, scale=(0.14, 0.12, 0.15), position=(0.0, -0.52, 0.03))
+
+    _apply_texture_safe(sleeve_l, hero_tex)
+    _apply_texture_safe(sleeve_r, hero_tex)
 
     return {
         "arm_l": arm_l,
@@ -396,12 +443,579 @@ def _attach_mob_hp_bar(root: Any, sy: float) -> tuple[Any, Any]:
     return (hp_root, hp_fill)
 
 
+def _attach_elite_crown(root: Any, sx: float, sy: float, sz: float) -> tuple[Any, Any]:
+    """중간보스(mid_boss) 전용 정예 왕관/문장 실루엣과 2페이즈 오라를 부착한다."""
+    from ursina import Entity, color
+
+    w = max(0.75, sx * 0.68)
+    d = max(0.75, sz * 0.68)
+    crown_y = sy + 0.18
+    crown = Entity(
+        parent=root,
+        model="cube",
+        color=color.rgb32(250, 204, 21),
+        scale=(w, 0.20, d),
+        position=(0.0, crown_y, 0.0),
+        unlit=True,
+    )
+    # 3갈래 정예 왕관 뿔 + 중앙 홍옥 문장
+    Entity(parent=crown, model="cube", color=color.rgb32(245, 158, 11), scale=(0.24, 1.45, 0.24), position=(-0.38, 0.85, 0.0), unlit=True)
+    Entity(parent=crown, model="cube", color=color.rgb32(245, 158, 11), scale=(0.24, 1.45, 0.24), position=(0.38, 0.85, 0.0), unlit=True)
+    Entity(parent=crown, model="cube", color=color.rgb32(253, 224, 71), scale=(0.28, 1.85, 0.28), position=(0.0, 1.05, 0.0), rotation_y=45.0, unlit=True)
+    aura = Entity(
+        parent=root,
+        model="cube",
+        color=color.rgba32(244, 63, 94, 72),
+        scale=(sx * 1.24, sy * 1.12, sz * 1.24),
+        position=(0.0, sy * 0.56, 0.0),
+        unlit=True,
+        enabled=False,
+    )
+    apply_alpha_transparency(aura)
+    return crown, aura
+
+
+def _attach_mythic_crest(
+    root: Any,
+    sx: float,
+    sy: float,
+    sz: float,
+    ring_rgb: tuple[int, int, int] = (250, 204, 21),
+) -> tuple[Any, Any, Any]:
+    """레어보스(rare_boss) 전용 신화 문장 크레스트·상시 회전 오라 링·2페이즈 오라를 부착한다."""
+    from ursina import Entity, color
+
+    w = max(1.05, sx * 0.72)
+    d = max(1.05, sz * 0.72)
+    crest_y = sy + 0.24
+    crown = Entity(
+        parent=root,
+        model="cube",
+        color=color.rgb32(250, 204, 21),
+        scale=(w, 0.24, d),
+        position=(0.0, crest_y, 0.0),
+        unlit=True,
+    )
+    Entity(parent=crown, model="cube", color=color.rgb32(253, 224, 71), scale=(0.24, 2.20, 0.24), position=(0.0, 1.20, 0.0), rotation_y=45.0, unlit=True)
+    Entity(parent=crown, model="cube", color=color.rgb32(*ring_rgb), scale=(0.22, 1.65, 0.22), position=(-0.44, 0.92, 0.0), rotation_z=18.0, unlit=True)
+    Entity(parent=crown, model="cube", color=color.rgb32(*ring_rgb), scale=(0.22, 1.65, 0.22), position=(0.44, 0.92, 0.0), rotation_z=-18.0, unlit=True)
+    Entity(parent=crown, model="cube", color=color.rgb32(248, 250, 252), scale=(0.18, 0.95, 0.18), position=(0.0, 1.40, 0.36), rotation_y=45.0, unlit=True)
+
+    ring_mesh = build_ring_mesh(16, inner_r=0.78, outer_r=1.0)
+    is_quad = ring_mesh == "quad"
+    ring_r = max(sx, sz) * 0.82
+    mythic_ring = Entity(
+        parent=root,
+        model=ring_mesh,
+        rotation_x=90.0 if is_quad else 0.0,
+        position=(0.0, 0.14, 0.0),
+        scale=(ring_r, ring_r, 1.0) if is_quad else (ring_r, 1.0, ring_r),
+        color=color.rgba32(ring_rgb[0], ring_rgb[1], ring_rgb[2], 145),
+        unlit=True,
+        double_sided=True,
+    )
+    apply_additive_blend(mythic_ring)
+    apply_depth_write(mythic_ring, False)
+
+    aura = Entity(
+        parent=root,
+        model="cube",
+        color=color.rgba32(244, 63, 94, 78),
+        scale=(sx * 1.28, sy * 1.14, sz * 1.28),
+        position=(0.0, sy * 0.56, 0.0),
+        unlit=True,
+        enabled=False,
+    )
+    apply_alpha_transparency(aura)
+    return crown, aura, mythic_ring
+
+
+def _build_extended_monster_parts(
+    root: Any,
+    enemy_id: str,
+    tier: str,
+    base_rgb: tuple[int, int, int],
+    base_col: Any,
+    eye_col: Any,
+    is_raider: bool,
+    sx: float,
+    sy: float,
+    sz: float,
+) -> tuple[Any, Any, Any, Any, tuple[Any, Any] | None, dict[str, Any]] | None:
+    """확장 32종(일반 19 + 중간보스 8 + 레어보스 5)의 고유 다관절 3D 모델을 생성한다."""
+    from ursina import Entity, color
+
+    dark_col = color.rgb32(*_rgb_tinted(base_rgb, 0.65))
+    mid_col = color.rgb32(*_rgb_tinted(base_rgb, 0.85))
+    light_col = color.rgb32(*_rgb_tinted(base_rgb, 1.18))
+    crown: Any = None
+    aura: Any = None
+    hp_bar: tuple[Any, Any] | None = None
+
+    # ------------------------------------------------------------------
+    # 1. 슬라임 변종 (toxic_slime, magma_slime, golden_slime_king)
+    # ------------------------------------------------------------------
+    if enemy_id in ("toxic_slime", "magma_slime", "golden_slime_king"):
+        sxz = sx
+        sh = sy
+        alpha_v = 220 if enemy_id != "toxic_slime" else 205
+        slime_col = color.rgba32(base_rgb[0], base_rgb[1], base_rgb[2], alpha_v)
+        body = Entity(parent=root, model="cube", color=slime_col, scale=(sxz, sh, sxz), position=(0.0, sh * 0.5, 0.0))
+        apply_alpha_transparency(body)
+        if enemy_id == "toxic_slime":
+            nuc_col = color.rgb32(107, 33, 168)
+            rim_col = color.rgb32(77, 124, 15)
+            slime_eye = color.rgb32(217, 249, 157)
+        elif enemy_id == "magma_slime":
+            nuc_col = color.rgb32(253, 224, 71)
+            rim_col = color.rgb32(68, 64, 60)
+            slime_eye = color.rgb32(254, 240, 138)
+        else:
+            nuc_col = color.rgb32(254, 240, 138)
+            rim_col = color.rgb32(217, 119, 6)
+            slime_eye = color.rgb32(120, 53, 15)
+        nucleus = Entity(
+            parent=root,
+            model="cube",
+            color=nuc_col,
+            scale=(sxz * 0.44, sh * 0.44, sxz * 0.44),
+            position=(0.0, sh * 0.46, 0.0),
+            unlit=(enemy_id != "toxic_slime"),
+        )
+        Entity(parent=root, model="cube", color=rim_col, scale=(sxz * 1.10, sh * 0.20, sxz * 1.10), position=(0.0, sh * 0.10, 0.0))
+        if enemy_id == "toxic_slime":
+            Entity(parent=root, model="cube", color=color.rgb32(190, 242, 100), scale=(0.24, 0.18, 0.24), position=(-0.22, sh + 0.04, 0.12), unlit=True)
+            Entity(parent=root, model="cube", color=color.rgb32(163, 230, 53), scale=(0.18, 0.14, 0.18), position=(0.24, sh + 0.02, -0.14), unlit=True)
+        elif enemy_id == "magma_slime":
+            Entity(parent=root, model="cube", color=color.rgb32(41, 37, 36), scale=(sxz * 0.34, sh * 0.48, 0.14), position=(-sxz * 0.46, sh * 0.45, 0.0))
+            Entity(parent=root, model="cube", color=color.rgb32(41, 37, 36), scale=(sxz * 0.34, sh * 0.48, 0.14), position=(sxz * 0.46, sh * 0.45, 0.0))
+        else:
+            # 황금 슬라임 왕 내부 보석 덩어리
+            Entity(parent=root, model="cube", color=color.rgb32(239, 68, 68), scale=(0.34, 0.34, 0.34), position=(-0.48, sh * 0.42, 0.22), rotation_y=45.0, unlit=True)
+            Entity(parent=root, model="cube", color=color.rgb32(56, 189, 248), scale=(0.34, 0.34, 0.34), position=(0.48, sh * 0.50, -0.22), rotation_y=45.0, unlit=True)
+        Entity(parent=root, model="cube", color=slime_eye, scale=(sxz * 0.15, sh * 0.18, 0.08), position=(-sxz * 0.22, sh * 0.62, sxz * 0.52), unlit=True)
+        Entity(parent=root, model="cube", color=slime_eye, scale=(sxz * 0.15, sh * 0.18, 0.08), position=(sxz * 0.22, sh * 0.62, sxz * 0.52), unlit=True)
+        anim_parts: dict[str, Any] = {
+            "style": "slime",
+            "nucleus": nucleus,
+            "base_sxz": sxz,
+            "base_sy": sh,
+            "nuc_y": sh * 0.46,
+        }
+        if tier == "rare_boss":
+            crown, aura, mring = _attach_mythic_crest(root, sx, sy, sz, ring_rgb=(250, 204, 21))
+            anim_parts["mythic_ring"] = mring
+        else:
+            hp_bar = _attach_mob_hp_bar(root, sy)
+        return (body, slime_col, crown, aura, hp_bar, anim_parts)
+
+    # ------------------------------------------------------------------
+    # 2. 사족 야수 (wild_boar, frost_wolf, alpha_bloodwolf)
+    # ------------------------------------------------------------------
+    if enemy_id in ("wild_boar", "frost_wolf", "alpha_bloodwolf"):
+        is_boar = enemy_id == "wild_boar"
+        is_alpha = enemy_id == "alpha_bloodwolf"
+        sc = 1.52 if is_alpha else (1.06 if enemy_id == "frost_wolf" else 1.0)
+        body_w = (0.72 if is_boar else 0.58) * sc
+        body_h = (0.50 if is_boar else 0.46) * sc
+        body_l = (1.02 if is_boar else 0.98) * sc
+        leg_h = (0.34 if is_boar else 0.40) * sc
+        body_y = leg_h + body_h * 0.48
+        body = Entity(parent=root, model="cube", color=base_col, scale=(body_w, body_h, body_l), position=(0.0, body_y, 0.0))
+        head_y = body_y + body_h * 0.25
+        Entity(parent=root, model="cube", color=mid_col if is_boar else base_col, scale=(body_w * 0.72, body_h * 0.78, body_w * 0.76), position=(0.0, head_y, body_l * 0.54))
+        Entity(parent=root, model="cube", color=dark_col, scale=(body_w * 0.44, body_h * 0.42, body_w * 0.42), position=(0.0, head_y - 0.06 * sc, body_l * 0.78))
+        if is_boar:
+            # 멧돼지 상아 2개 + 갈기 능선
+            Entity(parent=root, model="cube", color=color.rgb32(254, 243, 199), scale=(0.08, 0.22, 0.12), position=(-0.18, head_y - 0.02, body_l * 0.86), rotation_x=-28.0)
+            Entity(parent=root, model="cube", color=color.rgb32(254, 243, 199), scale=(0.08, 0.22, 0.12), position=(0.18, head_y - 0.02, body_l * 0.86), rotation_x=-28.0)
+            Entity(parent=root, model="cube", color=dark_col, scale=(0.24, 0.16, 0.78), position=(0.0, body_y + body_h * 0.55, 0.02))
+            q_eye = color.rgb32(244, 63, 94) if is_raider else color.rgb32(251, 191, 36)
+        elif enemy_id == "frost_wolf":
+            # 서리 늑대 얼음 갈기 + 등 고드름
+            Entity(parent=root, model="cube", color=color.rgb32(224, 242, 254), scale=(body_w * 1.12, body_h * 0.70, body_l * 0.34), position=(0.0, body_y + 0.06, body_l * 0.24))
+            Entity(parent=root, model="cube", color=color.rgb32(186, 230, 253), scale=(0.14, 0.28, 0.14), position=(0.0, body_y + body_h * 0.62, -0.06), rotation_x=-18.0, unlit=True)
+            q_eye = color.rgb32(56, 189, 248)
+        else:
+            # 핏빛 알파 늑대 진홍 갈기 + 송곳니
+            Entity(parent=root, model="cube", color=color.rgb32(220, 38, 38), scale=(body_w * 1.16, body_h * 0.74, body_l * 0.42), position=(0.0, body_y + 0.10, body_l * 0.22))
+            Entity(parent=root, model="cube", color=color.rgb32(248, 113, 113), scale=(0.18, 0.36, 0.22), position=(0.0, body_y + body_h * 0.66, -0.10), unlit=True)
+            q_eye = color.rgb32(250, 204, 21)
+        Entity(parent=root, model="cube", color=dark_col, scale=(0.12 * sc, 0.20 * sc, 0.10 * sc), position=(-body_w * 0.25, head_y + body_h * 0.48, body_l * 0.50))
+        Entity(parent=root, model="cube", color=dark_col, scale=(0.12 * sc, 0.20 * sc, 0.10 * sc), position=(body_w * 0.25, head_y + body_h * 0.48, body_l * 0.50))
+        Entity(parent=root, model="cube", color=q_eye, scale=(0.10 * sc, 0.09 * sc, 0.06), position=(-body_w * 0.22, head_y + 0.06 * sc, body_l * 0.76), unlit=True)
+        Entity(parent=root, model="cube", color=q_eye, scale=(0.10 * sc, 0.09 * sc, 0.06), position=(body_w * 0.22, head_y + 0.06 * sc, body_l * 0.76), unlit=True)
+        leg_fl = Entity(parent=root, model="cube", color=dark_col, scale=(0.16 * sc, leg_h, 0.16 * sc), position=(-body_w * 0.34, leg_h * 0.5, body_l * 0.34))
+        leg_fr = Entity(parent=root, model="cube", color=dark_col, scale=(0.16 * sc, leg_h, 0.16 * sc), position=(body_w * 0.34, leg_h * 0.5, body_l * 0.34))
+        leg_bl = Entity(parent=root, model="cube", color=dark_col, scale=(0.16 * sc, leg_h, 0.16 * sc), position=(-body_w * 0.34, leg_h * 0.5, -body_l * 0.34))
+        leg_br = Entity(parent=root, model="cube", color=dark_col, scale=(0.16 * sc, leg_h, 0.16 * sc), position=(body_w * 0.34, leg_h * 0.5, -body_l * 0.34))
+        tail = Entity(parent=root, model="cube", color=light_col, scale=(0.14 * sc, 0.14 * sc, 0.44 * sc), position=(0.0, body_y + 0.08 * sc, -body_l * 0.62), rotation_x=24.0)
+        anim_parts = {"style": "quadruped", "legs_4": (leg_fl, leg_fr, leg_bl, leg_br), "tail": tail}
+        if tier == "mid_boss":
+            crown, aura = _attach_elite_crown(root, sx, sy, sz)
+        else:
+            hp_bar = _attach_mob_hp_bar(root, sy)
+        return (body, base_col, crown, aura, hp_bar, anim_parts)
+
+    # ------------------------------------------------------------------
+    # 3. 박쥐 비행형 (night_bat)
+    # ------------------------------------------------------------------
+    if enemy_id == "night_bat":
+        body = Entity(parent=root, model="cube", color=base_col, scale=(0.34, 0.40, 0.30), position=(0.0, 0.92, 0.0))
+        Entity(parent=root, model="cube", color=dark_col, scale=(0.10, 0.18, 0.08), position=(-0.12, 1.18, 0.04))
+        Entity(parent=root, model="cube", color=dark_col, scale=(0.10, 0.18, 0.08), position=(0.12, 1.18, 0.04))
+        Entity(parent=root, model="cube", color=color.rgb32(244, 63, 94), scale=(0.08, 0.08, 0.05), position=(-0.09, 0.98, 0.16), unlit=True)
+        Entity(parent=root, model="cube", color=color.rgb32(244, 63, 94), scale=(0.08, 0.08, 0.05), position=(0.09, 0.98, 0.16), unlit=True)
+        wing_l = Entity(parent=root, position=(-0.18, 0.96, 0.0))
+        Entity(parent=wing_l, model="cube", color=mid_col, scale=(0.56, 0.06, 0.32), position=(-0.28, 0.0, 0.0))
+        Entity(parent=wing_l, model="cube", color=dark_col, scale=(0.30, 0.05, 0.24), position=(-0.60, -0.04, -0.04))
+        wing_r = Entity(parent=root, position=(0.18, 0.96, 0.0))
+        Entity(parent=wing_r, model="cube", color=mid_col, scale=(0.56, 0.06, 0.32), position=(0.28, 0.0, 0.0))
+        Entity(parent=wing_r, model="cube", color=dark_col, scale=(0.30, 0.05, 0.24), position=(0.60, -0.04, -0.04))
+        anim_parts = {"style": "bat", "wing_l": wing_l, "wing_r": wing_r}
+        hp_bar = _attach_mob_hp_bar(root, sy + 0.55)
+        return (body, base_col, crown, aura, hp_bar, anim_parts)
+
+    # ------------------------------------------------------------------
+    # 4. 거미 8족형 (venom_spider, broodmother_arachne)
+    # ------------------------------------------------------------------
+    if enemy_id in ("venom_spider", "broodmother_arachne"):
+        sc = 1.72 if enemy_id == "broodmother_arachne" else 1.0
+        venom_col = color.rgb32(163, 230, 53)
+        body = Entity(parent=root, model="cube", color=base_col, scale=(0.56 * sc, 0.34 * sc, 0.52 * sc), position=(0.0, 0.38 * sc, 0.14 * sc))
+        Entity(parent=root, model="cube", color=dark_col, scale=(0.74 * sc, 0.50 * sc, 0.78 * sc), position=(0.0, 0.48 * sc, -0.42 * sc))
+        Entity(parent=root, model="cube", color=venom_col, scale=(0.38 * sc, 0.18 * sc, 0.46 * sc), position=(0.0, 0.74 * sc, -0.42 * sc), unlit=True)
+        for ex in (-0.16, -0.06, 0.06, 0.16):
+            Entity(parent=root, model="cube", color=venom_col, scale=(0.07 * sc, 0.07 * sc, 0.05), position=(ex * sc, 0.44 * sc, 0.42 * sc), unlit=True)
+        legs_l: list[Any] = []
+        legs_r: list[Any] = []
+        for idx, z_off in enumerate((0.28, 0.08, -0.12, -0.32)):
+            ll = Entity(parent=root, position=(-0.28 * sc, 0.34 * sc, z_off * sc))
+            Entity(parent=ll, model="cube", color=mid_col, scale=(0.54 * sc, 0.10 * sc, 0.10 * sc), position=(-0.26 * sc, -0.10 * sc, 0.0), rotation_z=28.0)
+            legs_l.append(ll)
+            lr = Entity(parent=root, position=(0.28 * sc, 0.34 * sc, z_off * sc))
+            Entity(parent=lr, model="cube", color=mid_col, scale=(0.54 * sc, 0.10 * sc, 0.10 * sc), position=(0.26 * sc, -0.10 * sc, 0.0), rotation_z=-28.0)
+            legs_r.append(lr)
+        anim_parts = {"style": "spider", "legs_l": tuple(legs_l), "legs_r": tuple(legs_r)}
+        if tier == "mid_boss":
+            crown, aura = _attach_elite_crown(root, sx, sy, sz)
+        else:
+            hp_bar = _attach_mob_hp_bar(root, sy)
+        return (body, base_col, crown, aura, hp_bar, anim_parts)
+
+    # ------------------------------------------------------------------
+    # 5. 인간형·고블린·궁수·정찰병·주술사·석궁병·기사·암살자 (7종 일반)
+    # ------------------------------------------------------------------
+    if enemy_id in (
+        "meadow_archer",
+        "bandit_scout",
+        "goblin_archer",
+        "goblin_shaman",
+        "iron_crossbowman",
+        "crystal_knight",
+        "void_stalker",
+    ):
+        is_gob = enemy_id in ("goblin_archer", "goblin_shaman")
+        is_tall = enemy_id in ("crystal_knight", "void_stalker")
+        sc = 1.18 if enemy_id == "crystal_knight" else (1.08 if enemy_id == "void_stalker" else (0.94 if is_gob else 1.0))
+        leg_h = 0.44 * sc
+        torso_h = 0.56 * sc
+        torso_w = (0.62 if enemy_id == "crystal_knight" else 0.50) * sc
+        torso_y = leg_h + torso_h * 0.5
+        head_y = leg_h + torso_h + 0.24 * sc
+        body = Entity(parent=root, model="cube", color=base_col, scale=(torso_w, torso_h, 0.36 * sc), position=(0.0, torso_y, 0.0))
+        head_col = light_col if is_gob else (color.rgb32(253, 230, 138) if enemy_id in ("meadow_archer", "bandit_scout") else dark_col)
+        Entity(parent=root, model="cube", color=head_col, scale=(0.44 * sc, 0.42 * sc, 0.42 * sc), position=(0.0, head_y, 0.02))
+        if is_gob:
+            Entity(parent=root, model="cube", color=dark_col, scale=(0.24, 0.10, 0.08), position=(-0.32, head_y + 0.04, 0.02), rotation_z=22.0)
+            Entity(parent=root, model="cube", color=dark_col, scale=(0.24, 0.10, 0.08), position=(0.32, head_y + 0.04, 0.02), rotation_z=-22.0)
+        else:
+            # 후드/투구
+            hood_col = color.rgb32(153, 27, 27) if enemy_id == "bandit_scout" else (color.rgb32(56, 224, 240) if enemy_id == "crystal_knight" else dark_col)
+            Entity(parent=root, model="cube", color=hood_col, scale=(0.48 * sc, 0.16 * sc, 0.46 * sc), position=(0.0, head_y + 0.18 * sc, 0.0))
+        b_eye = (
+            color.rgb32(232, 121, 249) if enemy_id == "void_stalker"
+            else (color.rgb32(56, 224, 240) if enemy_id == "crystal_knight"
+                  else (color.rgb32(192, 132, 252) if enemy_id == "goblin_shaman" else eye_col))
+        )
+        Entity(parent=root, model="cube", color=b_eye, scale=(0.09 * sc, 0.08 * sc, 0.05), position=(-0.11 * sc, head_y + 0.02, 0.23 * sc), unlit=(is_tall or enemy_id == "goblin_shaman"))
+        Entity(parent=root, model="cube", color=b_eye, scale=(0.09 * sc, 0.08 * sc, 0.05), position=(0.11 * sc, head_y + 0.02, 0.23 * sc), unlit=(is_tall or enemy_id == "goblin_shaman"))
+
+        leg_l = Entity(parent=root, model="cube", color=dark_col, scale=(0.18 * sc, leg_h, 0.20 * sc), position=(-0.14 * sc, leg_h * 0.5, 0.0))
+        leg_r = Entity(parent=root, model="cube", color=dark_col, scale=(0.18 * sc, leg_h, 0.20 * sc), position=(0.14 * sc, leg_h * 0.5, 0.0))
+        arm_l = Entity(parent=root, model="cube", color=mid_col, scale=(0.16 * sc, 0.46 * sc, 0.16 * sc), position=(-(torso_w * 0.5 + 0.10 * sc), torso_y + 0.04, 0.02))
+        arm_r = Entity(parent=root, model="cube", color=mid_col, scale=(0.16 * sc, 0.46 * sc, 0.16 * sc), position=(torso_w * 0.5 + 0.10 * sc, torso_y + 0.04, 0.02))
+
+        if enemy_id in ("meadow_archer", "goblin_archer"):
+            # 등 화살통 + 오른손 활
+            Entity(parent=root, model="cube", color=color.rgb32(120, 53, 15), scale=(0.18, 0.42, 0.14), position=(-0.10, torso_y + 0.08, -0.24), rotation_z=16.0)
+            Entity(parent=arm_r, model="cube", color=color.rgb32(176, 125, 79), scale=(0.07, 0.64, 0.10), position=(0.0, -0.06, 0.24))
+            if enemy_id == "goblin_archer":
+                Entity(parent=arm_r, model="cube", color=color.rgb32(132, 204, 22), scale=(0.08, 0.08, 0.36), position=(0.0, -0.06, 0.34), unlit=True)
+        elif enemy_id == "bandit_scout":
+            # 쌍단검 + 진홍 스카프
+            Entity(parent=root, model="cube", color=color.rgb32(220, 38, 38), scale=(0.54, 0.12, 0.40), position=(0.0, torso_y + 0.24, 0.02))
+            Entity(parent=arm_l, model="cube", color=color.rgb32(203, 213, 225), scale=(0.07, 0.08, 0.42), position=(0.0, -0.16, 0.22))
+            Entity(parent=arm_r, model="cube", color=color.rgb32(203, 213, 225), scale=(0.07, 0.08, 0.42), position=(0.0, -0.16, 0.22))
+        elif enemy_id == "goblin_shaman":
+            # 주술사 토템 지팡이 + 보라 오브
+            Entity(parent=arm_r, model="cube", color=color.rgb32(120, 53, 15), scale=(0.08, 0.96, 0.08), position=(0.0, 0.08, 0.22))
+            Entity(parent=arm_r, model="cube", color=color.rgb32(192, 132, 252), scale=(0.20, 0.20, 0.20), position=(0.0, 0.58, 0.22), rotation_y=45.0, unlit=True)
+        elif enemy_id == "iron_crossbowman":
+            # 철갑 어깨 + 가로 석궁
+            Entity(parent=root, model="cube", color=color.rgb32(148, 163, 184), scale=(0.22, 0.20, 0.34), position=(-0.34, torso_y + 0.24, 0.0))
+            Entity(parent=root, model="cube", color=color.rgb32(148, 163, 184), scale=(0.22, 0.20, 0.34), position=(0.34, torso_y + 0.24, 0.0))
+            Entity(parent=arm_r, model="cube", color=color.rgb32(71, 85, 105), scale=(0.12, 0.12, 0.56), position=(0.0, -0.10, 0.30))
+            Entity(parent=arm_r, model="cube", color=color.rgb32(203, 213, 225), scale=(0.56, 0.08, 0.08), position=(0.0, -0.10, 0.44))
+        elif enemy_id == "crystal_knight":
+            # 수정 타워 방패 + 수정 창검 + 견갑
+            Entity(parent=root, model="cube", color=light_col, scale=(0.28, 0.26, 0.42), position=(-0.44, torso_y + 0.28, 0.0))
+            Entity(parent=root, model="cube", color=light_col, scale=(0.28, 0.26, 0.42), position=(0.44, torso_y + 0.28, 0.0))
+            Entity(parent=arm_l, model="cube", color=color.rgb32(56, 224, 240), scale=(0.12, 0.72, 0.46), position=(-0.12, -0.06, 0.18), unlit=True)
+            Entity(parent=arm_r, model="cube", color=color.rgb32(165, 180, 252), scale=(0.10, 0.12, 0.92), position=(0.0, -0.14, 0.46), unlit=True)
+        else:
+            # void_stalker: 쌍 공허 에너지 검 + 망토
+            Entity(parent=root, model="cube", color=color.rgb32(59, 7, 100), scale=(0.54, 0.74, 0.10), position=(0.0, torso_y - 0.06, -0.22), rotation_x=10.0)
+            Entity(parent=arm_l, model="cube", color=color.rgb32(192, 132, 252), scale=(0.08, 0.09, 0.68), position=(0.0, -0.16, 0.34), unlit=True)
+            Entity(parent=arm_r, model="cube", color=color.rgb32(192, 132, 252), scale=(0.08, 0.09, 0.68), position=(0.0, -0.16, 0.34), unlit=True)
+
+        anim_parts = {"style": "biped", "leg_l": leg_l, "leg_r": leg_r, "arm_l": arm_l, "arm_r": arm_r}
+        hp_bar = _attach_mob_hp_bar(root, sy)
+        return (body, base_col, crown, aura, hp_bar, anim_parts)
+
+    # ------------------------------------------------------------------
+    # 6. 부유 정령·드론·망령 (frost_wisp, prism_drone, shadow_wraith)
+    # ------------------------------------------------------------------
+    if enemy_id in ("frost_wisp", "prism_drone", "shadow_wraith"):
+        if enemy_id == "shadow_wraith":
+            body = Entity(parent=root, model="cube", color=base_col, scale=(0.56, 0.92, 0.44), position=(0.0, 1.02, 0.0))
+            Entity(parent=root, model="cube", color=dark_col, scale=(0.38, 0.46, 0.32), position=(0.0, 0.42, 0.0))
+            Entity(parent=root, model="cube", color=color.rgb32(30, 27, 75), scale=(0.48, 0.44, 0.46), position=(0.0, 1.54, 0.04))
+            Entity(parent=root, model="cube", color=color.rgb32(244, 63, 94), scale=(0.11, 0.09, 0.06), position=(-0.12, 1.56, 0.28), unlit=True)
+            Entity(parent=root, model="cube", color=color.rgb32(244, 63, 94), scale=(0.11, 0.09, 0.06), position=(0.12, 1.56, 0.28), unlit=True)
+            orbit_root = Entity(parent=root, position=(0.0, 1.06, 0.0))
+            shards_l: list[Any] = []
+            for idx in range(3):
+                ang = idx * (math.tau / 3.0)
+                shards_l.append(Entity(parent=orbit_root, model="cube", color=color.rgb32(168, 85, 247), scale=(0.14, 0.28, 0.14), position=(math.cos(ang) * 0.62, 0.08 * (idx - 1), math.sin(ang) * 0.62), unlit=True))
+            halo = Entity(parent=root, model="cube", color=color.rgba32(99, 102, 241, 76), scale=(0.82, 0.12, 0.82), position=(0.0, 1.66, 0.0), unlit=True, double_sided=True)
+            apply_additive_blend(halo)
+            anim_parts = {"style": "wisp", "orbit_root": orbit_root, "shards": tuple(shards_l), "halo": halo}
+        else:
+            core_y = 0.86
+            body = Entity(parent=root, model="cube", color=base_col, scale=(0.52, 0.64, 0.52), position=(0.0, core_y, 0.0), rotation_y=45.0, unlit=True)
+            inner_c = color.rgb32(240, 249, 255) if enemy_id == "frost_wisp" else color.rgb32(244, 63, 94)
+            Entity(parent=root, model="cube", color=inner_c, scale=(0.24, 0.28, 0.24), position=(0.0, core_y, 0.18 if enemy_id == "prism_drone" else 0.0), unlit=True)
+            halo = Entity(parent=root, model="cube", color=color.rgba32(base_rgb[0], base_rgb[1], base_rgb[2], 82), scale=(0.80, 0.14 if enemy_id == "prism_drone" else 0.72, 0.80), position=(0.0, core_y, 0.0), unlit=True, double_sided=True)
+            apply_additive_blend(halo)
+            orbit_root = Entity(parent=root, position=(0.0, core_y, 0.0))
+            shards_l = []
+            for idx in range(3):
+                ang = idx * (math.tau / 3.0)
+                sh_c = color.rgb32(224, 242, 254) if enemy_id == "frost_wisp" else color.rgb32(56, 224, 240)
+                shards_l.append(Entity(parent=orbit_root, model="cube", color=sh_c, scale=(0.14, 0.34, 0.14), position=(math.cos(ang) * 0.58, 0.05 * (idx - 1), math.sin(ang) * 0.58), rotation_y=45.0, unlit=True))
+            anim_parts = {"style": "wisp", "orbit_root": orbit_root, "shards": tuple(shards_l), "halo": halo}
+        hp_bar = _attach_mob_hp_bar(root, sy)
+        return (body, base_col, crown, aura, hp_bar, anim_parts)
+
+    # ------------------------------------------------------------------
+    # 7. 중장갑 거인형 일반 몹 (forest_treant, snow_yeti, rune_golem)
+    # ------------------------------------------------------------------
+    if enemy_id in ("forest_treant", "snow_yeti", "rune_golem"):
+        sc = sy / 2.05
+        body = Entity(parent=root, model="cube", color=base_col, scale=(1.04 * sc, 0.96 * sc, 0.82 * sc), position=(0.0, 1.18 * sc, 0.0))
+        leg_l = Entity(parent=root, model="cube", color=dark_col, scale=(0.36 * sc, 0.64 * sc, 0.42 * sc), position=(-0.30 * sc, 0.32 * sc, 0.0))
+        leg_r = Entity(parent=root, model="cube", color=dark_col, scale=(0.36 * sc, 0.64 * sc, 0.42 * sc), position=(0.30 * sc, 0.32 * sc, 0.0))
+        arm_l = Entity(parent=root, model="cube", color=mid_col, scale=(0.34 * sc, 0.96 * sc, 0.36 * sc), position=(-0.72 * sc, 0.96 * sc, 0.08))
+        arm_r = Entity(parent=root, model="cube", color=mid_col, scale=(0.34 * sc, 0.96 * sc, 0.36 * sc), position=(0.72 * sc, 0.96 * sc, 0.08))
+        Entity(parent=root, model="cube", color=dark_col if enemy_id != "snow_yeti" else light_col, scale=(0.56 * sc, 0.44 * sc, 0.54 * sc), position=(0.0, 1.76 * sc, 0.10))
+        if enemy_id == "forest_treant":
+            Entity(parent=root, model="cube", color=color.rgb32(21, 128, 61), scale=(1.32 * sc, 0.44 * sc, 1.12 * sc), position=(0.0, 2.02 * sc, 0.0))
+            core = Entity(parent=root, model="cube", color=color.rgb32(245, 158, 11), scale=(0.28 * sc, 0.34 * sc, 0.10), position=(0.0, 1.20 * sc, 0.43 * sc), unlit=True)
+            h_eye = color.rgb32(250, 204, 21)
+        elif enemy_id == "snow_yeti":
+            Entity(parent=root, model="cube", color=color.rgb32(186, 230, 253), scale=(0.44 * sc, 0.36 * sc, 0.58 * sc), position=(-0.66 * sc, 1.56 * sc, 0.0))
+            Entity(parent=root, model="cube", color=color.rgb32(186, 230, 253), scale=(0.44 * sc, 0.36 * sc, 0.58 * sc), position=(0.66 * sc, 1.56 * sc, 0.0))
+            Entity(parent=root, model="cube", color=color.rgb32(148, 163, 184), scale=(0.14 * sc, 0.36 * sc, 0.14 * sc), position=(-0.28 * sc, 2.04 * sc, 0.12), rotation_z=22.0)
+            Entity(parent=root, model="cube", color=color.rgb32(148, 163, 184), scale=(0.14 * sc, 0.36 * sc, 0.14 * sc), position=(0.28 * sc, 2.04 * sc, 0.12), rotation_z=-22.0)
+            core = None
+            h_eye = color.rgb32(56, 189, 248)
+        else:
+            # rune_golem: 발광 룬 코어 + 부유 룬 어깨
+            Entity(parent=root, model="cube", color=color.rgb32(96, 165, 250), scale=(0.46 * sc, 0.40 * sc, 0.60 * sc), position=(-0.74 * sc, 1.62 * sc, 0.0), unlit=True)
+            Entity(parent=root, model="cube", color=color.rgb32(96, 165, 250), scale=(0.46 * sc, 0.40 * sc, 0.60 * sc), position=(0.74 * sc, 1.62 * sc, 0.0), unlit=True)
+            core = Entity(parent=root, model="cube", color=color.rgb32(147, 197, 253), scale=(0.34 * sc, 0.42 * sc, 0.12), position=(0.0, 1.22 * sc, 0.44 * sc), rotation_z=45.0, unlit=True)
+            h_eye = color.rgb32(147, 197, 253)
+        Entity(parent=root, model="cube", color=h_eye, scale=(0.13 * sc, 0.10 * sc, 0.06), position=(-0.15 * sc, 1.80 * sc, 0.38 * sc), unlit=True)
+        Entity(parent=root, model="cube", color=h_eye, scale=(0.13 * sc, 0.10 * sc, 0.06), position=(0.15 * sc, 1.80 * sc, 0.38 * sc), unlit=True)
+        anim_parts = {"style": "heavy", "leg_l": leg_l, "leg_r": leg_r, "arm_l": arm_l, "arm_r": arm_r, "core": core}
+        hp_bar = _attach_mob_hp_bar(root, sy)
+        return (body, base_col, crown, aura, hp_bar, anim_parts)
+
+    # ------------------------------------------------------------------
+    # 8. 중간보스 중장갑·거신형 (goblin_warlord, elder_treant_warden,
+    #    frost_tyrant_yeti, obsidian_crusher, ancient_rune_sentinel)
+    # ------------------------------------------------------------------
+    if enemy_id in (
+        "goblin_warlord",
+        "elder_treant_warden",
+        "frost_tyrant_yeti",
+        "obsidian_crusher",
+        "ancient_rune_sentinel",
+    ):
+        sc = sy / 2.85
+        body = Entity(parent=root, model="cube", color=base_col, scale=(1.42 * sc, 1.38 * sc, 1.12 * sc), position=(0.0, 1.56 * sc, 0.0))
+        leg_l = Entity(parent=root, model="cube", color=dark_col, scale=(0.52 * sc, 0.88 * sc, 0.60 * sc), position=(-0.44 * sc, 0.44 * sc, 0.0))
+        leg_r = Entity(parent=root, model="cube", color=dark_col, scale=(0.52 * sc, 0.88 * sc, 0.60 * sc), position=(0.44 * sc, 0.44 * sc, 0.0))
+        arm_l = Entity(parent=root, model="cube", color=mid_col, scale=(0.46 * sc, 1.38 * sc, 0.48 * sc), position=(-1.04 * sc, 1.36 * sc, 0.12))
+        arm_r = Entity(parent=root, model="cube", color=mid_col, scale=(0.46 * sc, 1.38 * sc, 0.48 * sc), position=(1.04 * sc, 1.36 * sc, 0.12))
+        Entity(parent=root, model="cube", color=light_col if enemy_id == "goblin_warlord" else dark_col, scale=(0.76 * sc, 0.62 * sc, 0.72 * sc), position=(0.0, 2.38 * sc, 0.14))
+        extra_halo: Any = None
+        if enemy_id == "goblin_warlord":
+            # 고블린 군주: 가시 철견갑·전투 망토·대형 도끼
+            Entity(parent=root, model="cube", color=color.rgb32(153, 27, 27), scale=(1.20 * sc, 1.32 * sc, 0.14 * sc), position=(0.0, 1.48 * sc, -0.62 * sc))
+            Entity(parent=root, model="cube", color=color.rgb32(100, 116, 139), scale=(0.58 * sc, 0.44 * sc, 0.66 * sc), position=(-0.92 * sc, 2.18 * sc, 0.0))
+            Entity(parent=root, model="cube", color=color.rgb32(100, 116, 139), scale=(0.58 * sc, 0.44 * sc, 0.66 * sc), position=(0.92 * sc, 2.18 * sc, 0.0))
+            Entity(parent=arm_r, model="cube", color=color.rgb32(203, 213, 225), scale=(0.18 * sc, 0.56 * sc, 1.35 * sc), position=(0.0, -0.48 * sc, 0.62 * sc))
+            core = None
+        elif enemy_id == "elder_treant_warden":
+            # 고목 수호자: 광폭 수관 + 호박석 심장
+            Entity(parent=root, model="cube", color=color.rgb32(21, 128, 61), scale=(1.82 * sc, 0.62 * sc, 1.56 * sc), position=(0.0, 2.74 * sc, 0.0))
+            core = Entity(parent=root, model="cube", color=color.rgb32(245, 158, 11), scale=(0.42 * sc, 0.52 * sc, 0.14), position=(0.0, 1.60 * sc, 0.58 * sc), unlit=True)
+        elif enemy_id == "frost_tyrant_yeti":
+            # 서리 폭군 예티: 빙결 뿔 + 얼음 심장
+            Entity(parent=root, model="cube", color=color.rgb32(56, 189, 248), scale=(0.24 * sc, 0.68 * sc, 0.24 * sc), position=(-0.44 * sc, 2.76 * sc, 0.10), rotation_z=24.0, unlit=True)
+            Entity(parent=root, model="cube", color=color.rgb32(56, 189, 248), scale=(0.24 * sc, 0.68 * sc, 0.24 * sc), position=(0.44 * sc, 2.76 * sc, 0.10), rotation_z=-24.0, unlit=True)
+            core = Entity(parent=root, model="cube", color=color.rgb32(125, 211, 252), scale=(0.46 * sc, 0.48 * sc, 0.16), position=(0.0, 1.62 * sc, 0.58 * sc), unlit=True)
+        elif enemy_id == "obsidian_crusher":
+            # 흑요석 분쇄자: 용암 균열 코어 + 거대 흑요석 주먹
+            core = Entity(parent=root, model="cube", color=color.rgb32(249, 115, 22), scale=(0.52 * sc, 0.52 * sc, 0.16), position=(0.0, 1.58 * sc, 0.58 * sc), unlit=True)
+            Entity(parent=arm_l, model="cube", color=color.rgb32(234, 88, 12), scale=(0.64 * sc, 0.52 * sc, 0.64 * sc), position=(0.0, -0.68 * sc, 0.08), unlit=True)
+            Entity(parent=arm_r, model="cube", color=color.rgb32(234, 88, 12), scale=(0.64 * sc, 0.52 * sc, 0.64 * sc), position=(0.0, -0.68 * sc, 0.08), unlit=True)
+        else:
+            # ancient_rune_sentinel: 룬 방패 + 룬 미늘창 + 회전 룬 헤일로
+            core = Entity(parent=root, model="cube", color=color.rgb32(96, 165, 250), scale=(0.48 * sc, 0.56 * sc, 0.16), position=(0.0, 1.60 * sc, 0.58 * sc), rotation_z=45.0, unlit=True)
+            Entity(parent=arm_l, model="cube", color=color.rgb32(59, 130, 246), scale=(0.18 * sc, 1.10 * sc, 0.72 * sc), position=(-0.22 * sc, -0.18 * sc, 0.24 * sc), unlit=True)
+            Entity(parent=arm_r, model="cube", color=color.rgb32(147, 197, 253), scale=(0.14 * sc, 0.16 * sc, 1.55 * sc), position=(0.0, -0.40 * sc, 0.68 * sc), unlit=True)
+            extra_halo = Entity(parent=root, model="cube", color=color.rgba32(96, 165, 250, 150), scale=(1.56 * sc, 0.14, 1.56 * sc), position=(0.0, 2.72 * sc, -0.10), unlit=True, double_sided=True)
+            apply_additive_blend(extra_halo)
+        Entity(parent=root, model="cube", color=eye_col, scale=(0.18 * sc, 0.14 * sc, 0.08), position=(-0.20 * sc, 2.42 * sc, 0.52 * sc), unlit=True)
+        Entity(parent=root, model="cube", color=eye_col, scale=(0.18 * sc, 0.14 * sc, 0.08), position=(0.20 * sc, 2.42 * sc, 0.52 * sc), unlit=True)
+        crown, aura = _attach_elite_crown(root, sx, sy, sz)
+        anim_parts = {"style": "boss_heavy", "leg_l": leg_l, "leg_r": leg_r, "arm_l": arm_l, "arm_r": arm_r, "core": core}
+        if extra_halo is not None:
+            anim_parts["halo"] = extra_halo
+        return (body, base_col, crown, aura, hp_bar, anim_parts)
+
+    # ------------------------------------------------------------------
+    # 9. 중간보스 부유형 (crystal_arbiter)
+    # ------------------------------------------------------------------
+    if enemy_id == "crystal_arbiter":
+        body = Entity(parent=root, model="cube", color=base_col, scale=(1.12, 1.54, 0.96), position=(0.0, 1.62, 0.0))
+        Entity(parent=root, model="cube", color=dark_col, scale=(0.76, 0.68, 0.68), position=(0.0, 0.62, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(14, 116, 144), scale=(0.64, 0.60, 0.64), position=(0.0, 2.46, 0.06))
+        core = Entity(parent=root, model="cube", color=color.rgb32(224, 242, 254), scale=(0.36, 0.48, 0.36), position=(0.0, 1.66, 0.48), rotation_y=45.0, unlit=True)
+        Entity(parent=root, model="cube", color=color.rgb32(250, 204, 21), scale=(0.36, 0.12, 0.08), position=(0.0, 2.48, 0.40), unlit=True)
+        orbit_root = Entity(parent=root, position=(0.0, 1.80, 0.0))
+        for idx in range(4):
+            ang = idx * (math.tau * 0.25)
+            Entity(parent=orbit_root, model="cube", color=color.rgb32(103, 232, 249), scale=(0.20, 0.62, 0.20), position=(math.cos(ang) * 1.24, 0.10 * (1 if idx % 2 == 0 else -1), math.sin(ang) * 1.24), rotation_y=45.0, unlit=True)
+        halo = Entity(parent=root, model="cube", color=color.rgba32(6, 182, 212, 165), scale=(1.36, 0.12, 1.36), position=(0.0, 2.74, -0.06), unlit=True, double_sided=True)
+        apply_additive_blend(halo)
+        crown, aura = _attach_elite_crown(root, sx, sy, sz)
+        anim_parts = {"style": "boss_hover", "orbit_root": orbit_root, "core": core, "halo": halo}
+        return (body, base_col, crown, aura, hp_bar, anim_parts)
+
+    # ------------------------------------------------------------------
+    # 10. 레어보스 4종 (midnight_reaper, frostwyrm_drake,
+    #     volcanic_behemoth, void_architect) — golden_slime_king은 위 1번 처리
+    # ------------------------------------------------------------------
+    if enemy_id == "midnight_reaper":
+        body = Entity(parent=root, model="cube", color=base_col, scale=(1.12, 1.72, 0.92), position=(0.0, 1.66, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(15, 23, 42), scale=(0.78, 0.72, 0.68), position=(0.0, 0.62, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(30, 27, 75), scale=(0.74, 0.68, 0.74), position=(0.0, 2.66, 0.08))
+        Entity(parent=root, model="cube", color=color.rgb32(244, 63, 94), scale=(0.18, 0.14, 0.08), position=(-0.18, 2.68, 0.46), unlit=True)
+        Entity(parent=root, model="cube", color=color.rgb32(244, 63, 94), scale=(0.18, 0.14, 0.08), position=(0.18, 2.68, 0.46), unlit=True)
+        # 사신의 대형 핏빛 낫
+        arm_r = Entity(parent=root, position=(0.86, 1.88, 0.18))
+        Entity(parent=arm_r, model="cube", color=color.rgb32(71, 85, 105), scale=(0.14, 2.35, 0.14), position=(0.0, 0.10, 0.36), rotation_x=22.0)
+        Entity(parent=arm_r, model="cube", color=color.rgb32(244, 63, 94), scale=(0.10, 0.32, 1.28), position=(0.0, 1.18, 0.88), unlit=True)
+        orbit_root = Entity(parent=root, position=(0.0, 1.80, 0.0))
+        for idx in range(4):
+            ang = idx * (math.tau * 0.25)
+            Entity(parent=orbit_root, model="cube", color=color.rgb32(244, 63, 94), scale=(0.20, 0.36, 0.20), position=(math.cos(ang) * 1.28, 0.18, math.sin(ang) * 1.28), unlit=True)
+        crown, aura, mring = _attach_mythic_crest(root, sx, sy, sz, ring_rgb=(244, 63, 94))
+        anim_parts = {"style": "boss_hover", "orbit_root": orbit_root, "arm_r": arm_r, "mythic_ring": mring}
+        return (body, base_col, crown, aura, hp_bar, anim_parts)
+
+    if enemy_id == "frostwyrm_drake":
+        # 날개 달린 서리룡
+        body = Entity(parent=root, model="cube", color=base_col, scale=(1.42, 1.12, 2.18), position=(0.0, 1.56, 0.0))
+        Entity(parent=root, model="cube", color=light_col, scale=(0.76, 0.92, 0.78), position=(0.0, 2.26, 1.06), rotation_x=18.0)
+        Entity(parent=root, model="cube", color=dark_col, scale=(0.86, 0.62, 1.08), position=(0.0, 2.54, 1.54))
+        Entity(parent=root, model="cube", color=color.rgb32(186, 230, 253), scale=(0.18, 0.56, 0.18), position=(-0.34, 2.94, 1.32), rotation_z=22.0, unlit=True)
+        Entity(parent=root, model="cube", color=color.rgb32(186, 230, 253), scale=(0.18, 0.56, 0.18), position=(0.34, 2.94, 1.32), rotation_z=-22.0, unlit=True)
+        Entity(parent=root, model="cube", color=color.rgb32(103, 232, 249), scale=(0.18, 0.14, 0.08), position=(-0.24, 2.62, 2.08), unlit=True)
+        Entity(parent=root, model="cube", color=color.rgb32(103, 232, 249), scale=(0.18, 0.14, 0.08), position=(0.24, 2.62, 2.08), unlit=True)
+        tail = Entity(parent=root, model="cube", color=dark_col, scale=(0.56, 0.44, 1.48), position=(0.0, 1.32, -1.62), rotation_x=-14.0)
+        wing_l = Entity(parent=root, position=(-0.74, 1.94, 0.12))
+        Entity(parent=wing_l, model="cube", color=color.rgb32(125, 211, 252), scale=(1.78, 0.14, 1.24), position=(-0.88, 0.0, -0.10))
+        Entity(parent=wing_l, model="cube", color=color.rgb32(224, 242, 254), scale=(0.96, 0.12, 0.86), position=(-1.92, -0.08, -0.24), unlit=True)
+        wing_r = Entity(parent=root, position=(0.74, 1.94, 0.12))
+        Entity(parent=wing_r, model="cube", color=color.rgb32(125, 211, 252), scale=(1.78, 0.14, 1.24), position=(0.88, 0.0, -0.10))
+        Entity(parent=wing_r, model="cube", color=color.rgb32(224, 242, 254), scale=(0.96, 0.12, 0.86), position=(1.92, -0.08, -0.24), unlit=True)
+        crown, aura, mring = _attach_mythic_crest(root, sx, sy, sz, ring_rgb=(56, 189, 248))
+        anim_parts = {"style": "boss_hover", "wing_l": wing_l, "wing_r": wing_r, "tail": tail, "mythic_ring": mring}
+        return (body, base_col, crown, aura, hp_bar, anim_parts)
+
+    if enemy_id == "volcanic_behemoth":
+        body = Entity(parent=root, model="cube", color=base_col, scale=(2.05, 1.82, 1.56), position=(0.0, 1.92, 0.0))
+        leg_l = Entity(parent=root, model="cube", color=color.rgb32(41, 37, 36), scale=(0.80, 1.14, 0.88), position=(-0.68, 0.57, 0.0))
+        leg_r = Entity(parent=root, model="cube", color=color.rgb32(41, 37, 36), scale=(0.80, 1.14, 0.88), position=(0.68, 0.57, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(41, 37, 36), scale=(0.98, 0.78, 1.14), position=(-1.28, 2.66, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(41, 37, 36), scale=(0.98, 0.78, 1.14), position=(1.28, 2.66, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(251, 146, 60), scale=(0.62, 0.24, 0.62), position=(-1.28, 3.10, 0.0), unlit=True)
+        Entity(parent=root, model="cube", color=color.rgb32(251, 146, 60), scale=(0.62, 0.24, 0.62), position=(1.28, 3.10, 0.0), unlit=True)
+        Entity(parent=root, model="cube", color=color.rgb32(68, 64, 60), scale=(1.00, 0.74, 0.96), position=(0.0, 2.94, 0.18))
+        Entity(parent=root, model="cube", color=color.rgb32(253, 224, 71), scale=(0.24, 0.16, 0.08), position=(-0.26, 2.98, 0.68), unlit=True)
+        Entity(parent=root, model="cube", color=color.rgb32(253, 224, 71), scale=(0.24, 0.16, 0.08), position=(0.26, 2.98, 0.68), unlit=True)
+        core = Entity(parent=root, model="cube", color=color.rgb32(253, 224, 71), scale=(0.72, 0.62, 0.20), position=(0.0, 1.98, 0.80), unlit=True)
+        arm_l = Entity(parent=root, model="cube", color=dark_col, scale=(0.66, 1.82, 0.66), position=(-1.50, 1.66, 0.14))
+        arm_r = Entity(parent=root, model="cube", color=dark_col, scale=(0.66, 1.82, 0.66), position=(1.50, 1.66, 0.14))
+        # 화산 대검
+        Entity(parent=arm_r, model="cube", color=color.rgb32(249, 115, 22), scale=(0.26, 0.34, 2.10), position=(0.0, -0.78, 1.05), unlit=True)
+        crown, aura, mring = _attach_mythic_crest(root, sx, sy, sz, ring_rgb=(249, 115, 22))
+        anim_parts = {"style": "boss_heavy", "leg_l": leg_l, "leg_r": leg_r, "arm_l": arm_l, "arm_r": arm_r, "core": core, "mythic_ring": mring}
+        return (body, base_col, crown, aura, hp_bar, anim_parts)
+
+    if enemy_id == "void_architect":
+        body = Entity(parent=root, model="cube", color=base_col, scale=(1.44, 1.92, 1.24), position=(0.0, 1.98, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(46, 16, 101), scale=(0.98, 0.92, 0.86), position=(0.0, 0.78, 0.0))
+        Entity(parent=root, model="cube", color=color.rgb32(30, 27, 75), scale=(0.82, 0.78, 0.82), position=(0.0, 3.04, 0.06))
+        core = Entity(parent=root, model="cube", color=color.rgb32(224, 242, 254), scale=(0.50, 0.64, 0.50), position=(0.0, 2.02, 0.62), rotation_y=45.0, unlit=True)
+        Entity(parent=root, model="cube", color=color.rgb32(56, 224, 240), scale=(0.44, 0.14, 0.08), position=(0.0, 3.06, 0.48), unlit=True)
+        orbit_root = Entity(parent=root, position=(0.0, 2.15, 0.0))
+        for idx in range(6):
+            ang = idx * (math.tau / 6.0)
+            sh_c = color.rgb32(56, 224, 240) if idx % 2 == 0 else color.rgb32(232, 121, 249)
+            Entity(parent=orbit_root, model="cube", color=sh_c, scale=(0.24, 0.88, 0.24), position=(math.cos(ang) * 1.72, 0.16 * (1 if idx % 2 == 0 else -1), math.sin(ang) * 1.72), rotation_y=45.0, unlit=True)
+        halo = Entity(parent=root, model="cube", color=color.rgba32(192, 132, 252, 175), scale=(1.88, 0.14, 1.88), position=(0.0, 3.36, 0.0), unlit=True, double_sided=True)
+        apply_additive_blend(halo)
+        crown, aura, mring = _attach_mythic_crest(root, sx, sy, sz, ring_rgb=(192, 132, 252))
+        anim_parts = {"style": "boss_hover", "orbit_root": orbit_root, "core": core, "halo": halo, "mythic_ring": mring}
+        return (body, base_col, crown, aura, hp_bar, anim_parts)
+
+    return None
+
+
 def build_monster_model(
     parent: Any,
     mob: Any,
     init_pos: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    *,
+    existing_root: Any = None,
 ) -> Any:
-    """5종 몬스터와 3종 보스의 고유 다관절 3D 실루엣을 생성한다."""
+    """40종 몬스터·중간보스·레어보스·메인보스의 고유 다관절 3D 실루엣을 생성한다."""
     from ursina import Entity, color
 
     raw_enemy_id = getattr(mob, "enemy_id", "slime") if mob is not None else "slime"
@@ -411,10 +1025,12 @@ def build_monster_model(
         sx, sy, sz = edef.size
         body_hex = edef.body_color
         is_boss = bool(edef.is_boss)
+        tier = str(getattr(edef, "tier", "regular"))
     else:
         sx, sy, sz = (0.85, 1.2, 0.85)
         body_hex = "#94A3B8"
         is_boss = False
+        tier = "regular"
 
     is_raider = bool(getattr(mob, "is_raider", False)) if mob is not None else False
     base_rgb = _hex_to_rgb255(body_hex)
@@ -422,7 +1038,11 @@ def build_monster_model(
     eye_col = color.rgb32(250, 204, 21) if is_boss else (color.rgb32(244, 63, 94) if is_raider else color.rgb32(15, 23, 42))
 
     safe_init_pos = _safe_pos3(init_pos, (0.0, 0.0, 0.0))
-    root = Entity(parent=parent, position=safe_init_pos)
+    if existing_root is not None:
+        root = existing_root
+        root.position = safe_init_pos
+    else:
+        root = Entity(parent=parent, position=safe_init_pos)
     anim_parts: dict[str, Any] = {"style": "generic"}
     body: Any = None
     crown: Any = None
@@ -699,38 +1319,73 @@ def build_monster_model(
         anim_parts = {"style": "boss_hover", "orbit_root": orbit_root, "core": prism_core, "halo": halo}
 
     else:
-        # 미등록 enemy_id 폴백: 6파트 기본 복셀 모델
-        body = Entity(parent=root, model="cube", color=base_col, scale=(sx, sy * 0.65, sz), position=(0.0, sy * 0.55, 0.0))
-        Entity(parent=root, model="cube", color=base_col, scale=(sx * 0.72, sy * 0.35, sz * 0.72), position=(0.0, sy * 0.92, 0.0))
-        leg_l = Entity(parent=root, model="cube", color=color.rgb32(*_rgb_tinted(base_rgb, 0.7)), scale=(sx * 0.3, sy * 0.35, sz * 0.3), position=(-sx * 0.22, sy * 0.18, 0.0))
-        leg_r = Entity(parent=root, model="cube", color=color.rgb32(*_rgb_tinted(base_rgb, 0.7)), scale=(sx * 0.3, sy * 0.35, sz * 0.3), position=(sx * 0.22, sy * 0.18, 0.0))
-        Entity(parent=root, model="cube", color=eye_col, scale=(0.12, 0.12, 0.06), position=(-sx * 0.2, sy * 0.92, sz * 0.38))
-        Entity(parent=root, model="cube", color=eye_col, scale=(0.12, 0.12, 0.06), position=(sx * 0.2, sy * 0.92, sz * 0.38))
-        anim_parts = {"style": "biped", "leg_l": leg_l, "leg_r": leg_r}
-        if is_boss:
-            crown = Entity(parent=root, model="cube", color=color.rgb32(250, 204, 21), scale=(sx * 0.65, 0.26, sz * 0.65), position=(0.0, sy + 0.16, 0.0), unlit=True)
-            aura = Entity(
-                parent=root,
-                model="cube",
-                color=color.rgba32(244, 63, 94, 72),
-                scale=(sx * 1.18, sy * 1.08, sz * 1.18),
-                position=(0.0, sy * 0.54, 0.0),
-                unlit=True,
-                enabled=False,
-            )
-            apply_alpha_transparency(aura)
+        ext = _build_extended_monster_parts(
+            root,
+            enemy_id,
+            tier,
+            base_rgb,
+            base_col,
+            eye_col,
+            is_raider,
+            sx,
+            sy,
+            sz,
+        )
+        if ext is not None:
+            body, base_col, crown, aura, hp_bar, anim_parts = ext
         else:
-            hp_bar = _attach_mob_hp_bar(root, sy)
+            # 미등록 enemy_id 폴백: 6파트 기본 복셀 모델
+            body = Entity(parent=root, model="cube", color=base_col, scale=(sx, sy * 0.65, sz), position=(0.0, sy * 0.55, 0.0))
+            Entity(parent=root, model="cube", color=base_col, scale=(sx * 0.72, sy * 0.35, sz * 0.72), position=(0.0, sy * 0.92, 0.0))
+            leg_l = Entity(parent=root, model="cube", color=color.rgb32(*_rgb_tinted(base_rgb, 0.7)), scale=(sx * 0.3, sy * 0.35, sz * 0.3), position=(-sx * 0.22, sy * 0.18, 0.0))
+            leg_r = Entity(parent=root, model="cube", color=color.rgb32(*_rgb_tinted(base_rgb, 0.7)), scale=(sx * 0.3, sy * 0.35, sz * 0.3), position=(sx * 0.22, sy * 0.18, 0.0))
+            Entity(parent=root, model="cube", color=eye_col, scale=(0.12, 0.12, 0.06), position=(-sx * 0.2, sy * 0.92, sz * 0.38))
+            Entity(parent=root, model="cube", color=eye_col, scale=(0.12, 0.12, 0.06), position=(sx * 0.2, sy * 0.92, sz * 0.38))
+            anim_parts = {"style": "biped", "leg_l": leg_l, "leg_r": leg_r}
+            if is_boss:
+                crown = Entity(parent=root, model="cube", color=color.rgb32(250, 204, 21), scale=(sx * 0.65, 0.26, sz * 0.65), position=(0.0, sy + 0.16, 0.0), unlit=True)
+                aura = Entity(
+                    parent=root,
+                    model="cube",
+                    color=color.rgba32(244, 63, 94, 72),
+                    scale=(sx * 1.18, sy * 1.08, sz * 1.18),
+                    position=(0.0, sy * 0.54, 0.0),
+                    unlit=True,
+                    enabled=False,
+                )
+                apply_alpha_transparency(aura)
+            else:
+                hp_bar = _attach_mob_hp_bar(root, sy)
+
+    tex_kind = _monster_texture_kind(enemy_id, tier)
+    tex_seed = sum((i + 1) * ord(ch) for i, ch in enumerate(enemy_id or "regular")) & 0xFFFF
+    accent_rgb = (250, 204, 21) if is_boss else _rgb_tinted(base_rgb, 1.22)
+    char_tex = load_character_texture_128(
+        tex_kind,
+        (base_rgb, _rgb_tinted(base_rgb, 0.72), accent_rgb),
+        seed=tex_seed,
+    )
+    if char_tex is not None:
+        _apply_texture_safe(body, char_tex)
+        for key in ("leg_l", "leg_r", "arm_l", "arm_r", "tail"):
+            _apply_texture_safe(anim_parts.get(key), char_tex)
+        legs_4 = anim_parts.get("legs_4")
+        if isinstance(legs_4, tuple):
+            for leg_ent in legs_4:
+                _apply_texture_safe(leg_ent, char_tex)
 
     root._body = body  # type: ignore[attr-defined]
     root._base_color = base_col  # type: ignore[attr-defined]
     root._base_rgb = base_rgb  # type: ignore[attr-defined]
     root._is_boss = is_boss  # type: ignore[attr-defined]
+    root._tier = tier  # type: ignore[attr-defined]
     root._enemy_id = enemy_id  # type: ignore[attr-defined]
     root._hp_bar = hp_bar  # type: ignore[attr-defined]
     root._crown = crown  # type: ignore[attr-defined]
     root._p2_aura = aura  # type: ignore[attr-defined]
     root._anim_parts = anim_parts  # type: ignore[attr-defined]
+    root._char_tex = char_tex  # type: ignore[attr-defined]
+    root._char_tex_kind = tex_kind  # type: ignore[attr-defined]
     return root
 
 
@@ -871,22 +1526,58 @@ def _resolve_npc_label(npc: Any, role: str) -> str:
     return tr("label.npc_villager")
 
 
+def _npc_nameplate_rgb(canonical_role: str) -> tuple[int, int, int]:
+    if canonical_role == "shopkeeper":
+        return (254, 240, 138)
+    if canonical_role == "innkeeper":
+        return (253, 230, 138)
+    if canonical_role == "portal_keeper":
+        return (165, 243, 252)
+    if canonical_role == "guard":
+        return (186, 230, 253)
+    return (220, 252, 231)
+
+
+def _attach_npc_nameplate(root: Any, npc: Any, canonical_role: str) -> Any | None:
+    """NPC용 거리 게이팅 3D 빌보드 이름표를 부착한다(GLB/절차적 공용)."""
+    from ursina import color
+
+    try:
+        from ursina import Text
+    except Exception:  # noqa: BLE001
+        Text = None
+    if Text is None:
+        return None
+    label_text = _resolve_npc_label(npc, canonical_role)
+    nr, ng, nb = _npc_nameplate_rgb(canonical_role)
+    try:
+        return Text(
+            text=label_text,
+            parent=root,
+            position=(0.0, 2.38, 0.0),
+            scale=7.0,
+            origin=(0, 0),
+            color=color.rgb32(nr, ng, nb),
+            billboard=True,
+            unlit=True,
+            enabled=False,
+        )
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def build_npc_model(
     parent: Any,
     npc: Any,
     *,
     init_pos: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    existing_root: Any = None,
 ) -> Any:
     """거점 우호 NPC 5종(상인·여관 주인·포탈 관리인·경비병·마을 주민)의 복셀 모델을 생성한다.
 
     Spec: PROJECT.md §3 F10, §5.4
     """
     from ursina import Entity, color
-
-    try:
-        from ursina import Text
-    except Exception:  # noqa: BLE001
-        Text = None
 
     safe_pos = _safe_pos3(init_pos, (0.0, 0.0, 0.0))
     raw_role = getattr(npc, "role", "villager") if npc is not None else "villager"
@@ -901,13 +1592,18 @@ def build_npc_model(
     if abs(base_yaw) > 360.0:
         base_yaw = math.fmod(base_yaw, 360.0)
 
-    root = Entity(
-        parent=parent,
-        name=f"npc_{npc_id}" if npc_id else f"npc_{canonical_role}",
-        position=safe_pos,
-        scale=(1.0, 1.0, 1.0),
-        rotation_y=base_yaw,
-    )
+    if existing_root is not None:
+        root = existing_root
+        root.position = safe_pos
+        root.rotation_y = base_yaw
+    else:
+        root = Entity(
+            parent=parent,
+            name=f"npc_{npc_id}" if npc_id else f"npc_{canonical_role}",
+            position=safe_pos,
+            scale=(1.0, 1.0, 1.0),
+            rotation_y=base_yaw,
+        )
 
     skin_col = color.rgb32(253, 230, 138)
     eye_col = color.rgb32(15, 23, 42)
@@ -917,47 +1613,50 @@ def build_npc_model(
         leg_rgb = (51, 65, 85)
         torso_rgb = (5, 150, 105)
         sleeve_rgb = (4, 120, 87)
+        accent_rgb = (250, 204, 21)
         torso_base_scale = (0.54, 0.60, 0.34)
         emblem_base_y = 2.10
         emblem_spin = 90.0
-        nameplate_col = color.rgb32(254, 240, 138)
     elif canonical_role == "innkeeper":
         leg_rgb = (87, 53, 35)
         torso_rgb = (159, 18, 57)
         sleeve_rgb = (136, 19, 55)
+        accent_rgb = (251, 191, 36)
         torso_base_scale = (0.54, 0.60, 0.34)
         emblem_base_y = 2.08
         emblem_spin = 45.0
-        nameplate_col = color.rgb32(253, 230, 138)
     elif canonical_role == "portal_keeper":
         leg_rgb = (49, 46, 129)
         torso_rgb = (67, 56, 202)
         sleeve_rgb = (55, 48, 163)
+        accent_rgb = (56, 224, 240)
         torso_base_scale = (0.56, 0.68, 0.36)
         emblem_base_y = 2.14
         emblem_spin = 120.0
-        nameplate_col = color.rgb32(165, 243, 252)
     elif canonical_role == "guard":
         leg_rgb = (71, 85, 105)
         torso_rgb = (100, 116, 139)
         sleeve_rgb = (148, 163, 184)
+        accent_rgb = (56, 189, 248)
         torso_base_scale = (0.58, 0.64, 0.36)
         emblem_base_y = 2.12
         emblem_spin = 35.0
-        nameplate_col = color.rgb32(186, 230, 253)
     else:
         variant_idx = sum(ord(ch) for ch in npc_id) % len(_VILLAGER_TUNIC_PALETTE)
         leg_rgb = (71, 85, 105)
         torso_rgb = _VILLAGER_TUNIC_PALETTE[variant_idx]
         sleeve_rgb = _rgb_tinted(torso_rgb, 0.86)
+        accent_rgb = (217, 179, 104)
         torso_base_scale = (0.52, 0.58, 0.32)
         emblem_base_y = 2.04
         emblem_spin = 40.0
-        nameplate_col = color.rgb32(220, 252, 231)
 
     leg_col = color.rgb32(*leg_rgb)
     torso_col = color.rgb32(*torso_rgb)
     sleeve_col = color.rgb32(*sleeve_rgb)
+    npc_tex_kind = f"npc_{canonical_role}"
+    npc_tex_seed = sum((i + 1) * ord(ch) for i, ch in enumerate(npc_id or canonical_role)) & 0xFFFF
+    npc_tex = load_character_texture_128(npc_tex_kind, (torso_rgb, sleeve_rgb, accent_rgb), seed=npc_tex_seed)
 
     # 하체 (발 원점 y=0.0, 친근한 1.65m 복셀 체형)
     Entity(parent=root, model="cube", color=leg_col, scale=(0.20, 0.54, 0.20), position=(-0.13, 0.27, 0.0))
@@ -973,14 +1672,17 @@ def build_npc_model(
         scale=torso_base_scale,
         position=(0.0, 0.84, 0.0),
     )
+    _apply_texture_safe(torso, npc_tex)
 
     # 좌·우 팔 피벗 (차분한 대기 자세)
     arm_l = Entity(parent=root, position=(-0.37, 1.08, 0.0))
-    Entity(parent=arm_l, model="cube", color=sleeve_col, scale=(0.18, 0.34, 0.20), position=(0.0, -0.17, 0.0))
+    sleeve_l = Entity(parent=arm_l, model="cube", color=sleeve_col, scale=(0.18, 0.34, 0.20), position=(0.0, -0.17, 0.0))
+    _apply_texture_safe(sleeve_l, npc_tex)
     Entity(parent=arm_l, model="cube", color=skin_col, scale=(0.15, 0.22, 0.16), position=(0.0, -0.42, 0.02))
 
     arm_r = Entity(parent=root, position=(0.37, 1.08, 0.0))
-    Entity(parent=arm_r, model="cube", color=sleeve_col, scale=(0.18, 0.34, 0.20), position=(0.0, -0.17, 0.0))
+    sleeve_r = Entity(parent=arm_r, model="cube", color=sleeve_col, scale=(0.18, 0.34, 0.20), position=(0.0, -0.17, 0.0))
+    _apply_texture_safe(sleeve_r, npc_tex)
     Entity(parent=arm_r, model="cube", color=skin_col, scale=(0.15, 0.22, 0.16), position=(0.0, -0.42, 0.02))
 
     # 머리 + 따뜻한 피부톤 + 정면(+Z)의 온화한 눈
@@ -1072,23 +1774,7 @@ def build_npc_model(
         Entity(parent=emblem_root, model="cube", color=color.rgb32(74, 222, 128), scale=(0.15, 0.15, 0.15), position=(0.0, 0.0, 0.0), rotation_y=45.0, unlit=True)
 
     # 거리 게이팅용 3D 빌보드 이름표 (항상 키워드 인자 전용, background=True 금지)
-    label_text = _resolve_npc_label(npc, canonical_role)
-    nameplate: Any = None
-    if Text is not None:
-        try:
-            nameplate = Text(
-                text=label_text,
-                parent=root,
-                position=(0.0, 2.38, 0.0),
-                scale=7.0,
-                origin=(0, 0),
-                color=nameplate_col,
-                billboard=True,
-                unlit=True,
-                enabled=False,
-            )
-        except Exception:  # noqa: BLE001
-            nameplate = None
+    nameplate = _attach_npc_nameplate(root, npc, canonical_role)
 
     root._npc_id = npc_id  # type: ignore[attr-defined]
     root._npc_role = canonical_role  # type: ignore[attr-defined]
@@ -1100,6 +1786,8 @@ def build_npc_model(
     root._emblem = emblem_root  # type: ignore[attr-defined]
     root._emblem_base_y = emblem_base_y  # type: ignore[attr-defined]
     root._nameplate = nameplate  # type: ignore[attr-defined]
+    root._char_tex = npc_tex  # type: ignore[attr-defined]
+    root._char_tex_kind = npc_tex_kind  # type: ignore[attr-defined]
     root._anim_parts = {  # type: ignore[attr-defined]
         "style": "npc",
         "role": canonical_role,

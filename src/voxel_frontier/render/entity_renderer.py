@@ -19,6 +19,9 @@ from voxel_frontier.game.simulation import STATION_RADIUS, SimulationEngine
 from voxel_frontier.render import vfx
 from voxel_frontier.render.atlas import build_radial_shadow_image
 from voxel_frontier.render.mesh_builders import (
+    _apply_texture_safe,
+    _attach_mob_hp_bar,
+    _attach_npc_nameplate,
     build_contact_shadow_entity,
     build_drop_model,
     build_hero_arms,
@@ -28,6 +31,7 @@ from voxel_frontier.render.mesh_builders import (
     build_ring_mesh,
     build_vehicle_model,
     pil_to_texture,
+    resolve_hero_texture_128,
 )
 from voxel_frontier.render.shaders import (
     apply_additive_blend,
@@ -205,9 +209,69 @@ def _safe_list(val: Any) -> list[Any]:
         return []
 
 
+def _try_build_glb_rig(role: str, entity_id: str, parent: Any) -> Any | None:
+    """Opt-in GLB 레지스트리에서 경량 리깅 모델을 조회·생성한다(미등록·오류 시 None 반환)."""
+    if not isinstance(role, str) or not role or not isinstance(entity_id, str) or not entity_id:
+        return None
+    try:
+        from voxel_frontier.render import model_loader
+
+        loader_fn = getattr(model_loader, "try_build_glb_rig", None)
+        if not callable(loader_fn):
+            return None
+        return loader_fn(role, entity_id, parent=parent)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _play_glb_rig_state(
+    rig: Any,
+    state: str,
+    play_t: float,
+    phase_off: float,
+    *,
+    walk_bob: float = 0.0,
+) -> bool:
+    """GLB 리깅 애니메이션 상태를 재생하고 클립 누락 시 절차적 상하 보빙 폴백을 적용한다."""
+    if rig is None:
+        return False
+    played = False
+    play_fn = getattr(rig, "play_state", None)
+    if callable(play_fn):
+        try:
+            played = bool(play_fn(state))
+        except Exception:  # noqa: BLE001
+            played = False
+    rig_root = getattr(rig, "root", None)
+    if not played and rig_root is not None:
+        bob_y = 0.035 * abs(math.sin(play_t * 3.0 + phase_off)) + walk_bob
+        try:
+            rig_root.position = (0.0, bob_y, 0.0)
+        except Exception:  # noqa: BLE001
+            pass
+    elif played and rig_root is not None:
+        try:
+            rig_root.position = (0.0, 0.0, 0.0)
+        except Exception:  # noqa: BLE001
+            pass
+    return played
+
+
 def _safe_destroy(ent: Any) -> None:
     if ent is None:
         return
+    rig = getattr(ent, "_glb_rig", None)
+    if rig is not None:
+        destroy_fn = getattr(rig, "destroy", None)
+        if callable(destroy_fn):
+            try:
+                destroy_fn()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            ent._glb_rig = None
+        except Exception:  # noqa: BLE001
+            pass
     try:
         destroy(ent)
     except Exception:  # noqa: BLE001
@@ -540,12 +604,38 @@ class EntityRenderer:
 
     def _build_hero(self) -> Entity:
         root = Entity(parent=self.root)
+        rig = _try_build_glb_rig("player", "default", parent=root)
+        if rig is not None:
+            root._glb_rig = rig  # type: ignore[attr-defined]
+            self._hero_leg_l = None
+            self._hero_leg_r = None
+            self._hero_torso = None
+            self._hero_shoulder_l = None
+            self._hero_shoulder_r = None
+            self._hero_arm_l = None
+            self._hero_arm_r = None
+            self._hero_sleeve_l = None
+            self._hero_sleeve_r = None
+            self._weapon_pivot = None
+            self._weapon_blade = None
+            self._weapon_guard = None
+            self._weapon_head = None
+            self._weapon_tip = None
+            self._weapon_arc_top = None
+            self._weapon_arc_bot = None
+            return root
+
+        root._glb_rig = None  # type: ignore[attr-defined]
         # 발 원점 기준 다관절 복셀 용사
         self._hero_leg_l = Entity(parent=root, model="cube", color=color.hex("#334155"), scale=(0.22, 0.56, 0.22), position=(-0.14, 0.28, 0))
         self._hero_leg_r = Entity(parent=root, model="cube", color=color.hex("#334155"), scale=(0.22, 0.56, 0.22), position=(0.14, 0.28, 0))
         self._hero_torso = Entity(parent=root, model="cube", color=color.hex(_DEFAULT_ARMOR_HEX), scale=(0.56, 0.62, 0.34), position=(0, 0.86, 0))
         self._hero_shoulder_l = Entity(parent=root, model="cube", color=color.hex(_DEFAULT_ARMOR_HEX), scale=(0.20, 0.20, 0.38), position=(-0.36, 1.08, 0), enabled=False)
         self._hero_shoulder_r = Entity(parent=root, model="cube", color=color.hex(_DEFAULT_ARMOR_HEX), scale=(0.20, 0.20, 0.38), position=(0.36, 1.08, 0), enabled=False)
+        hero_tex = resolve_hero_texture_128(_DEFAULT_ARMOR_HEX)
+        _apply_texture_safe(self._hero_torso, hero_tex)
+        _apply_texture_safe(self._hero_shoulder_l, hero_tex)
+        _apply_texture_safe(self._hero_shoulder_r, hero_tex)
         Entity(parent=root, model="cube", color=color.hex("#EAB308"), scale=(0.60, 0.12, 0.38), position=(0, 0.62, 0))
         # 배낭
         Entity(parent=root, model="cube", color=color.hex("#92400E"), scale=(0.44, 0.46, 0.22), position=(0, 0.90, -0.24))
@@ -573,7 +663,33 @@ class EntityRenderer:
     def _build_monster_entity(self, mob: MonsterEntity) -> Entity:
         m_pos = getattr(mob, "pos", None)
         init_pos = (float(m_pos.x), float(m_pos.y), float(m_pos.z)) if _is_finite_vec3(m_pos) else (0.0, 0.0, 0.0)
-        return build_monster_model(self.root, mob, init_pos=init_pos)
+        raw_enemy_id = getattr(mob, "enemy_id", "") if mob is not None else ""
+        enemy_id = raw_enemy_id if isinstance(raw_enemy_id, str) else ""
+        mob_root = Entity(parent=self.root, position=init_pos)
+        rig = _try_build_glb_rig("monster", enemy_id, parent=mob_root) if enemy_id else None
+        if rig is not None:
+            edef = ENEMIES.get(enemy_id)
+            sy = float(edef.size[1]) if edef is not None else 1.2
+            is_boss = bool(edef.is_boss) if edef is not None else False
+            tier = str(getattr(edef, "tier", "regular")) if edef is not None else "regular"
+            base_rgb = _hex_to_rgb255(edef.body_color if edef is not None else "#94A3B8")
+            base_col = color.rgb32(*base_rgb)
+            rig_body = getattr(rig, "root", None) or mob_root
+            mob_root._glb_rig = rig  # type: ignore[attr-defined]
+            mob_root._body = rig_body  # type: ignore[attr-defined]
+            mob_root._base_color = base_col  # type: ignore[attr-defined]
+            mob_root._base_rgb = base_rgb  # type: ignore[attr-defined]
+            mob_root._is_boss = is_boss  # type: ignore[attr-defined]
+            mob_root._tier = tier  # type: ignore[attr-defined]
+            mob_root._enemy_id = enemy_id  # type: ignore[attr-defined]
+            mob_root._hp_bar = None if is_boss else _attach_mob_hp_bar(mob_root, sy)  # type: ignore[attr-defined]
+            mob_root._crown = None  # type: ignore[attr-defined]
+            mob_root._p2_aura = None  # type: ignore[attr-defined]
+            mob_root._anim_parts = {"style": "glb"}  # type: ignore[attr-defined]
+            return mob_root
+        ent = build_monster_model(self.root, mob, init_pos=init_pos, existing_root=mob_root)
+        ent._glb_rig = None  # type: ignore[attr-defined]
+        return ent
 
     def _build_vehicle_entity(self, kind: str) -> Entity:
         return build_vehicle_model(self.root, kind)
@@ -1062,14 +1178,15 @@ class EntityRenderer:
         self.float_texts.append(_FloatingText(t, safe_ttl, rgb, pos=(fx, fy, fz)))
 
     def _hide_weapon_parts(self) -> None:
-        self._weapon_guard.enabled = False
-        self._weapon_head.enabled = False
-        self._weapon_tip.enabled = False
-        self._weapon_arc_top.enabled = False
-        self._weapon_arc_bot.enabled = False
+        for attr in ("_weapon_guard", "_weapon_head", "_weapon_tip", "_weapon_arc_top", "_weapon_arc_bot"):
+            part = getattr(self, attr, None)
+            if part is not None:
+                part.enabled = False
 
     def _update_hero_weapon(self, sim: SimulationEngine) -> None:
         """활성 핫바 아이템 또는 유효 장착 무기 기준으로 실루엣과 색상을 갱신한다."""
+        if getattr(getattr(self, "hero", None), "_glb_rig", None) is not None or getattr(self, "_weapon_blade", None) is None:
+            return
         active_fn = getattr(sim, "active_item_stack", None)
         active = None
         if callable(active_fn):
@@ -1107,12 +1224,27 @@ class EntityRenderer:
         self._weapon_blade.enabled = True
         self._weapon_blade.color = col
         kind = idef.kind
+        wclass = getattr(idef, "weapon_class", None)
 
-        if kind == "weapon_sword":
-            self._weapon_blade.scale = (0.10, 0.16, 1.12)
-            self._weapon_blade.position = (0, 0, 0.56)
-            self._weapon_guard.enabled = True
-            self._weapon_guard.color = color.hex("#94A3B8")
+        if kind == "weapon_sword" or wclass in ("sword", "greatsword", "dagger"):
+            if wclass == "greatsword":
+                self._weapon_blade.scale = (0.14, 0.22, 1.44)
+                self._weapon_blade.position = (0, 0, 0.72)
+                self._weapon_guard.enabled = True
+                self._weapon_guard.scale = (0.48, 0.12, 0.12)
+                self._weapon_guard.color = color.hex("#94A3B8")
+            elif wclass == "dagger":
+                self._weapon_blade.scale = (0.07, 0.10, 0.68)
+                self._weapon_blade.position = (0, 0, 0.34)
+                self._weapon_guard.enabled = True
+                self._weapon_guard.scale = (0.24, 0.08, 0.08)
+                self._weapon_guard.color = color.hex("#94A3B8")
+            else:
+                self._weapon_blade.scale = (0.10, 0.16, 1.12)
+                self._weapon_blade.position = (0, 0, 0.56)
+                self._weapon_guard.enabled = True
+                self._weapon_guard.scale = (0.34, 0.10, 0.10)
+                self._weapon_guard.color = color.hex("#94A3B8")
         elif kind == "weapon_axe":
             self._weapon_blade.scale = (0.08, 0.08, 0.96)
             self._weapon_blade.position = (0, 0, 0.46)
@@ -1165,17 +1297,30 @@ class EntityRenderer:
             self._weapon_blade.position = (0, 0, 0.34)
 
     def _update_hero_armor(self, sim: SimulationEngine) -> None:
-        """장착 중인 방어구 색상을 몸통·어깨 패드·팔 소매에 반영한다."""
+        """장착 중인 방어구·투구·망토 색상과 128×128 텍스처를 몸통·어깨 패드·팔 소매에 반영한다."""
+        if getattr(getattr(self, "hero", None), "_glb_rig", None) is not None or getattr(self, "_hero_torso", None) is None:
+            return
         inv = getattr(sim, "inventory", None)
         eq = getattr(inv, "equipment", None) if inv is not None else None
-        armor_stack = eq.get("armor") if isinstance(eq, dict) else None
+        armor_stack = (eq.get("body") or eq.get("armor")) if isinstance(eq, dict) else None
+        head_stack = eq.get("head") if isinstance(eq, dict) else None
+        cloak_stack = eq.get("offhand") if isinstance(eq, dict) else None
         armor_iid = getattr(armor_stack, "item_id", None) if armor_stack is not None else None
-        armor_sig = armor_iid if isinstance(armor_iid, str) and armor_iid in ITEMS else None
+        head_iid = getattr(head_stack, "item_id", None) if head_stack is not None else None
+        cloak_iid = getattr(cloak_stack, "item_id", None) if cloak_stack is not None else None
+        armor_id = armor_iid if isinstance(armor_iid, str) and armor_iid in ITEMS else None
+        head_id = head_iid if isinstance(head_iid, str) and head_iid in ITEMS else None
+        cloak_id = cloak_iid if isinstance(cloak_iid, str) and cloak_iid in ITEMS else None
+        armor_sig = (armor_id, head_id, cloak_id)
         if armor_sig == getattr(self, "_last_armor_sig", object()):
             return
         self._last_armor_sig = armor_sig
-        if armor_sig is not None:
-            acol = color.hex(ITEMS[armor_sig].color_hex)
+        armor_hex = ITEMS[armor_id].color_hex if armor_id is not None else _DEFAULT_ARMOR_HEX
+        head_hex = ITEMS[head_id].color_hex if head_id is not None else None
+        cloak_hex = ITEMS[cloak_id].color_hex if cloak_id is not None else None
+        hero_tex = resolve_hero_texture_128(armor_hex, head_hex=head_hex, cloak_hex=cloak_hex)
+        if armor_id is not None:
+            acol = color.hex(armor_hex)
             self._hero_torso.color = acol
             self._hero_shoulder_l.enabled = True
             self._hero_shoulder_r.enabled = True
@@ -1190,6 +1335,12 @@ class EntityRenderer:
             self._hero_shoulder_r.enabled = False
             self._hero_sleeve_l.color = base
             self._hero_sleeve_r.color = base
+        if hero_tex is not None:
+            _apply_texture_safe(self._hero_torso, hero_tex)
+            _apply_texture_safe(self._hero_shoulder_l, hero_tex)
+            _apply_texture_safe(self._hero_shoulder_r, hero_tex)
+            _apply_texture_safe(self._hero_sleeve_l, hero_tex)
+            _apply_texture_safe(self._hero_sleeve_r, hero_tex)
 
     def _preview_range_spec(self, sim: SimulationEngine) -> tuple[float, tuple[int, int, int]] | None:
         """건축 고스트 프리뷰 시 표시할 포탑·함정·모닥불 효과 반경을 반환한다."""
@@ -1206,10 +1357,22 @@ class EntityRenderer:
         stype = ITEMS[active_iid].place_structure
         if stype == "arrow_turret":
             return (STRUCTURES["arrow_turret"].turret_range, (56, 189, 248))
+        if stype == "frost_turret":
+            return (STRUCTURES["frost_turret"].turret_range, (125, 211, 252))
+        if stype == "flame_turret":
+            return (STRUCTURES["flame_turret"].turret_range, (249, 115, 22))
+        if stype == "crystal_turret":
+            return (STRUCTURES["crystal_turret"].turret_range, (168, 85, 247))
         if stype == "spike_trap":
             return (STRUCTURES["spike_trap"].trap_range, (248, 113, 113))
         if stype == "slow_trap":
             return (STRUCTURES["slow_trap"].trap_range, (74, 222, 128))
+        if stype == "poison_trap":
+            return (STRUCTURES["poison_trap"].trap_range, (34, 197, 94))
+        if stype == "flame_trap":
+            return (STRUCTURES["flame_trap"].trap_range, (234, 88, 12))
+        if stype == "bear_trap":
+            return (STRUCTURES["bear_trap"].trap_range, (148, 163, 184))
         if stype == "campfire":
             return (STATION_RADIUS, (251, 146, 60))
         return None
@@ -1281,17 +1444,58 @@ class EntityRenderer:
         raw_eid = getattr(mob, "entity_id", "")
         phase_off = (hash(raw_eid) & 255) * 0.05 if isinstance(raw_eid, str) else 0.0
 
+        mob_rig = getattr(ent, "_glb_rig", None)
+        if mob_rig is not None:
+            hp_val = _finite_or(getattr(mob, "hp", 1.0), 1.0)
+            hurt_t = _safe_float(getattr(mob, "hurt_flash", 0.0), 0.0, 0.0, 1e4)
+            if hp_val <= 0.0:
+                m_state = "die"
+            elif hurt_t > 0.0:
+                m_state = "hurt"
+            elif windup > 0.05:
+                m_state = "attack"
+            elif hspd > 0.25:
+                m_state = "walk"
+            else:
+                m_state = "idle"
+            wbob = 0.05 * abs(math.sin(play_t * 8.0 + phase_off)) if m_state == "walk" else 0.0
+            _play_glb_rig_state(mob_rig, m_state, play_t, phase_off, walk_bob=wbob)
+            return
+
         if style == "slime":
             body = getattr(ent, "_body", None)
+            base_sxz = _safe_float(parts.get("base_sxz", 0.86), 0.86, 0.2, 10.0)
+            base_sy = _safe_float(parts.get("base_sy", 0.68), 0.68, 0.2, 10.0)
+            nuc_y = _safe_float(parts.get("nuc_y", 0.32), 0.32, 0.1, 10.0)
             if body is not None:
                 stretch = max(-0.18, min(0.24, vy * 0.045)) + 0.05 * math.sin(play_t * 5.0 + phase_off)
-                sy = max(0.50, 0.68 * (1.0 + stretch))
-                sxz = 0.86 / math.sqrt(max(0.55, sy / 0.68))
+                sy = max(base_sy * 0.72, base_sy * (1.0 + stretch))
+                sxz = base_sxz / math.sqrt(max(0.55, sy / base_sy))
                 body.scale = (sxz, sy, sxz)
             nuc = parts.get("nucleus")
             if nuc is not None:
-                nuc.position = (0.0, 0.32 + 0.06 * math.sin(play_t * 6.0 + phase_off), 0.0)
+                nuc.position = (0.0, nuc_y + 0.06 * math.sin(play_t * 6.0 + phase_off), 0.0)
                 nuc.rotation_y = (play_t * 65.0) % 360.0
+
+        elif style == "bat":
+            flap = math.sin(play_t * 16.0 + phase_off) * 42.0
+            wing_l = parts.get("wing_l")
+            wing_r = parts.get("wing_r")
+            if wing_l is not None:
+                wing_l.rotation_z = flap
+            if wing_r is not None:
+                wing_r.rotation_z = -flap
+
+        elif style == "spider":
+            amp = min(28.0, hspd * 7.5) if hspd > 0.15 else 3.0
+            legs_l = parts.get("legs_l")
+            legs_r = parts.get("legs_r")
+            if isinstance(legs_l, tuple):
+                for idx, leg in enumerate(legs_l):
+                    leg.rotation_y = math.sin(play_t * 13.0 + phase_off + idx * 1.4) * amp
+            if isinstance(legs_r, tuple):
+                for idx, leg in enumerate(legs_r):
+                    leg.rotation_y = -math.sin(play_t * 13.0 + phase_off + idx * 1.4 + 0.7) * amp
 
         elif style == "biped":
             amp = min(38.0, hspd * 9.5) if hspd > 0.2 else 4.0
@@ -1344,6 +1548,9 @@ class EntityRenderer:
                     arm_l.rotation_x = -sw * 0.8
                 if arm_r is not None:
                     arm_r.rotation_x = sw * 0.8
+            halo = parts.get("halo")
+            if halo is not None:
+                halo.rotation_y = (-play_t * 55.0) % 360.0
 
         elif style in ("wisp", "boss_hover"):
             orbit_root = parts.get("orbit_root")
@@ -1354,6 +1561,24 @@ class EntityRenderer:
             halo = parts.get("halo")
             if halo is not None:
                 halo.rotation_y = (-play_t * 55.0) % 360.0
+            wing_l = parts.get("wing_l")
+            wing_r = parts.get("wing_r")
+            if wing_l is not None or wing_r is not None:
+                flap = math.sin(play_t * 6.5 + phase_off) * 24.0
+                if wing_l is not None:
+                    wing_l.rotation_z = flap
+                if wing_r is not None:
+                    wing_r.rotation_z = -flap
+            tail = parts.get("tail")
+            if tail is not None:
+                tail.rotation_y = math.sin(play_t * 4.5 + phase_off) * 18.0
+            arm_r = parts.get("arm_r")
+            if arm_r is not None:
+                arm_r.rotation_x = (-85.0 * windup) if windup > 0.05 else (math.sin(play_t * 4.0 + phase_off) * 12.0)
+
+        mythic_ring = parts.get("mythic_ring")
+        if mythic_ring is not None:
+            mythic_ring.rotation_y = (play_t * 42.0 + phase_off * 30.0) % 360.0
 
     def _sync_boss_telegraph(
         self,
@@ -1509,7 +1734,33 @@ class EntityRenderer:
                 _safe_destroy(ent)
                 ent = None
             if ent is None:
-                ent = build_npc_model(root, npc, init_pos=(nx, ny, nz))
+                init_yaw = _safe_angle_deg(getattr(npc, "yaw", 0.0), 0.0)
+                npc_root = Entity(
+                    parent=root,
+                    name=f"npc_{nid}" if nid else f"npc_{canonical_role}",
+                    position=(nx, ny, nz),
+                    scale=(1.0, 1.0, 1.0),
+                    rotation_y=init_yaw,
+                )
+                npc_rig = _try_build_glb_rig("npc", nid, parent=npc_root)
+                if npc_rig is None:
+                    npc_rig = _try_build_glb_rig("npc", canonical_role, parent=npc_root)
+                if npc_rig is not None:
+                    npc_root._glb_rig = npc_rig  # type: ignore[attr-defined]
+                    npc_root._npc_id = nid  # type: ignore[attr-defined]
+                    npc_root._npc_role = canonical_role  # type: ignore[attr-defined]
+                    npc_root._base_yaw = init_yaw  # type: ignore[attr-defined]
+                    npc_root._body = getattr(npc_rig, "root", None) or npc_root  # type: ignore[attr-defined]
+                    npc_root._torso = None  # type: ignore[attr-defined]
+                    npc_root._torso_base_scale = None  # type: ignore[attr-defined]
+                    npc_root._head = None  # type: ignore[attr-defined]
+                    npc_root._emblem = None  # type: ignore[attr-defined]
+                    npc_root._nameplate = _attach_npc_nameplate(npc_root, npc, canonical_role)  # type: ignore[attr-defined]
+                    npc_root._anim_parts = {"style": "glb", "role": canonical_role}  # type: ignore[attr-defined]
+                    ent = npc_root
+                else:
+                    ent = build_npc_model(root, npc, init_pos=(nx, ny, nz), existing_root=npc_root)
+                    ent._glb_rig = None  # type: ignore[attr-defined]
                 npc_nodes[nid] = ent
 
             nsh = npc_shadows.get(nid)
@@ -1541,33 +1792,37 @@ class EntityRenderer:
 
             # 호흡(자식 torso 스케일만 변조해 root.scale 및 빌보드 이름표 왜곡 방지)·팔 흔들림·부유 엠블럼
             phase_off = (sum(ord(ch) for ch in nid) & 255) * 0.07
-            torso = getattr(ent, "_torso", None)
-            t_base = getattr(ent, "_torso_base_scale", None)
-            if torso is not None and isinstance(t_base, tuple) and len(t_base) == 3:
-                breath = 1.0 + 0.024 * math.sin(play_t * 2.4 + phase_off)
-                torso.scale = (t_base[0], t_base[1] * breath, t_base[2])
+            npc_rig = getattr(ent, "_glb_rig", None)
+            if npc_rig is not None:
+                _play_glb_rig_state(npc_rig, "idle", play_t, phase_off)
+            else:
+                torso = getattr(ent, "_torso", None)
+                t_base = getattr(ent, "_torso_base_scale", None)
+                if torso is not None and isinstance(t_base, tuple) and len(t_base) == 3:
+                    breath = 1.0 + 0.024 * math.sin(play_t * 2.4 + phase_off)
+                    torso.scale = (t_base[0], t_base[1] * breath, t_base[2])
 
-            parts = getattr(ent, "_anim_parts", None)
-            if isinstance(parts, dict):
-                arm_sw = math.sin(play_t * 2.4 + phase_off) * 3.0
-                arm_l = parts.get("arm_l")
-                arm_r = parts.get("arm_r")
-                if arm_l is not None:
-                    arm_l.rotation_x = arm_sw
-                if arm_r is not None:
-                    arm_r.rotation_x = (arm_sw * 0.3) if canonical_role == "guard" else -arm_sw
-                emblem = parts.get("emblem") or getattr(ent, "_emblem", None)
-                emblem_base_y = _safe_float(
-                    parts.get("emblem_base_y", getattr(ent, "_emblem_base_y", 2.08)),
-                    2.08,
-                    0.5,
-                    5.0,
-                )
-                emblem_spin = _safe_float(parts.get("emblem_spin", 45.0), 45.0, 0.0, 360.0)
-                if emblem is not None:
-                    bob = 0.08 * math.sin(play_t * 3.2 + phase_off)
-                    emblem.position = (0.0, emblem_base_y + bob, 0.0)
-                    emblem.rotation_y = (play_t * emblem_spin + phase_off * 40.0) % 360.0
+                parts = getattr(ent, "_anim_parts", None)
+                if isinstance(parts, dict):
+                    arm_sw = math.sin(play_t * 2.4 + phase_off) * 3.0
+                    arm_l = parts.get("arm_l")
+                    arm_r = parts.get("arm_r")
+                    if arm_l is not None:
+                        arm_l.rotation_x = arm_sw
+                    if arm_r is not None:
+                        arm_r.rotation_x = (arm_sw * 0.3) if canonical_role == "guard" else -arm_sw
+                    emblem = parts.get("emblem") or getattr(ent, "_emblem", None)
+                    emblem_base_y = _safe_float(
+                        parts.get("emblem_base_y", getattr(ent, "_emblem_base_y", 2.08)),
+                        2.08,
+                        0.5,
+                        5.0,
+                    )
+                    emblem_spin = _safe_float(parts.get("emblem_spin", 45.0), 45.0, 0.0, 360.0)
+                    if emblem is not None:
+                        bob = 0.08 * math.sin(play_t * 3.2 + phase_off)
+                        emblem.position = (0.0, emblem_base_y + bob, 0.0)
+                        emblem.rotation_y = (play_t * emblem_spin + phase_off * 40.0) % 360.0
 
             nameplate = getattr(ent, "_nameplate", None)
             if nameplate is not None:
@@ -1626,85 +1881,117 @@ class EntityRenderer:
         self._update_hero_armor(sim)
         self._update_hero_weapon(sim)
 
-        swing_prog = 0.0
-        if self._swing_timer > 0.0:
-            self._swing_timer = max(0.0, self._swing_timer - safe_dt)
-            swing_prog = 1.0 - self._swing_timer / max(0.05, self._swing_duration)
-            arc = 165.0 if self._swing_heavy else 135.0
-            start = -80.0 if self._swing_heavy else -65.0
-            self._weapon_pivot.rotation_y = self._swing_dir * (start + swing_prog * arc)
-        else:
-            self._weapon_pivot.rotation_y = 0.0
-
-        # 탑승 좌석 자세(다리 -80.0 계약 보존) vs 다관절 운동학 애니메이션
-        if riding_veh is not None:
-            self._hero_leg_l.rotation_x = -80.0
-            self._hero_leg_r.rotation_x = -80.0
-            self._hero_torso.rotation_x = 0.0
-            self._hero_torso.scale = (0.56, 0.62, 0.34)
-            self.hero.scale = (1.0, 1.0, 1.0)
-            self._hero_arm_l.rotation_x = -34.0
-            self._hero_arm_r.rotation_x = -34.0
-            self._dash_afterimage_cd = 0.0
-        else:
+        hero_rig = getattr(self.hero, "_glb_rig", None)
+        if hero_rig is not None:
+            if self._swing_timer > 0.0:
+                self._swing_timer = max(0.0, self._swing_timer - safe_dt)
             p_vel = getattr(p, "vel", None)
             vx = _safe_float(getattr(p_vel, "x", 0.0), 0.0, -1e4, 1e4) if p_vel is not None else 0.0
             vz = _safe_float(getattr(p_vel, "z", 0.0), 0.0, -1e4, 1e4) if p_vel is not None else 0.0
             spd = math.hypot(vx, vz)
-            if math.isfinite(spd) and spd > 0.3:
+            if riding_veh is None and math.isfinite(spd) and spd > 0.3:
                 step = safe_dt * spd * 2.2
                 if math.isfinite(step):
                     self._walk_phase = (self._walk_phase + step) % (2.0 * math.tau)
-                if not math.isfinite(self._walk_phase):
-                    self._walk_phase = 0.0
-                swing = math.sin(self._walk_phase) * 30.0
-            else:
-                swing = 0.0
-
-            # 점프 신장 / 착지 스쿼시 (부피 보존)
-            land_imp = _safe_float(getattr(p, "land_impact", 0.0), 0.0, 0.0, 2.0)
-            if land_imp > 0.01:
-                sy_hero = max(0.76, 1.0 - land_imp * 0.22)
-            elif not getattr(p, "on_ground", True) and not getattr(p, "in_water", False):
-                vy_clamped = _safe_float(getattr(p_vel, "y", 0.0), 0.0, -14.0, 14.0) if p_vel is not None else 0.0
-                sy_hero = 1.0 + max(-0.08, min(0.14, vy_clamped * 0.018))
-            else:
-                sy_hero = 1.0
-            sxz_hero = 1.0 / math.sqrt(max(0.5, sy_hero))
-            self.hero.scale = (sxz_hero, sy_hero, sxz_hero)
-
-            # 대기 호흡 + 달리기/대시 전경 + 대시 잔상
-            breath = 1.0 + 0.025 * math.sin(play_t * 2.8)
-            self._hero_torso.scale = (0.56, 0.62 * breath, 0.34)
             dash_t = _safe_float(getattr(p, "dash_timer", 0.0), 0.0, 0.0, 5.0)
-            if dash_t > 0.0:
-                self._hero_torso.rotation_x = 18.0
+            if riding_veh is None and dash_t > 0.0:
                 self._dash_afterimage_cd -= phys_dt
                 if self._dash_afterimage_cd <= 0.0 and safe_dt > 0.0:
                     vfx.spawn_afterimage(self.root, self.particles, px, py, pz, yaw, max_particles=MAX_PARTICLES)
                     self._dash_afterimage_cd = 0.045 if self._quality == "high" else 0.085
             else:
                 self._dash_afterimage_cd = 0.0
-                self._hero_torso.rotation_x = min(10.0, spd * 1.4) if (math.isfinite(spd) and spd > 0.3) else 0.0
-
-            # 수영 / 보행 / 공격 / 채굴 사지 스윙
-            submersion = _safe_float(getattr(p, "swim_submersion", 0.0), 0.0, 0.0, 1.0)
-            if submersion > 0.25:
-                swim_sw = math.sin(play_t * 7.5) * 32.0
-                self._hero_leg_l.rotation_x = swim_sw
-                self._hero_leg_r.rotation_x = -swim_sw
-                self._hero_arm_l.rotation_x = -55.0 + swim_sw * 0.7
-                self._hero_arm_r.rotation_x = -55.0 - swim_sw * 0.7
+            inv_chk = _safe_float(getattr(p, "hit_inv_timer", 0.0), 0.0, 0.0, 1e6)
+            if inv_chk > 0.0:
+                h_state = "hurt"
+            elif self._swing_timer > 0.0:
+                h_state = "attack"
+            elif riding_veh is None and math.isfinite(spd) and spd > 0.3:
+                h_state = "walk"
             else:
-                self._hero_leg_l.rotation_x = swing
-                self._hero_leg_r.rotation_x = -swing
-                self._hero_arm_l.rotation_x = -swing * 0.85
-                if self._swing_timer > 0.0:
-                    self._hero_arm_r.rotation_x = -65.0 + swing_prog * 115.0
-                elif getattr(p, "mining_target", None) is not None:
-                    self._hero_arm_r.rotation_x = -42.0 + math.sin(play_t * 14.0) * 28.0
+                h_state = "idle"
+            wbob = 0.05 * abs(math.sin(self._walk_phase)) if h_state == "walk" else 0.0
+            _play_glb_rig_state(hero_rig, h_state, play_t, 0.0, walk_bob=wbob)
+        else:
+            swing_prog = 0.0
+            if self._swing_timer > 0.0:
+                self._swing_timer = max(0.0, self._swing_timer - safe_dt)
+                swing_prog = 1.0 - self._swing_timer / max(0.05, self._swing_duration)
+                arc = 165.0 if self._swing_heavy else 135.0
+                start = -80.0 if self._swing_heavy else -65.0
+                self._weapon_pivot.rotation_y = self._swing_dir * (start + swing_prog * arc)
+            else:
+                self._weapon_pivot.rotation_y = 0.0
+
+            # 탑승 좌석 자세(다리 -80.0 계약 보존) vs 다관절 운동학 애니메이션
+            if riding_veh is not None:
+                self._hero_leg_l.rotation_x = -80.0
+                self._hero_leg_r.rotation_x = -80.0
+                self._hero_torso.rotation_x = 0.0
+                self._hero_torso.scale = (0.56, 0.62, 0.34)
+                self.hero.scale = (1.0, 1.0, 1.0)
+                self._hero_arm_l.rotation_x = -34.0
+                self._hero_arm_r.rotation_x = -34.0
+                self._dash_afterimage_cd = 0.0
+            else:
+                p_vel = getattr(p, "vel", None)
+                vx = _safe_float(getattr(p_vel, "x", 0.0), 0.0, -1e4, 1e4) if p_vel is not None else 0.0
+                vz = _safe_float(getattr(p_vel, "z", 0.0), 0.0, -1e4, 1e4) if p_vel is not None else 0.0
+                spd = math.hypot(vx, vz)
+                if math.isfinite(spd) and spd > 0.3:
+                    step = safe_dt * spd * 2.2
+                    if math.isfinite(step):
+                        self._walk_phase = (self._walk_phase + step) % (2.0 * math.tau)
+                    if not math.isfinite(self._walk_phase):
+                        self._walk_phase = 0.0
+                    swing = math.sin(self._walk_phase) * 30.0
                 else:
-                    self._hero_arm_r.rotation_x = swing * 0.85
+                    swing = 0.0
+
+                # 점프 신장 / 착지 스쿼시 (부피 보존)
+                land_imp = _safe_float(getattr(p, "land_impact", 0.0), 0.0, 0.0, 2.0)
+                if land_imp > 0.01:
+                    sy_hero = max(0.76, 1.0 - land_imp * 0.22)
+                elif not getattr(p, "on_ground", True) and not getattr(p, "in_water", False):
+                    vy_clamped = _safe_float(getattr(p_vel, "y", 0.0), 0.0, -14.0, 14.0) if p_vel is not None else 0.0
+                    sy_hero = 1.0 + max(-0.08, min(0.14, vy_clamped * 0.018))
+                else:
+                    sy_hero = 1.0
+                sxz_hero = 1.0 / math.sqrt(max(0.5, sy_hero))
+                self.hero.scale = (sxz_hero, sy_hero, sxz_hero)
+
+                # 대기 호흡 + 달리기/대시 전경 + 대시 잔상
+                breath = 1.0 + 0.025 * math.sin(play_t * 2.8)
+                self._hero_torso.scale = (0.56, 0.62 * breath, 0.34)
+                dash_t = _safe_float(getattr(p, "dash_timer", 0.0), 0.0, 0.0, 5.0)
+                if dash_t > 0.0:
+                    self._hero_torso.rotation_x = 18.0
+                    self._dash_afterimage_cd -= phys_dt
+                    if self._dash_afterimage_cd <= 0.0 and safe_dt > 0.0:
+                        vfx.spawn_afterimage(self.root, self.particles, px, py, pz, yaw, max_particles=MAX_PARTICLES)
+                        self._dash_afterimage_cd = 0.045 if self._quality == "high" else 0.085
+                else:
+                    self._dash_afterimage_cd = 0.0
+                    self._hero_torso.rotation_x = min(10.0, spd * 1.4) if (math.isfinite(spd) and spd > 0.3) else 0.0
+
+                # 수영 / 보행 / 공격 / 채굴 사지 스윙
+                submersion = _safe_float(getattr(p, "swim_submersion", 0.0), 0.0, 0.0, 1.0)
+                if submersion > 0.25:
+                    swim_sw = math.sin(play_t * 7.5) * 32.0
+                    self._hero_leg_l.rotation_x = swim_sw
+                    self._hero_leg_r.rotation_x = -swim_sw
+                    self._hero_arm_l.rotation_x = -55.0 + swim_sw * 0.7
+                    self._hero_arm_r.rotation_x = -55.0 - swim_sw * 0.7
+                else:
+                    self._hero_leg_l.rotation_x = swing
+                    self._hero_leg_r.rotation_x = -swing
+                    self._hero_arm_l.rotation_x = -swing * 0.85
+                    if self._swing_timer > 0.0:
+                        self._hero_arm_r.rotation_x = -65.0 + swing_prog * 115.0
+                    elif getattr(p, "mining_target", None) is not None:
+                        self._hero_arm_r.rotation_x = -42.0 + math.sin(play_t * 14.0) * 28.0
+                    else:
+                        self._hero_arm_r.rotation_x = swing * 0.85
 
         # 영웅 동적 접지 그림자
         if riding_veh is not None:

@@ -731,7 +731,7 @@ def test_gp_t2_locked_fishing_waiting_immediate_and_vehicle_burst_speeds() -> No
 
 def test_gp_t2_transient_physics_fields_never_serialized(tmp_path: Path) -> None:
     """모든 신규 임시 물리 필드는 export_snapshot() 및 SaveStore JSON에 직렬화되지 않는다."""
-    assert CURRENT_SCHEMA_VERSION == 3
+    assert CURRENT_SCHEMA_VERSION == 4
     sim = make_sim()
     sim.monsters.clear()
     sy = SEED_4242_SPAWN_Y
@@ -864,24 +864,25 @@ def test_gp_t2_locked_atlas_v3_256x256_corruption_and_hangul_path(tmp_path: Path
     hangul_dir = tmp_path / "한글_그래픽_캐시"
     atlas_path = hangul_dir / "voxel_atlas.png"
     atlas.ensure_voxel_atlas(atlas_path)
-    assert atlas.ATLAS_VERSION == 3
+    assert atlas.ATLAS_VERSION == 4
     with Image.open(atlas_path) as img:
-        assert img.size == (256, 256) and img.mode == "RGBA"
-        assert img.info.get(atlas.ATLAS_VERSION_KEY) == "3"
+        assert img.size == (512, 512) and img.mode == "RGBA"
+        assert img.info.get(atlas.ATLAS_VERSION_KEY) == "4"
 
     mtime_before = atlas_path.stat().st_mtime_ns
     atlas.ensure_voxel_atlas(atlas_path)
     assert atlas_path.stat().st_mtime_ns == mtime_before
 
-    # 구버전 메타데이터(v2) PNG 주입 시 v3로 원자적 재생성
+    # 구버전 메타데이터(v3) PNG 주입 시 v4로 원자적 재생성
     from PIL import PngImagePlugin
 
     old_meta = PngImagePlugin.PngInfo()
-    old_meta.add_text(atlas.ATLAS_VERSION_KEY, "2")
+    old_meta.add_text(atlas.ATLAS_VERSION_KEY, "3")
     Image.new("RGBA", (256, 256), (10, 20, 30, 255)).save(atlas_path, format="PNG", pnginfo=old_meta)
     atlas.ensure_voxel_atlas(atlas_path)
     with Image.open(atlas_path) as img2:
-        assert img2.info.get(atlas.ATLAS_VERSION_KEY) == "3"
+        assert img2.info.get(atlas.ATLAS_VERSION_KEY) == "4"
+        assert img2.size == (512, 512)
     assert not list(hangul_dir.glob("*.tmp"))
 
 

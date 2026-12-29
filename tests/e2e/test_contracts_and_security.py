@@ -218,7 +218,7 @@ def test_contract_event_kind_enum_34_members() -> None:
 
 def test_contract_catalog_ssot_exports() -> None:
     """PROJECT.md §5.2 catalog.py SSoT 상수·필드·페데스탈·구리장비·마일스톤 계약을 확인한다."""
-    assert CURRENT_SCHEMA_VERSION == 3
+    assert CURRENT_SCHEMA_VERSION == 4
     assert catalog.MAX_UPGRADE_LEVEL == 5
     assert isinstance(catalog.UPGRADE_COSTS, dict)
     assert set(catalog.UPGRADE_COSTS) == {0, 1, 2, 3, 4}

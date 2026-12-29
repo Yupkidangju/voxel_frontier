@@ -606,8 +606,10 @@ def test_all_13_query_helpers_and_craft_upgrade_events() -> None:
     assert set(sim.world.chunks) == chunks_before
 
     # boss_progress, effective_weapon_id, active_ambient_track
+    from voxel_frontier.game.bosses import MAIN_BOSS_IDS
+
     bp = sim.boss_progress()
-    assert len(bp) == len(BOSS_IDS)
+    assert len(bp) == len(MAIN_BOSS_IDS)
     assert {b.totem_item_id for b in bp} == {ITEMS[k].item_id for k in ("forest_totem", "mountain_core", "crystal_sigil")}
     sim.inventory.hotbar[0] = ItemStack("iron_sword", 1)
     assert sim.effective_weapon_id() == "iron_sword"
@@ -1146,7 +1148,12 @@ def test_iter3_landmark_orphaned_crowns_persistence_and_waypoint_top() -> None:
     landmarks.populate_chunk_landmarks(s9, [(-2, -3)])
     wx, wz = -2 * 16 + 8, -3 * 16 + 8
     sy9 = s9.world.get_terrain_surface_y(wx, wz)
-    assert s9.world.get_block(wx, sy9 + 1, wz - 3) == BlockId.WOOD_LOG
+    assert s9.world.get_block(wx, sy9 + 1, wz - 3) in (
+        BlockId.WOOD_LOG,
+        BlockId.PINE_LOG,
+        BlockId.FROST_LOG,
+        BlockId.CRYSTAL_LOG,
+    )
     assert s9.world.get_block(wx, sy9 + 8, wz - 3) == BlockId.LEAVES
 
     # persistence: 1e308 좌표, _parse_seq 길이/값, drop_id 길이, 중복 struct_id, chests 키, structures 복제

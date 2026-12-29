@@ -31,6 +31,14 @@ LANDMARK_MIN_SPAWN_DIST: float = 28.0
 LANDMARK_SETTLEMENT_MARGIN: int = 6
 
 _CORNER_OFFSETS: tuple[tuple[int, int], ...] = ((-2, -2), (2, -2), (-2, 2), (2, 2))
+_LOG_BLOCKS: frozenset[BlockId] = frozenset(
+    (
+        BlockId.WOOD_LOG,
+        BlockId.PINE_LOG,
+        BlockId.FROST_LOG,
+        BlockId.CRYSTAL_LOG,
+    )
+)
 
 
 def _conflicts_with_settlement_or_road(plan: object | None, wx: int, wz: int) -> bool:
@@ -156,20 +164,20 @@ def populate_chunk_landmarks(sim: SimulationEngine, added_chunks: list[tuple[int
                 tx, tz = wx + dx, wz + dz
                 max_log_y = -1
                 for y in range(sy, top_y):
-                    if sim.world.get_block(tx, y, tz) == BlockId.WOOD_LOG:
+                    if sim.world.get_block(tx, y, tz) in _LOG_BLOCKS:
                         max_log_y = y
                     _set_block_dirty(sim, tx, y, tz, BlockId.AIR)
                 if max_log_y >= 0:
                     cur_y = max_log_y
                     if max_log_y == top_y - 1:
                         y = top_y
-                        while y < WORLD_HEIGHT and sim.world.get_block(tx, y, tz) == BlockId.WOOD_LOG:
+                        while y < WORLD_HEIGHT and sim.world.get_block(tx, y, tz) in _LOG_BLOCKS:
                             _set_block_dirty(sim, tx, y, tz, BlockId.AIR)
                             cur_y = y
                             y += 1
                     erased_trunks[(tx, tz)] = cur_y
 
-        # 잘린 줄기 주변 수관 중 생존한 WOOD_LOG와 6-연결되지 않은 고아 잎사귀만 제거
+        # 잘린 줄기 주변 수관 중 생존한 원목 블록과 6-연결되지 않은 고아 잎사귀만 제거
         if erased_trunks:
             candidates: set[tuple[int, int, int]] = set()
             max_erased_top = 0
@@ -193,7 +201,7 @@ def populate_chunk_landmarks(sim: SimulationEngine, added_chunks: list[tuple[int
                 for y in range(min_y, max_y):
                     for z in range(min_z, max_z + 1):
                         for x in range(min_x, max_x + 1):
-                            if sim.world.get_block_if_loaded(x, y, z) == BlockId.WOOD_LOG:
+                            if sim.world.get_block_if_loaded(x, y, z) in _LOG_BLOCKS:
                                 queue.append((x, y, z))
                 while queue:
                     cx0, cy0, cz0 = queue.popleft()

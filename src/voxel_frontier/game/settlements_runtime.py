@@ -21,6 +21,7 @@ from voxel_frontier.core.types import (
 from voxel_frontier.data.catalog import ENEMIES, STRUCTURES, get_mob_physics, tr
 from voxel_frontier.game import transport
 from voxel_frontier.game.entities import NpcEntity
+from voxel_frontier.game.status import cleanse_negative_statuses
 from voxel_frontier.world.physics import (
     collides_aabb,
     compute_submersion,
@@ -582,8 +583,10 @@ def rest_at_inn(
         p.in_water = (submersion > 0.08) or is_in_water(p.pos, _PLAYER_HEIGHT, sim.world)
 
     p.hp = sim.effective_max_hp()
-    p.stamina = p.max_stamina
+    eff_max_stamina_fn = getattr(sim, "effective_max_stamina", None)
+    p.stamina = eff_max_stamina_fn() if callable(eff_max_stamina_fn) else p.max_stamina
     p.hunger = p.max_hunger
+    cleanse_negative_statuses(p)
     sim._starvation_warn_cd = 0.0
     p.out_of_combat_timer = max(5.0, _finite_float(p.out_of_combat_timer, 5.0))
 

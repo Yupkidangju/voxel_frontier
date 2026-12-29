@@ -62,6 +62,7 @@ _CAM_DIP_MAX = 0.45
 _CAM_WORLD_BOUND = 1_000_000.0
 _CAM_YAW_MAX_ABS = 1_000_000.0
 _VALID_GRAPHICS_QUALITIES: tuple[str, ...] = ("high", "medium")
+_SKILL_SLOT_HOTKEYS: tuple[str, ...] = ("r", "v", "c", "x")
 _SKILL_HOTKEYS: dict[str, str] = {
     "whirlwind": "r",
     "ground_slam": "v",
@@ -152,19 +153,38 @@ def _parse_seed(seed: object, *, default: int | None) -> tuple[bool, int | None]
     return False, None
 
 
+_STATION_TAB_BY_TYPE: dict[str, str] = {
+    "workbench": "gear",
+    "furnace": "smelt",
+    "cooking_pot": "cook",
+    "alchemy_bench": "alchemy",
+    "smithy_anvil": "smithy",
+    "loom_tannery": "loom",
+    "rune_altar": "rune",
+}
+
+
 def _station_tab_from_events(events) -> str | None:
-    """상호작용 결과로 발생한 TOAST 이벤트에서 실제 열린 제작 시설 탭을 찾는다."""
+    """상호작용 결과로 발생한 TOAST 이벤트에서 실제 열린 제작 시설 탭(7개 제작대 포함)을 찾는다."""
     ready_to_tab = {
-        tr("toast.station_ready", name=tr(sdef.name_key)): sdef.craft_category
+        tr("toast.station_ready", name=tr(sdef.name_key)): (
+            sdef.craft_category or _STATION_TAB_BY_TYPE.get(sdef.structure_type, "")
+        )
         for sdef in STRUCTURES.values()
-        if sdef.is_station and sdef.craft_category
+        if sdef.is_station and (sdef.craft_category or sdef.structure_type in _STATION_TAB_BY_TYPE)
     }
     for ev in events:
         if getattr(ev, "kind", None) != EventKind.TOAST:
             continue
         pl = ev.payload if isinstance(getattr(ev, "payload", None), dict) else {}
+        explicit_tab = pl.get("station_tab")
+        if isinstance(explicit_tab, str) and explicit_tab:
+            return explicit_tab
+        explicit_station = pl.get("station")
+        if isinstance(explicit_station, str) and explicit_station in _STATION_TAB_BY_TYPE:
+            return _STATION_TAB_BY_TYPE[explicit_station]
         text = pl.get("text")
-        if isinstance(text, str) and text in ready_to_tab:
+        if isinstance(text, str) and text in ready_to_tab and ready_to_tab[text]:
             return ready_to_tab[text]
     return None
 
@@ -269,6 +289,11 @@ class VoxelFrontierApp:
             on_shop_sell=self.shop_sell,
             on_portal_travel=self.teleport_portal,
             on_inn_rest=self.rest_at_inn,
+            on_sort_backpack=self.handle_sort_backpack,
+            on_consolidate_backpack=self.handle_consolidate_backpack,
+            on_equip_skill=self.handle_equip_skill,
+            on_unequip_skill=self.handle_unequip_skill,
+            on_open_skills=self.open_skills_modal,
         )
 
         # 단발 입력 버퍼
@@ -416,9 +441,28 @@ class VoxelFrontierApp:
     def use_skill(self, skill_id: str) -> None:
         if self.mode != GameMode.PLAYING or self.sim is None:
             return
+        hud = getattr(self, "hud", None)
+        if (
+            getattr(hud, "_milestones_open", False)
+            or getattr(hud, "_victory_open", False)
+            or getattr(hud, "_skills_open", False)
+        ):
+            return
+        if not isinstance(skill_id, str) or not skill_id:
+            return
+        edges = getattr(self, "_edges", None)
+        if not isinstance(edges, dict):
+            edges = {}
+            self._edges = edges
+        eq_skills = getattr(getattr(self.sim, "player", None), "equipped_skills", None)
+        if isinstance(eq_skills, (list, tuple)):
+            for idx, sid in enumerate(eq_skills[: len(_SKILL_SLOT_HOTKEYS)]):
+                if sid == skill_id:
+                    edges[_SKILL_SLOT_HOTKEYS[idx]] = True
+                    return
         hotkey = _SKILL_HOTKEYS.get(skill_id)
         if hotkey is not None:
-            self._edges[hotkey] = True
+            edges[hotkey] = True
 
     def toggle_fullscreen(self) -> bool:
         new_state = not bool(window.fullscreen)
@@ -746,16 +790,125 @@ class VoxelFrontierApp:
         if sim is None or getattr(self, "mode", None) != GameMode.PLAYING:
             return
         hud = getattr(self, "hud", None)
-        if getattr(hud, "_milestones_open", False) or getattr(hud, "_victory_open", False):
+        if (
+            getattr(hud, "_milestones_open", False)
+            or getattr(hud, "_victory_open", False)
+            or getattr(hud, "_skills_open", False)
+        ):
             return
         sim.select_hotbar(index)
+
+    def _is_player_alive(self, sim: SimulationEngine | None) -> bool:
+        if sim is None:
+            return False
+        player = getattr(sim, "player", None)
+        if player is None:
+            return False
+        return _strict_finite_float(getattr(player, "hp", 0.0), 0.0) > 0.0
+
+    def handle_sort_backpack(self) -> None:
+        sim = getattr(self, "sim", None)
+        mode = getattr(self, "mode", None)
+        if sim is None or mode not in (GameMode.PLAYING, GameMode.INVENTORY) or not self._is_player_alive(sim):
+            return
+        sort_fn = getattr(getattr(sim, "inventory", None), "sort_backpack", None)
+        if callable(sort_fn):
+            sort_fn()
+        audio_play = getattr(getattr(self, "audio", None), "play", None)
+        if callable(audio_play):
+            audio_play("ui_click")
+        if mode == GameMode.INVENTORY:
+            show_inv = getattr(getattr(self, "hud", None), "show_inventory", None)
+            if callable(show_inv):
+                show_inv(sim)
+
+    def handle_consolidate_backpack(self) -> None:
+        sim = getattr(self, "sim", None)
+        mode = getattr(self, "mode", None)
+        if sim is None or mode not in (GameMode.PLAYING, GameMode.INVENTORY) or not self._is_player_alive(sim):
+            return
+        cons_fn = getattr(getattr(sim, "inventory", None), "consolidate_stacks", None)
+        if callable(cons_fn):
+            cons_fn()
+        audio_play = getattr(getattr(self, "audio", None), "play", None)
+        if callable(audio_play):
+            audio_play("ui_click")
+        if mode == GameMode.INVENTORY:
+            show_inv = getattr(getattr(self, "hud", None), "show_inventory", None)
+            if callable(show_inv):
+                show_inv(sim)
+
+    def handle_equip_skill(self, slot_idx: int, skill_id: str) -> None:
+        sim = getattr(self, "sim", None)
+        mode = getattr(self, "mode", None)
+        if sim is None or mode not in (GameMode.PLAYING, GameMode.INVENTORY) or not self._is_player_alive(sim):
+            return
+        equip_fn = getattr(sim, "equip_skill", None)
+        audio_play = getattr(getattr(self, "audio", None), "play", None)
+        if callable(equip_fn):
+            res = equip_fn(slot_idx, skill_id)
+            if callable(audio_play):
+                audio_play("ui_click" if getattr(res, "ok", False) else "error")
+        hud = getattr(self, "hud", None)
+        if getattr(hud, "_skills_open", False):
+            show_skills = getattr(hud, "show_skills", None)
+            if callable(show_skills):
+                show_skills(sim)
+
+    def handle_unequip_skill(self, slot_idx: int) -> None:
+        sim = getattr(self, "sim", None)
+        mode = getattr(self, "mode", None)
+        if sim is None or mode not in (GameMode.PLAYING, GameMode.INVENTORY) or not self._is_player_alive(sim):
+            return
+        unequip_fn = getattr(sim, "unequip_skill", None)
+        audio_play = getattr(getattr(self, "audio", None), "play", None)
+        if callable(unequip_fn):
+            res = unequip_fn(slot_idx)
+            if callable(audio_play):
+                audio_play("ui_click" if getattr(res, "ok", False) else "error")
+        hud = getattr(self, "hud", None)
+        if getattr(hud, "_skills_open", False):
+            show_skills = getattr(hud, "show_skills", None)
+            if callable(show_skills):
+                show_skills(sim)
+
+    def open_skills_modal(self) -> None:
+        sim = getattr(self, "sim", None)
+        mode = getattr(self, "mode", None)
+        if sim is None or mode not in (GameMode.PLAYING, GameMode.INVENTORY) or not self._is_player_alive(sim):
+            return
+        edges = getattr(self, "_edges", None)
+        if isinstance(edges, dict):
+            edges.clear()
+        hud = getattr(self, "hud", None)
+        if getattr(hud, "_skills_open", False):
+            self.resume_playing()
+            return
+        if mode == GameMode.INVENTORY:
+            self.mode = GameMode.PLAYING
+            sim.mode = GameMode.PLAYING
+        show_skills = getattr(hud, "show_skills", None)
+        if callable(show_skills):
+            show_skills(sim)
+        audio_play = getattr(getattr(self, "audio", None), "play", None)
+        if callable(audio_play):
+            audio_play("ui_click")
 
     def handle_unequip(self, slot_key: str) -> None:
         if self.sim is None or getattr(self, "mode", GameMode.INVENTORY) != GameMode.INVENTORY:
             return
-        if self.sim.inventory.equipment.get(slot_key) is None:
+        if not isinstance(slot_key, str) or slot_key not in (
+            "weapon", "offhand", "tool", "head", "body", "boots", "accessory", "armor"
+        ):
             return
-        if self.sim.inventory.unequip(slot_key):
+        inv = self.sim.inventory
+        if inv.equipment.get(slot_key) is None:
+            return
+        unequip_fn = getattr(inv, "unequip_slot", None) or getattr(inv, "unequip", None)
+        if callable(unequip_fn) and unequip_fn(slot_key):
+            on_eq = getattr(self.sim, "on_equipment_changed", None)
+            if callable(on_eq):
+                on_eq()
             self.audio.play("ui_click")
         else:
             self.hud.show_toast(tr("toast.inv_full"))
@@ -782,6 +935,9 @@ class VoxelFrontierApp:
         elif self.mode == GameMode.INVENTORY:
             moved = self.sim.inventory.swap_or_equip(container, index)
             if moved:
+                on_eq = getattr(self.sim, "on_equipment_changed", None)
+                if callable(on_eq):
+                    on_eq()
                 self.audio.play("ui_click")
             elif had_item:
                 self.audio.play("error")
@@ -1053,7 +1209,7 @@ class VoxelFrontierApp:
                     toggle_ms = getattr(hud, "toggle_milestones", None)
                     if callable(toggle_ms):
                         toggle_ms(sim)
-                elif getattr(hud, "_victory_open", False):
+                elif getattr(hud, "_victory_open", False) or getattr(hud, "_skills_open", False):
                     self.resume_playing()
                 else:
                     edges.clear()
@@ -1067,12 +1223,15 @@ class VoxelFrontierApp:
         if mode == GameMode.PLAYING and (
             getattr(hud, "_milestones_open", False)
             or getattr(hud, "_victory_open", False)
+            or getattr(hud, "_skills_open", False)
         ):
             if key == "j" and getattr(hud, "_milestones_open", False) and sim is not None:
                 edges.clear()
                 toggle_ms = getattr(hud, "toggle_milestones", None)
                 if callable(toggle_ms):
                     toggle_ms(sim)
+            elif key == "k" and getattr(hud, "_skills_open", False) and sim is not None:
+                self.resume_playing()
             return
 
         if key == "i" and sim is not None:
@@ -1101,8 +1260,26 @@ class VoxelFrontierApp:
             toggle_ms = getattr(hud, "toggle_milestones", None)
             if callable(toggle_ms):
                 toggle_ms(sim)
+        elif key == "k":
+            self.open_skills_modal()
         elif key == "x":
-            self.reclaim_nearest_vehicle()
+            player = getattr(sim, "player", None)
+            riding_vid = getattr(player, "riding_vehicle_id", None)
+            find_fn = getattr(sim, "nearest_reclaimable_vehicle", None)
+            near_vid = find_fn() if callable(find_fn) else None
+            eq_skills = getattr(player, "equipped_skills", ())
+            has_slot4 = (
+                isinstance(eq_skills, (list, tuple))
+                and len(eq_skills) >= 4
+                and isinstance(eq_skills[3], str)
+                and bool(eq_skills[3])
+            )
+            if (isinstance(riding_vid, str) and riding_vid) or (isinstance(near_vid, str) and near_vid):
+                self.reclaim_nearest_vehicle()
+            elif has_slot4:
+                edges["x"] = True
+            else:
+                self.reclaim_nearest_vehicle()
         elif key == "q":
             self.cam_yaw_target = _normalize_yaw_deg(
                 _normalize_yaw_deg(getattr(self, "cam_yaw_target", 45.0), 45.0) - 90.0,
@@ -1649,6 +1826,7 @@ class VoxelFrontierApp:
             modal_open = bool(
                 getattr(hud, "_milestones_open", False)
                 or getattr(hud, "_victory_open", False)
+                or getattr(hud, "_skills_open", False)
             )
             yaw_deg = _normalize_yaw_deg(
                 getattr(self, "cam_yaw", getattr(self, "cam_yaw_target", 45.0)),
@@ -1674,6 +1852,7 @@ class VoxelFrontierApp:
                     skill_1_pressed=self._edge("r"),
                     skill_2_pressed=self._edge("v"),
                     skill_3_pressed=self._edge("c"),
+                    skill_4_pressed=self._edge("x"),
                     build_toggle_pressed=self._edge("tab") or self._edge("b"),
                     rotate_build_pressed=self._edge("t"),
                     aim_dir_x=ax,
@@ -1687,7 +1866,7 @@ class VoxelFrontierApp:
             if inp.interact_pressed:
                 prompt = sim.nearest_interactable()
                 if prompt is not None and prompt.target_kind == "station":
-                    pending_station_tab = prompt.station_tab or None
+                    pending_station_tab = prompt.station_tab or _STATION_TAB_BY_TYPE.get(prompt.label) or None
 
             events = sim.step(dt, inp)
             cues = self._drain_sim_physics_cues()
@@ -2049,14 +2228,22 @@ def _run_self_check(project_root: Path) -> int:
     sim = SimulationEngine(meta)
     sim.step(0.016, InputState())
 
+    from voxel_frontier.render.model_loader import validate_model_registry
+
+    model_count, model_errors = validate_model_registry()
+    if model_errors:
+        logger.error("모델 레지스트리 검증 실패: %s", "; ".join(model_errors))
+        return 1
+
     if not had_saves and (project_root / "saves").exists():
         raise RuntimeError("self-check 중 예기치 않은 saves/ 디렉터리 생성됨")
 
     logger.info(
-        "self-check OK: i18n=%d wavs=%d atlas=%d bytes frozen=%s",
+        "self-check OK: i18n=%d wavs=%d atlas=%d bytes models=%d frozen=%s",
         len(i18n_table),
         len(wav_paths),
         atlas_path.stat().st_size,
+        model_count,
         bool(getattr(sys, "frozen", False)),
     )
     return 0

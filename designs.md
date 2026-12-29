@@ -1,12 +1,12 @@
 # 복셀 프론티어 (Voxel Frontier) — UI/UX 및 구조 설계서 (`designs.md`)
 
-> 문서 버전: `0.7.1` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 7~11 감사 최종 `PASS` 반영) | 기준 문서: `spec.md` | 언어: 한국어 (`ko`)
+> 문서 버전: `0.7.1` + `v0.8.0` `[Unreleased]` (Phases 1~4 구현 완료) | 기준 문서: `spec.md`, `docs/design/v0.8.0_expansion_spec.md` | 언어: 한국어 (`ko`)
 
 ---
 
 ## 1. 핵심 경험 (Core Experience)
-- **시각 정체성**: 밝은 초원·파도치는 청록빛 강(수심 그라데이션·프레넬·해안 포말)·거친 회색 암석과 새하얀 설산·자발광 시안 수정지대가 어우러지는 **선명한 판타지 복셀(Vibrant Fantasy Voxel)** 세계. 인라인 GLSL 130 지형/수면 셰이더, `ATLAS_VERSION=3`(`32×32×2`) 고밀도 텍스처, 수관 그림자, 선형 안개 `(56.0, 118.0)`, 2차 감쇠 점광원 `(1.0, 0.08, 0.028)`, 바이옴 부유 입자·구름이 살아있는 공간감을 만듭니다.
-- **공간감**: 스프링 감쇠 2.5D 직교(Orthographic) 쿼터뷰(`fov=22` 부드러운 줌 보간, 속도/탈것 룩어헤드, 대시 FOV 킥, 보스전 줌아웃, 착지 수직 딥, 제로-롤 피치 `35.264°`, 요 `45°/135°/225°/315°`)와 다관절 영웅/몬스터/보스·동적 높이 감쇠 방사형 접지 그림자가 입체감을 전달합니다.
+- **시각 정체성**: 밝은 초원·파도치는 청록빛 강(수심 그라데이션·프레넬·해안 포말)·거친 회색 암석과 새하얀 설산·자발광 시안 수정지대가 어우러지는 **선명한 판타지 복셀(Vibrant Fantasy Voxel)** 세계. 인라인 GLSL 130 지형/수면 셰이더, `ATLAS_VERSION=4`(`8×8`, `512×512`) 고밀도 텍스처, `128×128` 캐릭터/몬스터/NPC 절차적 텍스처 통일, 수관 그림자, 선형 안개 `(56.0, 118.0)`, 2차 감쇠 점광원 `(1.0, 0.08, 0.028)`, 바이옴 부유 입자·구름이 살아있는 공간감을 만듭니다.
+- **공간감**: 스프링 감쇠 2.5D 직교(Orthographic) 쿼터뷰(`fov=22` 부드러운 줌 보간, 속도/탈것 룩어헤드, 대시 FOV 킥, 보스전 줌아웃, 착지 수직 딥, 제로-롤 피치 `35.264°`, 요 `45°/135°/225°/315°`)와 다관절 영웅/`40`종 몬스터·보스/`5`역할 NPC·동적 높이 감쇠 방사형 접지 그림자가 입체감을 전달합니다.
 - **손맛**: 무기 티어별 가산 슬래시 호 리본, 적 피격 플래시·질량/강인도 넉백, 짧은 히트 스톱(`30~55ms`), 방향성 트라우마 제곱 조화 쉐이크(`80~250ms`, 원거리 억제), 복셀 바운스 3D 파편, 16분할 충격파, 보스 AoE 지상 예고 링, 저체력·수중·보스·습격 방사형 화면 비네트가 경쾌한 핵&슬래시 피드백을 제공합니다.
 
 ## 2. 전체 화면 흐름 및 구조 다이어그램
@@ -15,8 +15,9 @@
 flowchart LR
     TITLE["타이틀 화면 (TITLE)"] --> WORLD_SELECT["월드 선택/생성 (WORLD_SELECT)"]
     WORLD_SELECT --> PLAYING["게임 플레이 (PLAYING)"]
-    PLAYING <--> INVENTORY["인벤토리/제작/강화 (INVENTORY, I/시설 F)"]
-    PLAYING <--> STORAGE["보관함 (STORAGE, F)"]
+    PLAYING <--> INVENTORY["인벤토리/8제작대/강화 (INVENTORY, I/시설 F)"]
+    PLAYING <--> SKILLS["스킬 로드아웃 15→4 (K)"]
+    PLAYING <--> STORAGE["보관함 36칸 (STORAGE, F)"]
     PLAYING <--> WAYPOINT["웨이포인트 (WAYPOINT, F)"]
     PLAYING <--> SHOP["도시 상점 (SHOP, F)"]
     PLAYING <--> PORTAL["포탈 이동 (PORTAL, F)"]
@@ -35,23 +36,24 @@ flowchart LR
 ```mermaid
 flowchart TD
     subgraph UI_Render["렌더링 / UI 계층 (ursina, panda3d)"]
-        APP["app.py (스프링 카메라·트라우마 쉐이크·PhysicsCue 브리지·상점/포탈/여관 배선)"]
-        WR["world_renderer.py (settlement_nodes·6슬롯 PointLight 통합)"]
-        ER["entity_renderer.py (npc_nodes·16m 이름표·접지 그림자)"]
+        APP["app.py (스프링 카메라·4스킬 R/V/C/X·K 모달·상점/포탈/여관·--self-check models=0)"]
+        WR["world_renderer.py (40구조물·settlement_nodes·6슬롯 PointLight 통합)"]
+        ER["entity_renderer.py (40몬스터/보스·5역할 NPC·Opt-in GLB 훅·접지 그림자)"]
+        ML["model_loader.py (Opt-in .glb 지연 로더·SHA-256 검증·0ms 폴백)"]
         SH["shaders.py (GLSL 130, 지연 import)"]
-        MB["mesh_builders.py (다관절/링/슬래시/우호 NPC 5역할, 지연 import)"]
+        MB["mesh_builders.py (다관절 40몬스터·5역할 NPC·128x128 텍스처, 지연 import)"]
         VFX["vfx.py (물리 VFX, 지연 import)"]
-        HUD["hud.py / ui_theme.py (비네트·품질·안전지대/골드/거점 나침반·상점/포탈/여관 모달)"]
+        HUD["hud.py / ui_theme.py (7슬롯·54배낭·36상자·8제작대·4스킬바·상태이상·정예 핍)"]
         AP["audio_player.py"]
-        AT["atlas.py (v3, 32×32×2 = 256×256 + PIL 마스크)"]
+        AT["atlas.py (v4, 8×8 512×512 + 128×128 캐릭터 텍스처 + PIL 마스크)"]
     end
     subgraph Core["헤드리스 코어 계층 (순수 Python)"]
-        SIM["simulation.py (코디네이터, 1,660 LOC, PhysicsCue 64/tick)"]
-        SUB["persistence / landmarks / lifestyle / defense / transport / bosses / milestones / economy / settlements_runtime"]
-        WORLD["generator / chunk / mesher / physics / settlements"]
-        GAME["combat / inventory / crafting / day_night / save_store / entities"]
-        CORE["config / math_utils / types (SHOP/PORTAL/INN, PhysicsCue) / events (34 EventKind)"]
-        DATA["catalog.py (SURFACE_MATERIALS·MOB_PHYSICS) / i18n/ko.json (536 keys)"]
+        SIM["simulation.py (코디네이터, 1,927 LOC, PhysicsCue 64/tick)"]
+        SUB["persistence(v4) / landmarks / lifestyle / defense / transport / bosses(40적·3단계 리쉬) / milestones / economy(380 제로차익) / settlements_runtime / status(9상태이상)"]
+        WORLD["generator / chunk / mesher(8×8·40블록) / physics / settlements"]
+        GAME["combat(15스킬·7무기군) / inventory(7슬롯·54배낭·36상자) / crafting(8제작대) / day_night / save_store / entities"]
+        CORE["config / math_utils / types (BlockId 40·StatusEffectId 9·v4) / events (34 EventKind)"]
+        DATA["data/catalog/ (12모듈: 380아이템·285레시피·40적·15스킬) / i18n/ko.json (1,260 keys) / models/registry.json ({})"]
         SYNTH["audio/synth.py (v3, 29 WAV)"]
     end
     APP --> SIM
@@ -72,6 +74,7 @@ flowchart TD
     WR --> AT
     WR --> SH
     ER --> MB
+    ER --> ML
     ER --> VFX
     HUD --> AT
     AP --> SYNTH
@@ -143,39 +146,43 @@ flowchart TD
 - 우측: 월드 이름(`world.default_name='새 모험 월드'`), 시드 입력(`deterministic_seed()`), `새 월드 생성` (`Enter` 키로 제출 버튼 클로저 실행), `뒤로` (`Esc` 키로 `TITLE` 복귀).
 
 ### 4.3 인게임 HUD (`PLAYING`, 1280×720 기준)
-- **좌상단**: `label.{hp,stamina,hunger}` 게이지, `Lv / XP`, 보유 골드(`골드 {gold}G`, `GOLD_COLOR`), 현재 공격력(버프 반영 수치 포함) 및 분리형 버프 배지(`공격`, `이속`), 개척 진행 요약 트래커(`보스 X/3  목표 Y/8  [J]`) 및 제단 가호 요약.
-- **우상단**: 일차/시간 배지, 바이옴 이름, 좌표 `(x, y, z)`, 미니맵(`M` 확장 토글 — 4블록 격자 양자화 + `Chunk` 컬럼 캐시 + `Texture.apply()` 캐시, `BIOMES.ground_color`/`SEA_LEVEL` 기반, 도로/다리 오버레이를 플레이어 블록 델타 아래에 표시, 도시/마을/여관/포탈 마커 및 종류별 최인접 외곽 방향 핍(`seed=42` 기존 픽셀 계약 유지), 단일 패스 델타 검증 `_CANON_INT_RE`, 유적/보관함/시설/탈것/부활지/`N` 방위/`cam_yaw` 정면 시야 화살표 표시), 고대 수정지대 거리 힌트(`_minimap_biome_hint_txt`, `"수정"` 텍스트 보존) 및 그 아래 독립된 최인접 거점 나침반(`_minimap_settlement_hint_txt`, `"{kind} {dir} {dist}m"`).
+- **좌상단**: `label.{hp,stamina,hunger}` 게이지, `Lv / XP`, 보유 골드(`골드 {gold}G`, `GOLD_COLOR`), 현재 공격력(버프 반영 수치 포함) 및 분리형 버프 배지(`공격`, `이속`), 활성 **상태이상 표시 바**(9종 `bleed`/`burn`/`chill`/`freeze`/`poison`/`stun`/`shield`/`haste`/`armor_break` 중첩·보호막·잔여 초, dirty-check), 개척 진행 요약 트래커(`보스 X/3  목표 Y/8  [J]`) 및 제단 가호 요약.
+- **우상단**: 일차/시간 배지, 바이옴 이름, 좌표 `(x, y, z)`, 미니맵(`M` 확장 토글 — 4블록 격자 양자화 + `Chunk` 컬럼 캐시 + `_minimap_road_cache` + `Texture.apply()` 캐시, `BIOMES.ground_color`/`SEA_LEVEL` 기반, 도로/다리, 도시/마을/여관/포탈 마커 및 외곽 방향 핍, **정예 캠프/중간보스 주황 핍** `MINIMAP_ELITE_CAMP_RGBA`, **활성 레어보스 펄스 금/보라 핍** `MINIMAP_RARE_BOSS_RGBA`/`MINIMAP_RARE_BOSS_ALT_RGBA`, `seed=42` `(3, 0)` 물 픽셀 보존, 유적/보관함/`large_chest`/시설/탈것/부활지/`N` 방위/`cam_yaw` 정면 시야 화살표), 고대 수정지대 거리 힌트(`"수정"`) 및 최인접 거점 나침반.
 - **상단 중앙**:
-  - 생존 중인 보스(`active_boss(60.0)`) HP 바 (`P1`/`P2` 색상 전환).
+  - 생존 중인 보스(`main_boss`/`mid_boss`/`rare_boss`) HP 바 — 티어 배지(`[보스]`/`[중간보스]`/`[레어보스]`, `BOSS_BAR_P1`/`P2`/`MID`/`RARE`) + 보스명 + HP + **잔여 호위 부하 수** 표시.
   - 안전지대 배지(`안전지대 · {name}`, `BG_SAFE_ZONE`/`BORDER_SAFE_ZONE` — 보스전 비활성 + 안전지대 내부에서만 표시).
   - 야간 습격 배너 (남은 적 수 + `무피격`/`피격됨` 상태).
   - FIFO 토스트 큐 (최대 `4`개 동시 표시, 알파 페이드 아웃).
 - **하단 중앙**:
-  - 클릭 가능한 액티브 스킬 3슬롯 (`R` 회오리베기 / `V` 대지강타 / `C` 활력파동) — 기력 비용 및 쿨타임 표시 (`on_use_skill` 연동).
-  - 핫바 `1~9` 슬롯 (전체 이름 안내, 충돌 없는 한국어 약어), 채굴 진행도 게이지, `[F] {대상}` 상호작용 프롬프트(`nearest_interactable` — 도시 상점/포탈/여관/우호 NPC/도시 공용 시설 포함, 탈것 근접 시 `[F] {탈것}  |  [X] 회수`), 낚시/탑승/건축 배지.
+  - 클릭 가능한 동적 액티브 스킬 **4슬롯** (`R` / `V` / `C` / `X`, `sim.player.equipped_skills[0..3]` 반영 — 기력 비용·쿨타임 표시, `on_use_skill` 연동, 전수 dirty-check로 정상 프레임 `.text` 쓰기 `0`회).
+  - 핫바 `1~9` 슬롯 (전체 이름 안내, 충돌 없는 한국어 약어), 채굴 진행도 게이지, `[F] {대상}` 상호작용 프롬프트(도시 상점/포탈/여관/우호 NPC/도시 공용 시설 포함, 탈것 근접 시 `[F] {탈것}  |  [X] 회수`), 낚시/탑승/건축 배지.
 
 ### 4.4 인벤토리 및 제작 패널 (`INVENTORY`, `I` 또는 시설 `F`)
-- 시설 앞에서 `F` 입력 시 `app.py`가 `step()` 직전 `nearest_interactable().station_tab`을 예비 폴백으로 확보하되, `step()` 이후 `_station_tab_from_events(events)` 결과를 우선 적용해 `hud.open_inventory(initial_category=..., sim=sim)`으로 해당 탭을 즉시 오픈(`workbench→gear`, `furnace→smelt`, `cooking_pot→cook`, `alchemy_bench→alchemy`).
-- 좌측: 백팩 `27`칸 + 핫바 `9`칸(무기/도구/갑옷 직접 장착 가능) + 장비 `3`칸(클릭 해제 `unequip`, 빈 슬롯 무반응) + `강화` 영역(비용/필요 수량/스탯 델타/스테이션 충족 조건 미리보기) + 선택 아이템/레시피 상세 툴팁(전 `79`종 `desc.*`).
-- 우측: **8개 제작 카테고리 탭**(`전체`/`기초`/`시설`/`건축`/`제련`/`요리`/`연금`/`장비`), 레시피별 `보유/필요` 비율 표기(`craft_availability`) 및 비활성 사유(`{station} 필요`, `재료 부족`).
+- 시설 앞에서 `F` 입력 시 `app.py`가 `_station_tab_from_events(events)` / `pending_station_tab`으로 `7`개 제작대 탭을 즉시 오픈(`workbench→gear`, `furnace→smelt`, `smithy_anvil→smithy`, `loom_tannery→loom`, `cooking_pot→cook`, `alchemy_bench→alchemy`, `rune_altar→rune`).
+- 좌측: **7슬롯 장비창**(`weapon`, `offhand`, `tool`, `head`, `body`, `boots`, `accessory` — `weapon`/`tool`/`body` 강화 미리보기 + 클릭 해제 `unequip`, 빈 슬롯 무반응), **확장 스탯 요약**(공격/방어/치명/흡혈/반사/이속) 및 **활성 2/3피스 세트 효과 요약**, **54칸 백팩**(페이지당 27칸, `전체`/`장비`/`자원`/`소비` 4종 필터 탭, `[정렬]` `on_sort_backpack` · `[병합]` `on_consolidate_backpack` · `[스킬 (K)]` `on_open_skills`) + 핫바 `9`칸 + 선택 아이템/레시피 상세 툴팁(전 `380`종 `desc.*`).
+- 우측: **8개 제작대 상태 표시**(`label.station_status` + `label.station_status_ext`), **11개 제작 카테고리 탭**(`전체`/`기초`/`시설`/`건축`/`제련`/`대장간`/`직조`/`요리`/`연금`/`룬 각인`/`장비`), 스테이션 전용 필터 토글, 레시피 검색 `InputField` + 초기화, 페이지네이션(`285` 레시피), `보유/필요` 비율(`craft_availability`) 및 비활성 사유.
 
-### 4.5 보관함 패널 (`STORAGE`, 상자에 `F`)
-- 좌측 보관함 `18`칸(6×3), 우측 백팩 `27`칸 + 핫바 `9`칸 상호 이동 + **`백팩 모두 넣기`** 버튼(`on_deposit_all` → `deposit_all_to_chest`). 만석/빈 백팩/범위 밖 상태는 오류 SFX + 토스트로 안내.
+### 4.5 보관함 패널 (`STORAGE`, `chest`/`large_chest`에 `F`)
+- 좌측 보관함 **36칸**(페이지당 18칸), 우측 **54칸 백팩**(페이지당 27칸) + 핫바 `9`칸 상호 이동 + **`백팩 모두 넣기`** 버튼(`on_deposit_all` → `deposit_all_to_chest`). 모든 모달 버튼에 `**_click_kw(...)` 적용.
 
 ### 4.6 일시정지 (`PAUSED`, `Esc`) & 개척 마일스톤 (`J`) & 승리 모달
-- `PAUSED` (`(0.50, 0.74)` 11행 비겹침 패널): `계속하기`, `지금 저장`, `음소거`, `효과음`/`배경음` 볼륨 조절(`on_sfx_volume`, `on_bgm_volume`), **`그래픽 품질: 높음/보통`** 토글(`on_graphics_quality` → `app.set_graphics_quality()` → `world_renderer.set_quality()` + `entity_renderer.set_quality()`), `전체화면` 토글(`on_toggle_fullscreen`), `FPS 표시` 토글(기본 `OFF`, `on_toggle_fps`), `조작키 안내` 오버레이(`_keybinds_open` 상태에서 `Esc`는 `show_paused()`로 복귀), `타이틀로`(저장 시도 → 실패 시 로그 기록 및 안전한 안내 토스트 → `clear_transient_state()`).
+- `PAUSED` (`(0.50, 0.74)` 8버튼 기본 구조 보존): `계속하기`, `지금 저장`, `음소거`, `효과음`/`배경음` 볼륨 조절, `그래픽 품질: 높음/보통` 토글, `전체화면` 토글, `FPS 표시` 토글(기본 `OFF`), `조작키 안내` 오버레이, `타이틀로`.
 - `MILESTONES` (`J`): 3대 보스/제단 안치 상태 + 8개 개척 마일스톤 완료/진행 힌트/보상(`Esc`로 닫고 `PLAYING` 유지).
-- `VICTORY`: 3대 보스 전원 처치 시 **1회만** 오픈(`_victory_shown`, 이미 클리어된 월드 로드 시 건너뜀), 일차/레벨/보스/마일스톤 요약 + `계속 탐험하기`.
+- `VICTORY`: 3대 보스 전원 처치 시 **1회만** 오픈(`_victory_shown`), 일차/레벨/보스/마일스톤 요약 + `계속 탐험하기`.
 
 ### 4.7 웨이포인트 (`WAYPOINT`, 석상 `F`) & 사망 화면 (`DEAD`, `hp <= 0`)
 - `WAYPOINT`: `>6`개 시 페이지네이션 지원, 각 석상의 바이옴 이름과 현재 위치로부터 거리(`XXm`) 표시.
-- `DEAD`: 묘비 생성 시 좌표 안내, 드랍 자원 없음 시 `label.dead_no_gravestone` 전용 안내 분기, `부활하기`(카메라/FX 초기화 + 카메라 스냅 + `initial_burst=True` + 앰비언트 재동기화). 사망 화면 전환 시 `_vignette` 엔티티 동일성을 유지한다.
+- `DEAD`: 묘비 생성 시 좌표 안내, 드랍 자원 없음 시 `label.dead_no_gravestone` 전용 안내 분기, `부활하기`.
 
 ### 4.8 도시 상점 (`SHOP`), 포탈 이동 (`PORTAL`), 여관 휴식 (`INN`) 모달
-- **배치 및 하위 호환 계약**: `show_shop(sim)`, `show_portal(sim)`, `show_inn(sim)`은 `HudController` 내 `show_waypoint` 이후·`update_hud` 이전에 배치해 기존 `show_storage..show_waypoint` 소스 분할과 Pause 8버튼 레이아웃을 보존하며, `on_shop_buy`, `on_shop_sell`, `on_portal_travel`, `on_inn_rest` 4개 콜백은 모두 기본값 `None`으로 하위 호환을 보장한다. `Esc` 키로 닫고 모달 중 게임플레이 단축키(`I`/`E`/`M`/`1~9`/`F` 등)는 차단된다.
-- **`show_shop(sim)` (`SHOP`, 도시 상점/상인 `F`)**: `(1.38, 0.80)` 패널에 거점명·보유 골드(`GOLD_COLOR`)·`구매`/`판매` 탭·페이지네이션(페이지당 6개)·우하단 공용 아이템 상세 툴팁(`_render_item_tooltip`)을 표시한다. 구매 탭은 `sim.shop_catalog()` 22종(재료 15 + 소비품 7)에 `구매 ×1`/`×5` 버튼(골드 부족 시 비활성)을 제공하고, 판매 탭은 핫바·배낭의 판매 가능 품목만 집계(장착 장비 및 보호 6종 제외)해 `판매 ×1`/`×5`/`모두 판매`(`min(owned, 999)` 상한)를 제공한다.
-- **`show_portal(sim)` (`PORTAL`, 도시·마을 포탈/관리인 `F`)**: `sim.list_portals()`로 길가 여관을 제외한 모든 도시·마을을 페이지네이션 표시한다. 행마다 `[도시]`/`[마을]`·이름·바이옴·거리·좌표·상태(`[현재 위치]` 비활성 / `[방문함]`·`[미방문]` 모두 무료 `0G` 클릭 이동)를 표시한다.
-- **`show_inn(sim)` (`INN`, 도시·마을·길가 여관/여관 주인 `F`)**: 현재 체력/기력/허기/골드 상태와 무료 회복·귀환지 지정 안내, `[휴식하기]`(`advance_to_morning=False`), `[아침까지 휴식]`(`advance_to_morning=True`, 야간 습격 생존 보상 미지급), `[닫기]` 버튼을 제공한다.
+- **배치 및 하위 호환 계약**: `show_shop(sim)`, `show_portal(sim)`, `show_inn(sim)`, `show_skills(sim)`은 `HudController` 내 `show_waypoint` 이후·`update_hud` 이전에 배치해 기존 소스 분할·Z-순서·Pause 8버튼 레이아웃을 보존하며, 모든 확장 콜백은 기본값 `None`으로 하위 호환을 보장합니다.
+- **`show_shop(sim)` (`SHOP`)**: `구매`/`판매` 탭 + **4종 카테고리 필터 탭**(`전체`/`장비`/`자원`/`소비`) + 페이지네이션 + 상세 툴팁. 구매 탭 `22`종(`×1`/`×5`), 판매 탭 최대 `374`종(장착 7슬롯 및 보호 `6`종 제외, `×1`/`×5`/`모두 판매` `999` 상한).
+- **`show_portal(sim)` (`PORTAL`)**: `sim.list_portals()` 도시·마을 무료(`0G`) 이동, 페이지네이션.
+- **`show_inn(sim)` (`INN`)**: 무료 회복(부정적 상태이상 자동 정화 포함)·귀환지 지정·아침까지 휴식.
+
+### 4.9 스킬 로드아웃 모달 (`show_skills`, `K` 또는 인벤토리 `[스킬 (K)]`)
+- `_skills_open` 상태 플래그로 관리되며 `K` 또는 `Esc`로 닫히고, 열려 있는 동안 핫바 선택(`DBG-F035`) 및 게임플레이 입력을 격리합니다.
+- 상단에 현재 장착된 `4`슬롯(`R`/`V`/`C`/`X`)과 해제 버튼(`on_unequip_skill`), 하단에 전체 **`15`종 액티브 스킬**(해금/잠금 상태·카테고리·쿨타임·기력 비용)과 슬롯 장착 버튼(`on_equip_skill(slot_idx, skill_id)`)을 제공하며 모든 버튼에 `**_click_kw(...)`를 적용합니다.
 
 ## 5. 타격 피드백 · 스프링 카메라 · 물리 VFX · 비네트 규칙
 - **스프링 카메라 동역학 (`app.py`)**: 지수 감쇠 포커스 추종 + 속도/탑승 탈것 룩어헤드(`snap=True` 시 즉시 바이패스), 부드러운 `camera.fov` 보간(`[12.0, 38.0]`) + 대시 FOV 킥(`+1.8`) + 치명타 펀치(`-0.45`) + 보스전 줌아웃(`+2.2`), `player.land_impact` 및 `"land"` 큐 이중 착지 수직 딥.

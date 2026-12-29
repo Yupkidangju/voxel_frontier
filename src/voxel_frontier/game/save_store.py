@@ -56,6 +56,7 @@ class WorldSnapshot:
     drops: list[dict[str, Any]] = field(default_factory=list)
     active_boss: dict[str, Any] | None = None
     riding_vehicle_id: str | None = None
+    elite_camps: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def _stage_tmp_text(path: Path, text: str) -> Path:
@@ -213,6 +214,7 @@ class SaveStore:
                 "drops": snapshot.drops,
                 "active_boss": snapshot.active_boss,
                 "riding_vehicle_id": snapshot.riding_vehicle_id,
+                "elite_camps": snapshot.elite_camps,
             }
             meta_text = json.dumps(meta_payload, ensure_ascii=False, indent=2, allow_nan=False)
             player_text = json.dumps(snapshot.player, ensure_ascii=False, indent=2, allow_nan=False)
@@ -273,6 +275,7 @@ class SaveStore:
             drops: list[dict[str, Any]] = []
             active_boss: dict[str, Any] | None = None
             riding_vehicle_id: str | None = None
+            elite_camps: dict[str, dict[str, Any]] = {}
             if delta_path.is_file():
                 raw_delta = json.loads(delta_path.read_text(encoding="utf-8"))
                 if not isinstance(raw_delta, dict):
@@ -324,6 +327,13 @@ class SaveStore:
                 if isinstance(raw_ride, str):
                     clean_ride = raw_ride.strip()
                     riding_vehicle_id = clean_ride or None
+                raw_camps = raw_delta.get("elite_camps")
+                if isinstance(raw_camps, dict):
+                    elite_camps = {
+                        str(k): v
+                        for k, v in raw_camps.items()
+                        if isinstance(k, str) and isinstance(v, dict)
+                    }
         except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
             logger.warning("세이브 로드 실패(%s): %s", slot_id, exc)
             return None
@@ -340,6 +350,7 @@ class SaveStore:
             drops=drops,
             active_boss=active_boss,
             riding_vehicle_id=riding_vehicle_id,
+            elite_camps=elite_camps,
         )
         return meta, snapshot
 

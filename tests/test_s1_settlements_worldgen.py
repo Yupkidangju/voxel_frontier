@@ -102,8 +102,8 @@ def test_core_types_and_locked_counts() -> None:
     assert GameMode.PORTAL.value == "portal"
     assert GameMode.INN.value == "inn"
     assert isinstance(GameMode.SHOP, str)
-    assert CURRENT_SCHEMA_VERSION == 3
-    assert len(BlockId) == 21
+    assert CURRENT_SCHEMA_VERSION == 4
+    assert len(BlockId) == 40
     assert len(EventKind) == 34
 
 
@@ -420,22 +420,23 @@ def test_generated_chunks_blueprint_integrity_bedrock_and_zero_floating_wood_or_
                 expected = BlockId.CRYSTAL_BLOCK if lx == 0 else BlockId.SLATE_STONE
                 assert world.get_block(rec.center_x + lx, rec.base_y + 4, rec.center_z - 2) == expected
 
-        # 거점 반경 내 부유 WOOD_LOG / 부유 고아 LEAVES 0건 검증
+        # 거점 반경 내 부유 원목 / 부유 고아 LEAVES 0건 검증
+        log_blocks = (BlockId.WOOD_LOG, BlockId.PINE_LOG, BlockId.FROST_LOG, BlockId.CRYSTAL_LOG)
         for wz in range(rec.center_z - rec.footprint_radius - 2, rec.center_z + rec.footprint_radius + 3):
             for wx in range(rec.center_x - rec.footprint_radius - 2, rec.center_x + rec.footprint_radius + 3):
                 for y in range(1, WORLD_HEIGHT):
                     bid = world.get_block(wx, y, wz)
-                    if bid == BlockId.WOOD_LOG:
+                    if bid in log_blocks:
                         below = world.get_block(wx, y - 1, wz)
-                        assert below != BlockId.AIR, f"floating WOOD_LOG at {(wx, y, wz)} seed={seed}"
+                        assert below != BlockId.AIR, f"floating log {bid} at {(wx, y, wz)} seed={seed}"
                     elif bid == BlockId.LEAVES:
-                        # 자연 나무 수관 반경(±2, 수직 -4..+2) 내 WOOD_LOG 줄기 존재 필수
+                        # 자연 나무 수관 반경(±2, 수직 -4..+2) 내 원목 줄기 존재 필수
                         has_trunk = False
                         for dz in range(-2, 3):
                             for dx in range(-2, 3):
                                 for dy in range(-4, 3):
                                     ny = y + dy
-                                    if 1 <= ny < WORLD_HEIGHT and world.get_block(wx + dx, ny, wz + dz) == BlockId.WOOD_LOG:
+                                    if 1 <= ny < WORLD_HEIGHT and world.get_block(wx + dx, ny, wz + dz) in log_blocks:
                                         has_trunk = True
                                         break
                                 if has_trunk:

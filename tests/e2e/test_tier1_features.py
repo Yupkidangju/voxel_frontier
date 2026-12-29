@@ -412,7 +412,10 @@ def test_t1_ambient_spawns_use_enemy_def_biome() -> None:
         if sim.monsters:
             break
     assert sim.monsters, "수정 지대 자연 스폰이 8회 시도 동안 발생하지 않음"
-    assert all(m.enemy_id == "crystal_wisp" for m in sim.monsters)
+    assert all(
+        ENEMIES[m.enemy_id].biome == BiomeId.ANCIENT_CRYSTAL and ENEMIES[m.enemy_id].tier == "regular"
+        for m in sim.monsters
+    )
 
 
 def test_t1_boss_summon_phase2_defeat_and_progress() -> None:
@@ -828,10 +831,10 @@ def test_t1_waypoints_and_nearest_biome_direction() -> None:
 
 
 def test_t1_save_store_roundtrip_schema_v3(tmp_path: Path) -> None:
-    """SaveStore 생성·저장·조회·불러오기·삭제 왕복이 CURRENT_SCHEMA_VERSION=3을 사용한다."""
+    """SaveStore 생성·저장·조회·불러오기·삭제 왕복이 CURRENT_SCHEMA_VERSION=4를 사용한다."""
     store = SaveStore(tmp_path / "saves")
     meta = store.create_world("테스트세계", seed=DEFAULT_SEED)
-    assert meta.schema_version == CURRENT_SCHEMA_VERSION == 3
+    assert meta.schema_version == CURRENT_SCHEMA_VERSION == 4
     sim = make_sim(slot_id=meta.slot_id, world_name=meta.world_name)
     res = store.save_world(meta, sim.export_snapshot())
     assert res.ok is True
@@ -839,7 +842,7 @@ def test_t1_save_store_roundtrip_schema_v3(tmp_path: Path) -> None:
     assert len(listed) == 1 and listed[0].slot_id == meta.slot_id
     loaded = store.load_world(meta.slot_id)
     assert loaded is not None and loaded[1] is not None
-    assert loaded[0].schema_version == 3
+    assert loaded[0].schema_version == 4
     assert store.delete_world(meta.slot_id) is True
     assert store.list_slots() == []
 

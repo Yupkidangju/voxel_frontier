@@ -13,15 +13,34 @@ from voxel_frontier.core.types import StructureInstance, Vec3
 from voxel_frontier.data.catalog import ENEMIES, EnemyDef, STRUCTURES, tr
 from voxel_frontier.game.entities import MonsterEntity, ProjectileEntity
 from voxel_frontier.game.lifestyle import cleanup_crop_on_support_break
+from voxel_frontier.game.status import apply_status
 from voxel_frontier.world.physics import raycast_voxel
 
 if TYPE_CHECKING:
     from voxel_frontier.game.simulation import SimulationEngine
 
 
-DESTRUCTIBLE_DEFENSE_TYPES: frozenset[str] = frozenset({"wood_door", "wood_wall", "stone_wall"})
+DESTRUCTIBLE_DEFENSE_TYPES: frozenset[str] = frozenset({
+    "wood_door",
+    "iron_door",
+    "stone_door",
+    "wood_wall",
+    "stone_wall",
+    "iron_wall",
+    "obsidian_wall",
+    "crystal_wall",
+    "wood_fence",
+    "stone_fence",
+})
 _MAX_STEP_DT: float = 0.25
 _MAX_DEFENSE_COORD: float = 1e7
+
+
+def _is_door_open(st: StructureInstance) -> bool:
+    sdef = STRUCTURES.get(st.structure_type)
+    if sdef is not None and sdef.is_door:
+        return bool(st.is_open)
+    return st.structure_type in ("wood_door", "iron_door", "stone_door") and bool(st.is_open)
 
 
 def _is_finite_real(v: object) -> bool:
@@ -155,7 +174,7 @@ def has_turret_los(
 
 
 def update_turrets(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> None:
-    """시야선이 확보된 가장 가까운 적에게 포탑 화살(고정 피해 18, 방어 무시)을 발사한다."""
+    """시야선이 확보된 가장 가까운 적에게 포탑(화살·서리·화염·수정) 투사체를 발사한다."""
     safe_dt = _clamp_dt(dt)
     if safe_dt is None:
         return
@@ -163,6 +182,7 @@ def update_turrets(sim: SimulationEngine, dt: float, events: list[GameEvent]) ->
     blocked = sim._blocked_structure_cells()
     is_loaded = getattr(sim.world, "is_chunk_loaded_at", None)
     check_loaded = callable(is_loaded)
+    play_now = float(getattr(sim, "play_seconds", 0.0)) if _is_finite_real(getattr(sim, "play_seconds", 0.0)) else 0.0
     for st in sim.structures.values():
         sdef = STRUCTURES.get(st.structure_type)
         if not sdef or not sdef.is_turret:
@@ -201,7 +221,36 @@ def update_turrets(sim: SimulationEngine, dt: float, events: list[GameEvent]) ->
         dy = (nearest.pos.y + 0.6) - origin.y
         dz = nearest.pos.z - origin.z
         ln = max(1e-5, math.hypot(dx, dy, dz))
-        spd = 18.0
+        stype = st.structure_type
+        if stype == "frost_turret":
+            proj_kind, proj_color, spd = "frost_bolt", sdef.color_hex, 18.0
+            edef_n = ENEMIES.get(nearest.enemy_id)
+            apply_status(
+                nearest,
+                "chill",
+                sdef.slow_duration if sdef.slow_duration > 0.0 else 2.5,
+                is_boss=bool(edef_n and edef_n.is_boss),
+                max_hp=float(nearest.max_hp),
+                now=play_now,
+                source="frost_turret",
+            )
+        elif stype == "flame_turret":
+            proj_kind, proj_color, spd = "flame_bolt", sdef.color_hex, 18.5
+            edef_n = ENEMIES.get(nearest.enemy_id)
+            apply_status(
+                nearest,
+                "burn",
+                4.0,
+                6.0,
+                is_boss=bool(edef_n and edef_n.is_boss),
+                max_hp=float(nearest.max_hp),
+                now=play_now,
+                source="flame_turret",
+            )
+        elif stype == "crystal_turret":
+            proj_kind, proj_color, spd = "crystal_bolt", sdef.color_hex, 22.0
+        else:
+            proj_kind, proj_color, spd = "arrow", "#38BDF8", 18.0
         sim._proj_seq += 1
         proj = ProjectileEntity(
             proj_id=f"t_{sim._proj_seq}",
@@ -210,27 +259,28 @@ def update_turrets(sim: SimulationEngine, dt: float, events: list[GameEvent]) ->
             vel=Vec3(dx / ln * spd, dy / ln * spd, dz / ln * spd),
             damage=sdef.turret_damage,
             ttl=1.2,
-            color_hex="#38BDF8",
+            color_hex=proj_color,
             apply_defense=False,
             prev_pos=origin.copy(),
             gravity=0.0,
             drag=0.0,
-            kind="arrow",
+            kind=proj_kind,
         )
         ignore_map = getattr(sim, "_proj_ignore_cells", None)
         if isinstance(ignore_map, dict):
             ignore_map[id(proj)] = (proj, (st.x, st.y, st.z))
         sim.projectiles.append(proj)
-        events.append(make_event(EventKind.TURRET_SHOT, origin=origin.to_list(), target=nearest.pos.to_list()))
+        events.append(make_event(EventKind.TURRET_SHOT, origin=origin.to_list(), target=nearest.pos.to_list(), turret_type=stype))
 
 
 def update_traps(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> None:
-    """가시·감속 함정의 발동 범위와 쿨다운을 갱신한다."""
+    """가시·감속·독·화염·곰 함정의 발동 범위·상태이상·쿨다운을 갱신한다."""
     safe_dt = _clamp_dt(dt)
     if safe_dt is None:
         return
     is_loaded = getattr(sim.world, "is_chunk_loaded_at", None)
     check_loaded = callable(is_loaded)
+    play_now = float(getattr(sim, "play_seconds", 0.0)) if _is_finite_real(getattr(sim, "play_seconds", 0.0)) else 0.0
     for st in sim.structures.values():
         sdef = STRUCTURES.get(st.structure_type)
         if not sdef or (sdef.trap_damage <= 0 and sdef.slow_duration <= 0.0):
@@ -247,6 +297,7 @@ def update_traps(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> N
         if _is_in_safe_zone(sim, cx, cz):
             continue
         triggered = False
+        stype = st.structure_type
         for mob in list(sim.monsters):
             if not _is_finite_vec3(mob.pos):
                 continue
@@ -264,13 +315,23 @@ def update_traps(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> N
                         mob.vel.y = max(mob.vel.y, 4.2)
                 if sdef.slow_duration > 0.0:
                     mob.slow_timer = max(mob.slow_timer, sdef.slow_duration)
+                if mob.hp > 0.0 and mob in sim.monsters:
+                    edef_m = ENEMIES.get(mob.enemy_id)
+                    is_boss = bool(edef_m and edef_m.is_boss)
+                    if stype == "poison_trap":
+                        apply_status(mob, "poison", 5.0, 5.0, is_boss=is_boss, max_hp=float(mob.max_hp), now=play_now, source="poison_trap")
+                    elif stype == "flame_trap":
+                        apply_status(mob, "burn", 4.5, 6.0, is_boss=is_boss, max_hp=float(mob.max_hp), now=play_now, source="flame_trap")
+                    elif stype == "bear_trap":
+                        apply_status(mob, "bleed", 5.0, 6.0, is_boss=is_boss, max_hp=float(mob.max_hp), now=play_now, source="bear_trap")
+                        apply_status(mob, "stun", 1.2, 0.0, is_boss=is_boss, max_hp=float(mob.max_hp), now=play_now, source="bear_trap")
         if triggered:
             st.cooldown = sdef.trap_interval
             events.append(make_event(EventKind.TRAP_TRIGGER, x=st.x, y=st.y, z=st.z, kind=st.structure_type))
 
 
 def toggle_door(sim: SimulationEngine, door: StructureInstance, events: list[GameEvent]) -> None:
-    """목재 문을 열거나 닫고 DOOR_TOGGLE 이벤트를 발행한다."""
+    """문(목재/철제/석재)을 열거나 닫고 DOOR_TOGGLE 이벤트를 발행한다."""
     door.is_open = not door.is_open
     events.append(make_event(EventKind.DOOR_TOGGLE, x=door.x, y=door.y, z=door.z, is_open=door.is_open))
     events.append(make_event(EventKind.TOAST, text=tr("toast.door_toggle")))
@@ -283,7 +344,7 @@ def find_blocking_defense_structure(
     nz: float,
     reach: float,
 ) -> StructureInstance | None:
-    """습격자의 전방 이동 경로를 막는 닫힌 문·목재/석재 성벽을 탐색한다."""
+    """습격자의 전방 이동 경로를 막는 닫힌 문·방어 성벽·울타리를 탐색한다."""
     if not (_is_finite_vec3(sim.player.pos) and _is_finite_vec3(mob.pos)):
         return None
     if not (_is_finite_real(nx) and _is_finite_real(nz) and _is_finite_real(reach)):
@@ -301,7 +362,7 @@ def find_blocking_defense_structure(
                 continue
             if _is_in_safe_zone(sim, st.x + 0.5, st.z + 0.5):
                 continue
-            if not (st.structure_type == "wood_door" and st.is_open):
+            if not _is_door_open(st):
                 d_struct = math.hypot((st.x + 0.5) - mob.pos.x, (st.z + 0.5) - mob.pos.z)
                 if d_struct < dist_player and _segment_hits_cell_xz(
                     mob.pos.x, mob.pos.z, sim.player.pos.x, sim.player.pos.z, px, pz
@@ -323,7 +384,7 @@ def find_blocking_defense_structure(
             continue
         if _is_in_safe_zone(sim, st.x + 0.5, st.z + 0.5):
             continue
-        if st.structure_type == "wood_door" and st.is_open:
+        if _is_door_open(st):
             continue
         if abs(st.y - mob.pos.y) > 1.6:
             continue

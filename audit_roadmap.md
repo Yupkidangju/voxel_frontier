@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 감사 및 로드맵 (`audit_roadmap.md`)
 
-> 문서 버전: `0.7.1` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 7~11 감사 최종 `PASS` 반영) | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `SECURITY.md`
+> 문서 버전: `0.7.1` + `v0.8.0` `[Unreleased]` (Phases 1~4 구현·검증 완료, `840/840 PASS`) | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `SECURITY.md`
 
 ## 1. Phase별 목표 및 검증 포인트
 
@@ -150,12 +150,12 @@
 - [x] **`IMP-F023` `Verified` & `v0.7.1` 6중 교차 일치**: `pyproject.toml == __version__ == "0.7.1"`, `tag v0.7.1 == 9854cf1`, 10종 루트 문서·`BUILD_GUIDE.md` 태그(`0.7.0` `0`건)·`spec.md` §8 수치(`45` `.py`/`31,856` LOC, `49` 모듈/`811` 테스트) 100% 일치, 강화된 `test_turn9_dbg_f034` (`road_kind_calls == 0`) 포함 `33/33` 로컬 회귀·콘텐츠·AST 보안 PASS.
 - [x] **CI/CD & 릴리스 ZIP 포렌식 무결성 최종 승인**: GitHub Actions `52443606883`(`v0.7.1`, 4/4 `success`) & `52443603300`(`main`, 3/3 `success`) 전량 `811 passed, 0 warnings` · `Offscreen Smoke` PASS · `VoxelFrontier.exe --self-check OK`; 발행된 `VoxelFrontier-v0.7.1-windows-x64.zip` (`71,830,831 B`) `sha256sum -c OK` (`2cbcdf370eafc6ba412c955f07d83f9f56ff7a8cfe50770171090bd45b8d836d`), 단일 루트 `VoxelFrontier/` `500` 엔트리, 금지 항목 `0`건, `PYZ.pyz` `44/44` 모듈 + 바이트코드 `__version__ == '0.7.1'` 확인. 신규 결함 **`0`건**.
 
-### `v0.8.0` 컨텐츠 5배 확장 & 풀리깅 `.glb` 호환 준비 (`docs/design/v0.8.0_expansion_spec.md`, `ADR-015`~`ADR-018`)
+### `v0.8.0` 컨텐츠 5배 확장 & 풀리깅 `.glb` 호환 준비 (`docs/design/v0.8.0_expansion_spec.md`, `ADR-015`~`ADR-018` — Phases 1~4 구현·검증 완료, `[Unreleased]`)
 - [x] **마스터 설계 확정 (`docs/design/v0.8.0_expansion_spec.md`, `ADR-015`~`ADR-018`)**: 채집·내부 시스템 소요 계산, 5배 컨텐츠 매트릭스(`380` 아이템 / `285` 레시피 / `15` 스킬 / `40` 몬스터: 중간보스 `8` + 레어보스 `5` 혼합 부하 편대), 3단계 몬스터 리쉬·원점복귀·원거리 디스폰, **Opt-in 전용** 100만+ 폴리곤 `.glb` 변환 CLI(`tools/import_glb.py`, 기본 미적용·`registry.json` 초기 비움) 및 `128×128` 텍스처 통일 명세 완료.
-- [ ] **Phase 1 — 내부 시스템 · 채집 기반 · 몬스터 리쉬 AI**: `data/catalog/` 분할(100% 재수출), `BlockId` `21→40` & `ATLAS_VERSION=4`(`8×8`), 작물 `6`종·낚시 `12`종, 장비 `7`슬롯+세트효과, 공용 `StatusEffect` `9`종, 스킬 `4`슬롯(`R/V/C/X`) 로드아웃, `54`칸 가방/`36`칸 상자, `schema_version=4`(`v1~v3` 마이그레이션), 전 몬스터 3단계 리쉬/원점복귀/원거리 디스폰 + `elite_camps` + `MAX_ACTIVE_MOBS=36`.
-- [ ] **Phase 2 — 5배 컨텐츠 & 중간보스(`8`)·레어보스(`5`) 부하 편대**: `380` 아이템, `285` 레시피(`8`제작대), `15` 스킬, `40` 몬스터(일반 `24` + 중간보스 `8` + 레어보스 `5` + 메인 `3`, 혼합 부하 편대·전용 패턴·보상), `ko.json` 전수 번역(`~1,800+`키), `380`아이템 Bellman-Ford 제로-차익거래 자동 검증.
-- [ ] **Phase 3 — 100만+ `.glb` 준비 인프라 & `128×128` 시각 통일 (기본 `.glb` 미적용)**: `tools/import_glb.py`(순수 Python+Pillow 스트리밍 클러스터링 리깅·클립 보존 + `128×128` 베이크 + `--verify` + Blender 선택 가속), `data/models/registry.json`(초기 `{}`), `render/model_loader.py`(Opt-in `Actor` 로더 + 무해 폴백), 절차적 모델 `128×128` 텍스처 통일, `voxel_frontier.spec` 연동, 합성 `.glb` E2E 검증.
-- [ ] **Phase 4 — UI/HUD 개편 · 성능 튜닝 · 종합 D3D 감사 (`v0.8.0`)**: 7슬롯 장비창·54칸 탭/정렬 가방·카테고리/검색 제작&상점·4스킬 로드아웃·중간/레어보스 보스바/미니맵 핍, Win10 프로파일링, 문서 전수 동기화, 전체 CI & D3D 3-Pass 종합 감사 `PASS`.
+- [x] **Phase 1 — 내부 시스템 · 채집 기반 · 몬스터 리쉬 AI (`822/822 PASS`, `test_v080_phase1.py` `11/11`)**: `data/catalog/` `12`모듈 분할(100% 재수출), `BlockId` `21→40` & `ATLAS_VERSION=4`(`8×8`, `512×512`), 작물 `6`종·낚시 `12`종, 장비 `7`슬롯(`EquipmentMap` `"armor"↔"body"` 별칭)+세트효과, 공용 `StatusEffect` `9`종(`game/status.py`), 스킬 `4`슬롯(`R/V/C/X`) 로드아웃, `54`칸 가방/`36`칸 상자, `schema_version=4`(`v1~v3 → v4` 마이그레이션), 전 몬스터 3단계 리쉬/원점복귀/원거리 디스폰 + `elite_camps` + `MAX_ACTIVE_MOBS=36`.
+- [x] **Phase 2 — 5배 컨텐츠 & 중간보스(`8`)·레어보스(`5`) 부하 편대 (`830/830 PASS`, `test_v080_phase2.py` `8/8`)**: `380` 아이템, `285` 레시피(`8`제작대, 엄격 DAG, 미사용 자원 `0`), `40` 구조물, `15` 스킬(Lv3/4/6 해금 + `9`스킬서), `40` 몬스터(`24`일반 + `8`중간보스 + `5`레어보스 + `3`메인보스, 혼합 부하 편대·전용 패턴·보상·`MAIN_BOSS_IDS` 제단 분리), `ko.json` 전수 번역(`1,216`키, `n=3,4,5` 약어 충돌 `0`), `380`아이템 `Fraction` Bellman-Ford 제로-차익거래(`SELL_PRICES=374`, `PROTECTED=6`, 중앙 마진 `1.2800`) 자동 검증.
+- [x] **Phase 3 — 100만+ `.glb` 준비 인프라 & `128×128` 시각 통일 (`834/834 PASS`, `test_glb_pipeline.py` `4/4`)**: `tools/import_glb.py`(`src/` 외부, `1,003,520 → 1,772` tris 리깅·클립 보존 + `128×128` 베이크 + `--verify`/`--remove`), `data/models/registry.json`(초기 `{}` · 번들 `.glb` `0`건), `render/model_loader.py`(Opt-in `Actor` 로더 + 심링크/경계/SHA-256 + `0ms` 폴백), 절차적 모델 `128×128` 텍스처 통일(`build_character_texture_128`), `voxel_frontier.spec` 연동, `--self-check` `models=0` 및 Xvfb 스모크 PASS.
+- [x] **Phase 4 — UI/HUD 전면 개편 · `app.py` 배선 · 문서 전수 동기화 (`840/840 PASS`, `53` 모듈, `test_v080_phase4_hud.py` `6/6`)**: `7`슬롯 장비창·세트/확장 스탯·`54`칸 탭/정렬/병합 가방·`36`칸 보관함·`8`제작대 `11`카테고리/검색·상점 필터·`4`스킬바(`R/V/C/X`)·`K` 스킬 로드아웃 모달·상태이상 바·중간/레어보스 티어/호위 보스바·미니맵 정예/레어보스 핍(정상 프레임 `.text` 쓰기 `0`회, 전 `9`모달 `_click_kw`), `ko.json` `1,260`키, `compileall`/`YAML OK`/`AST_SEC=0`/`AST_ISO=0`/격리 `--self-check`(`models=0`)/Xvfb 12프레임 스모크(`1,273,028` bytes, 4방향 제로-롤) 전량 PASS. *(독립 D3D 감사 승인 후 `0.8.0` 버전 범프 및 릴리스 태그 발행 예정)*
 
 ### Phase 5 후보 (추후 진행 예정)
 - [ ] 실기기 Windows에서 릴리스 ZIP(`VoxelFrontier.exe`) 실행·한글 폰트(`malgun.ttf`)·OpenAL 오디오·마우스 피킹 검증

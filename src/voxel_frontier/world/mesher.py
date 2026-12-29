@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from voxel_frontier.core.types import BiomeId, BlockId, CHUNK_SIZE, WORLD_HEIGHT
 from voxel_frontier.data.catalog import (
+    ATLAS_GRID,
     BLOCKS,
     TILE_DECOR,
     TILE_LEAVES,
@@ -19,7 +20,6 @@ from voxel_frontier.world.chunk import WATER_SURFACE_OFFSET, WorldMap
 
 
 AO_CURVE = (0.54, 0.68, 0.84, 1.0)
-ATLAS_GRID = 4
 UV_EPS = 0.002
 
 # 수관/오버행 하늘광 음영 및 4방향 1블록 소프트 블리드 상수
@@ -42,6 +42,18 @@ _WATER_ID = int(BlockId.WATER)
 _LEAVES_ID = int(BlockId.LEAVES)
 _FLOWER_ID = int(BlockId.FLOWER_PATCH)
 _BERRY_ID = int(BlockId.BERRY_BUSH)
+_HERB_IDS: frozenset[int] = frozenset(
+    (
+        int(BlockId.HERB_SUNLEAF),
+        int(BlockId.HERB_BRIAR),
+        int(BlockId.HERB_MOONSHROOM),
+        int(BlockId.HERB_FROSTMINT),
+        int(BlockId.HERB_SULFURMOSS),
+        int(BlockId.HERB_CRYSTALLOTUS),
+        int(BlockId.HERB_STARFLOWER),
+        int(BlockId.HERB_BLOODTHORN),
+    )
+)
 
 _BLOCK_LUT_SIZE = 256
 _OPAQUE_BY_ID: tuple[bool, ...] = tuple(
@@ -552,6 +564,22 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
                     )
                     continue
 
+                if bid in _HERB_IDS:
+                    decor_sky = _sample_sky_light(lx, lz, y + 1)
+                    micro_var = _block_micro_variation(wx, y, wz)
+                    _append_herb_cross(
+                        solid,
+                        lx,
+                        y,
+                        lz,
+                        BlockId(bid),
+                        wx=wx,
+                        wz=wz,
+                        sky=decor_sky,
+                        micro_var=micro_var,
+                    )
+                    continue
+
                 # 내부 6면이 모두 불투명 블록에 둘러싸인 매몰 블록은 해시/틴트 계산 전 즉시 건너뛴다
                 if raw_blocks is not None and interior_yz and (0 < lx < chunk_max):
                     if (
@@ -596,7 +624,7 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
                         bdef.atlas_top if face_kind == "top"
                         else (bdef.atlas_bottom if face_kind == "bottom" else bdef.atlas_side)
                     )
-                    uvs = _TILE_UVS[tile_idx]
+                    uvs = _TILE_UVS[tile_idx] if 0 <= tile_idx < len(_TILE_UVS) else _TILE_UVS[0]
                     base_idx = len(s_verts)
 
                     if grass_tint is not None and face_kind != "bottom":
@@ -751,6 +779,80 @@ def _append_pyramid(
         tris.append((idx, idx + 1, idx + 2))
 
 
+def _append_herb_cross(
+    mesh: ChunkMeshData,
+    lx: int,
+    y: int,
+    lz: int,
+    bid: BlockId,
+    *,
+    wx: int | None = None,
+    wz: int | None = None,
+    sky: float = 1.0,
+    micro_var: float = 1.0,
+) -> None:
+    """약초 블록(32..39)을 경량 교차 쿼드(16정점·8삼각형) 식생 메시로 추가한다."""
+    bdef = BLOCKS.get(bid)
+    if bdef is None:
+        return
+    tile_idx = bdef.atlas_top
+    uvs = _TILE_UVS[tile_idx] if 0 <= tile_idx < len(_TILE_UVS) else _TILE_UVS[TILE_DECOR]
+    hx = lx if wx is None else wx
+    hz = lz if wz is None else wz
+    h = _block_hash_u32(hx, y, hz)
+
+    # 복셀 내부에서 살짝 유기적인 중심·높이 편차 부여 (경계 [lx, lx+1] × [y, y+0.78] × [lz, lz+1] 준수)
+    jx = (((h & 7) / 7.0) - 0.5) * 0.14
+    jz = ((((h >> 3) & 7) / 7.0) - 0.5) * 0.14
+    cx = lx + 0.5 + jx
+    cz = lz + 0.5 + jz
+    y0 = float(y)
+    y1 = y0 + 0.56 + (((h >> 6) & 3) * 0.05)
+    half = 0.28
+
+    br = bdef.base_color[0] / 255.0
+    bg = bdef.base_color[1] / 255.0
+    bb = bdef.base_color[2] / 255.0
+    is_emissive = bdef.emissive
+    alpha = EMISSIVE_ALPHA if is_emissive else 1.0
+    light_base = (1.04 if is_emissive else sky) * micro_var
+
+    # 2개의 대각 교차 평면 × 양면(앞/뒤) = 4쿼드 (16정점, 8삼각형)
+    p_nw = (cx - half, y0, cz - half)
+    p_se = (cx + half, y0, cz + half)
+    p_ne = (cx + half, y0, cz - half)
+    p_sw = (cx - half, y0, cz + half)
+
+    t_nw = (cx - half, y1, cz - half)
+    t_se = (cx + half, y1, cz + half)
+    t_ne = (cx + half, y1, cz - half)
+    t_sw = (cx - half, y1, cz + half)
+
+    quads = (
+        (p_nw, p_se, t_se, t_nw, (0.45, 0.771362, -0.45), 0.96),
+        (p_se, p_nw, t_nw, t_se, (-0.45, 0.771362, 0.45), 0.88),
+        (p_sw, p_ne, t_ne, t_sw, (0.45, 0.771362, 0.45), 0.94),
+        (p_ne, p_sw, t_sw, t_ne, (-0.45, 0.771362, -0.45), 0.86),
+    )
+
+    verts = mesh.vertices
+    norms = mesh.normals
+    m_uvs = mesh.uvs
+    cols = mesh.colors
+    tris = mesh.triangles
+
+    for v0, v1, v2, v3, norm, shade in quads:
+        idx = len(verts)
+        verts.extend((v0, v1, v2, v3))
+        norms.extend((norm,) * 4)
+        m_uvs.extend(uvs)
+        s = shade * light_base
+        col = (_clamp01(br * s), _clamp01(bg * s), _clamp01(bb * s), alpha)
+        cols.extend((col,) * 4)
+        tris.append((idx, idx + 2, idx + 1))
+        tris.append((idx, idx + 3, idx + 2))
+
+
 def _append_decor_cross(
     mesh: ChunkMeshData,
     lx: int,
@@ -765,6 +867,19 @@ def _append_decor_cross(
     micro_var: float = 1.0,
 ) -> None:
     """경량화된 꽃 군락(44정점·18삼각형, -86%)과 산딸기 덤불(36정점·18삼각형, -82%)을 복셀 메시로 추가한다."""
+    if int(bid) in _HERB_IDS:
+        _append_herb_cross(
+            mesh,
+            lx,
+            y,
+            lz,
+            bid,
+            wx=wx,
+            wz=wz,
+            sky=sky,
+            micro_var=micro_var,
+        )
+        return
     hx = lx if wx is None else wx
     hz = lz if wz is None else wz
     h = _block_hash_u32(hx, y, hz)

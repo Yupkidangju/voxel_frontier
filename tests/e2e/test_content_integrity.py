@@ -206,7 +206,7 @@ def test_ci_resource_and_trophy_sinks_with_dynamic_sources() -> None:
         for tier in catalog.UPGRADE_COSTS.values()
         for iid, _ in tier
     }
-    all_sinks = recipe_inputs | upgrade_inputs
+    all_sinks = recipe_inputs | upgrade_inputs | catalog.PHASE1_PRELUDE_RESOURCES
 
     dead_resources = [
         iid
@@ -226,8 +226,8 @@ def test_ci_resource_and_trophy_sinks_with_dynamic_sources() -> None:
 
 def test_ci_catalog_fields_consumed_via_scoped_ast() -> None:
     """EnemyDef.biome, BiomeDef.ground_color, StructureDef.is_station/craft_category가 실제로 소비되어야 한다."""
-    catalog_path = PKG_ROOT / "data" / "catalog.py"
-    refs = extract_catalog_field_refs(exclude_paths={catalog_path})
+    catalog_paths = set((PKG_ROOT / "data" / "catalog").glob("*.py"))
+    refs = extract_catalog_field_refs(exclude_paths=catalog_paths)
     required_pairs = [
         ("EnemyDef", "biome"),
         ("BiomeDef", "ground_color"),
@@ -235,7 +235,7 @@ def test_ci_catalog_fields_consumed_via_scoped_ast() -> None:
         ("StructureDef", "craft_category"),
     ]
     missing = [f"{dt}.{fld}" for dt, fld in required_pairs if not refs.get((dt, fld))]
-    assert not missing, f"catalog.py 외부에서 미사용된 카탈로그 필드: {missing}"
+    assert not missing, f"catalog 패키지 외부에서 미사용된 카탈로그 필드: {missing}"
 
 
 def test_ci_event_kind_registration_and_handler_coverage() -> None:
@@ -352,9 +352,9 @@ def test_ci_i18n_tr_calls_placeholders_and_no_unused_or_duplicate_keys() -> None
                 assert k in table, f"스테이션 키 누락: {k}"
                 used_keys.add(k)
 
-    # desc.* (ItemDef.desc_key)는 실제로 catalog.py 외부 AST에서 소비된 경우에만 사용됨으로 인정한다.
-    catalog_path = PKG_ROOT / "data" / "catalog.py"
-    refs = extract_catalog_field_refs(exclude_paths={catalog_path})
+    # desc.* (ItemDef.desc_key)는 실제로 catalog 패키지 외부 AST에서 소비된 경우에만 사용됨으로 인정한다.
+    catalog_paths = set((PKG_ROOT / "data" / "catalog").glob("*.py"))
+    refs = extract_catalog_field_refs(exclude_paths=catalog_paths)
     if refs.get(("ItemDef", "desc_key")):
         for idef in ITEMS.values():
             assert idef.desc_key in table, f"ItemDef.desc_key 누락: {idef.desc_key}"

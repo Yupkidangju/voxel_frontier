@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 교훈 및 엔지니어링 회고 (`LESSONS_LEARNED.md`)
 
-> 문서 버전: `0.7.1` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 7~11 감사 최종 `PASS` 반영) | 기준 문서: `spec.md`, `DESIGN_DECISIONS.md`, `CHANGELOG.md`
+> 문서 버전: `0.7.1` + `v0.8.0` `[Unreleased]` (Phases 1~4 구현·검증 완료) | 기준 문서: `spec.md`, `DESIGN_DECISIONS.md`, `CHANGELOG.md`
 
 본 문서는 Phase 1~4 개발, Turn 1~11 독립 감사(`docs/audit/audit_report_1.md`~`audit_report_11.md`), Windows PyInstaller 패키징(`c799600`), `v0.5.0` 유기적 연결성·완성도 업그레이드(M1~M5 + E2E + Final F22), `v0.6.0` 그래픽·물리 표현 업그레이드(G1~G5 + E2E `gfx-phys-v1` + Final `F18`), `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드(S1~S4 + E2E + Final `F16`), 그리고 `v0.7.1` Turn 9~11 감사 보완(`PASS` 최종 승인) 과정에서 실제로 발견·해결한 핵심 엔지니어링 교훈을 정리합니다.
 
@@ -110,3 +110,15 @@
   - 미니맵 최적화(`DBG-F034`, `11.11 → 4.40 ms`)를 순수 `< 5.0 ms` 벽시계 임계치로만 검증하면 공유 VM CPU 지터(`5.09 ms`)에 간헐적 실패가 발생할 수 있습니다. `road_cell_kind()` `0`회 호출 카운터와 `_minimap_road_cache` 크기 불변성을 주 단언으로 잠그고 CI-안전 상한(`< 8.5 ms`)을 병행해야 결정론적 안정성과 성능 회귀 방어를 동시에 달성합니다.
 - **릴리스 아티팩트 6중 포렌식 교차 검증**:
   - `pyproject.toml` · `__version__` · Git 태그 · 10종 루트 문서 · GitHub Actions CI(`--self-check OK`) · 발행된 ZIP의 `sha256sum -c` 및 `PYZ.pyz` 바이트코드 버전/모듈 TOC(`44/44`)까지 확인해야 배포 패키지 무결성이 완전히 닫힙니다.
+
+## 12. `v0.8.0` (`[Unreleased]`) 5배 확장 · 3단계 리쉬 · Opt-in `.glb` · HUD 개편 교훈
+- **패키지 분할 시 `i18n` 상대 경로 & 100% 재수출 패리티**:
+  - `data/catalog.py`를 `data/catalog/` 12모듈 패키지로 분할할 때 `Path(__file__).parent / "i18n"`은 한 단계 깊어지므로 `parent.parent / "i18n"`으로 교정해야 하며, `_DEFAULT_SURFACE_MATERIAL`/`_DEFAULT_MOB_PHYSICS`/`_LANG_RE` 같은 내부 심볼까지 `__init__.py`에서 재수출해야 기존 테스트 회귀를 0건으로 유지할 수 있습니다.
+- **380아이템 규모의 `n=3,4,5` 한국어 약어 충돌 & 2계층 자동 경제 검증**:
+  - 380개 아이템에서 `"서리철 검/도끼/대검"` 같은 3음절 티어 접두사는 즉시 `n=3` 충돌을 일으킵니다. 2음절 어근(`청동/백은/빙철/흑요/창공/벽정/수렵/설수`)과 스킬명 선행 명명으로 자연스러운 한국어와 `0` 충돌을 동시에 달성했고, 엄격 비순환 DAG 레시피 + 2계층 `Fraction` Bellman-Ford(`verify_zero_arbitrage()`, 중앙 마진 `1.2800`)로 수작업 가격표 유지 한계를 제거했습니다.
+- **bare 클래스명 정규화 & 보스 제단 `MAIN_BOSS_IDS` 격리**:
+  - `resolve_weapon_class()`가 `"weapon_bow"`뿐 아니라 `"bow"`도 인식하지 않으면 이중 호출 시 모든 원거리 무기가 `"sword"`로 축소되어 투사체가 발사되지 않습니다. 또한 중간보스 `crystal_arbiter` 추가 시 `PEDESTAL_SPECS`가 `BOSS_IDS` 대신 `MAIN_BOSS_IDS`를 순회하도록 격리해야 `crystal_pedestal ↔ crystal_lord` 매핑이 깨지지 않습니다.
+- **렌더 모듈 AST 한국어 스캔(`IMP-F013`) & Opt-in `.glb` 무해 폴백**:
+  - `render/*.py` 내부의 헬퍼 함수(`_warn_once(...)`)에 한국어 로그 문자열을 넘기면 `test_imp_f013`이 하드코딩 UI 문자열로 감지하므로 진단 로그는 ASCII 영문으로 유지합니다. `tools/import_glb.py`를 `src/` 외부에 격리하고 기본 `data/models/registry.json`을 `{}`로 비워 두어 100만+ 폴리곤 `.glb` 변환 준비와 Windows `.exe` 경량성·보안 불변식을 양립시켰습니다.
+- **Phase 4 HUD 정상 프레임 `0`회 `.text` 쓰기 & `K` 스킬 모달 격리**:
+  - 7슬롯 장비·54칸 배낭·8제작대·4스킬바·9상태이상·중간/레어보스 보스바·미니맵 정예 핍을 추가하면서도 모든 상시 `play_root` 위젯에 dirty-check를 일관 적용해 정상 프레임 `.text` 쓰기를 `0`회로 유지하고, 전 모달 버튼에 `**_click_kw(...)`를 강제해 Ursina 8.3 호환성을 보존했습니다.

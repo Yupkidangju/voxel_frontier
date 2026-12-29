@@ -24,6 +24,7 @@ from voxel_frontier.data.catalog import (
     ENEMIES,
     ITEMS,
     MAX_UPGRADE_LEVEL,
+    RECIPES,
     STRUCTURES,
     tr,
 )
@@ -445,8 +446,9 @@ def test_tooltip_renders_desc_and_structured_stats() -> None:
     info_btns = [b for b in _all_buttons(hud.modal_root) if b.text == tr("btn.info")]
     assert info_btns
     info_btns[-1].on_click()
-    assert hud._selected_info_id == "iron_ingot"
-    assert tr("desc.iron_ingot") in " ".join(_all_texts(hud.modal_root))
+    smelt_outputs = {r.output_item for r in RECIPES if r.category == "smelt"}
+    assert hud._selected_info_id in smelt_outputs
+    assert tr(ITEMS[hud._selected_info_id].desc_key) in " ".join(_all_texts(hud.modal_root))
 
 
 def test_storage_modal_deposit_all_guards_and_callback() -> None:
@@ -1071,9 +1073,9 @@ def test_tooltip_copper_pickaxe_precision_upgrade_2line_and_empty_eq_disabled() 
     assert all("\n" in n.text and "0/2" in n.text for n in meta_nodes)
     assert any("공격력 +4" in n.text for n in meta_nodes)
 
-    # 빈 장비 슬롯은 disabled=True, on_click=None
+    # 빈 장비 슬롯(7슬롯)은 disabled=True, on_click=None
     eq_btns = [b for b in _all_buttons(hud.modal_root) if tr("label.eq_default") in b.text]
-    assert len(eq_btns) == 3
+    assert len(eq_btns) == 7
     assert all(b.disabled is True and b.on_click is None for b in eq_btns)
     assert unequipped == []
 
@@ -1119,7 +1121,7 @@ def test_z_order_nested_panels_dead_wrap_recipe_and_hotbar_scales() -> None:
     inv_quads = [c for c in hud.modal_root.children if not isinstance(c, (_FakeText, _FakeButton, _FakeInputField))]
     assert any(_pos_z(q) < outer_bg_z for q in inv_quads)
     recipe_nodes = [c for c in hud.modal_root.iter_descendants() if isinstance(c, _FakeText) and "×" in c.text and "(" in c.text]
-    assert recipe_nodes and all(n.scale == 0.48 for n in recipe_nodes)
+    assert recipe_nodes and all(0.45 <= n.scale <= 0.48 for n in recipe_nodes)
 
 
 def test_unknown_catalog_ids_and_stale_buff_mult_safe() -> None:

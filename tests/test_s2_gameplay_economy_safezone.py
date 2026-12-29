@@ -91,9 +91,9 @@ def _move_to_wilderness(sim: SimulationEngine) -> None:
 # 1. 경제 카탈로그 분할 & 정확한 유리수 Bellman-Ford 무차익 증명
 # ---------------------------------------------------------------------------
 def test_s2_economy_catalog_partition_and_zero_arbitrage_proof() -> None:
-    assert len(ITEMS) == 79
+    assert len(ITEMS) == 380
     assert len(economy.SHOP_BUY_PRICES) == 22
-    assert len(economy.SELL_PRICES) == 73
+    assert len(economy.SELL_PRICES) == 374
     assert len(economy.PROTECTED_ITEMS) == 6
 
     assert set(economy.SELL_PRICES) | economy.PROTECTED_ITEMS == set(ITEMS)
@@ -852,7 +852,7 @@ def test_s2_lifestyle_safe_zone_and_landmarks_deconfliction() -> None:
 # 8. 영속성 v3 호환성·적대적 저장 정제·보스 재배치·비직렬화
 # ---------------------------------------------------------------------------
 def test_s2_persistence_v3_roundtrip_legacy_and_hostile_sanitization() -> None:
-    assert CURRENT_SCHEMA_VERSION == 3
+    assert CURRENT_SCHEMA_VERSION == 4
     sim = _make_sim(4242)
     city = _find_settlement(sim, "city")
     village = _find_settlement(sim, "village")

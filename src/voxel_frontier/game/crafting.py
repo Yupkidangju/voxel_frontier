@@ -38,12 +38,26 @@ def _filter_station_ids(near_stations: Collection[str] | None, station_ids: froz
     return frozenset(s for s in near_stations if isinstance(s, str) and s in station_ids)
 
 
+STATION_TOAST_KEYS: dict[str, str] = {
+    "workbench": "toast.need_workbench",
+    "furnace": "toast.need_furnace",
+    "cooking_pot": "toast.need_cooking_pot",
+    "alchemy_bench": "toast.need_alchemy_bench",
+    "smithy_anvil": "toast.need_smithy_anvil",
+    "loom_tannery": "toast.need_loom_tannery",
+    "rune_altar": "toast.need_rune_altar",
+}
+
+
 def _resolve_near_stations(
     near_workbench: bool,
     near_furnace: bool,
     near_cooking_pot: bool,
     near_alchemy_bench: bool,
     near_stations: Collection[str] | None,
+    near_smithy_anvil: bool = False,
+    near_loom_tannery: bool = False,
+    near_rune_altar: bool = False,
 ) -> frozenset[str]:
     station_ids = _valid_station_ids()
     if near_stations is not None:
@@ -57,6 +71,12 @@ def _resolve_near_stations(
         active.add("cooking_pot")
     if near_alchemy_bench and "alchemy_bench" in station_ids:
         active.add("alchemy_bench")
+    if near_smithy_anvil and "smithy_anvil" in station_ids:
+        active.add("smithy_anvil")
+    if near_loom_tannery and "loom_tannery" in station_ids:
+        active.add("loom_tannery")
+    if near_rune_altar and "rune_altar" in station_ids:
+        active.add("rune_altar")
     return frozenset(active)
 
 
@@ -97,6 +117,9 @@ def can_craft(
     near_cooking_pot: bool = False,
     near_alchemy_bench: bool = False,
     *,
+    near_smithy_anvil: bool = False,
+    near_loom_tannery: bool = False,
+    near_rune_altar: bool = False,
     near_stations: Collection[str] | None = None,
 ) -> ActionResult:
     """제작 가능 여부를 ActionResult로 반환한다(기존 UI/호출자 계약 유지)."""
@@ -108,12 +131,15 @@ def can_craft(
         near_cooking_pot,
         near_alchemy_bench,
         near_stations,
+        near_smithy_anvil=near_smithy_anvil,
+        near_loom_tannery=near_loom_tannery,
+        near_rune_altar=near_rune_altar,
     )
     avail = craft_availability(inv, recipe, near_stations=stations, count=count)
     if avail.missing_station is not None:
         sdef = STRUCTURES.get(avail.missing_station)
         if sdef is not None and sdef.is_station:
-            return ActionResult(False, f"toast.need_{avail.missing_station}")
+            return ActionResult(False, STATION_TOAST_KEYS.get(avail.missing_station, f"toast.need_{avail.missing_station}"))
         return ActionResult(False, "toast.no_materials")
     if avail.missing_items:
         return ActionResult(False, "toast.no_materials")
@@ -129,6 +155,9 @@ def execute_craft(
     near_cooking_pot: bool = False,
     near_alchemy_bench: bool = False,
     *,
+    near_smithy_anvil: bool = False,
+    near_loom_tannery: bool = False,
+    near_rune_altar: bool = False,
     near_stations: Collection[str] | None = None,
 ) -> ActionResult:
     if not _is_valid_count(count):
@@ -144,6 +173,9 @@ def execute_craft(
         count=count,
         near_cooking_pot=near_cooking_pot,
         near_alchemy_bench=near_alchemy_bench,
+        near_smithy_anvil=near_smithy_anvil,
+        near_loom_tannery=near_loom_tannery,
+        near_rune_altar=near_rune_altar,
         near_stations=near_stations,
     )
     if not check.ok:

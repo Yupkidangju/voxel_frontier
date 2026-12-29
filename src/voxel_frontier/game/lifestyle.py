@@ -10,9 +10,23 @@ from typing import TYPE_CHECKING
 
 from voxel_frontier.core.events import EventKind, GameEvent, make_event
 from voxel_frontier.core.math_utils import clamp, lerp, normalize_2d
-from voxel_frontier.core.types import BlockId, DayPhase, PhysicsCue, Vec3, WORLD_HEIGHT
-from voxel_frontier.data.catalog import ITEMS, tr
+from voxel_frontier.core.types import ActionResult, BiomeId, BlockId, DayPhase, PhysicsCue, Vec3, WORLD_HEIGHT
+from voxel_frontier.data.catalog import (
+    CROPS,
+    ENEMIES,
+    FISHING_LOOT_TABLE,
+    FishingLootEntry,
+    ITEMS,
+    SEED_TO_CROP,
+    SKILLS,
+    tr,
+)
 from voxel_frontier.game.entities import CropState
+from voxel_frontier.game.status import (
+    apply_status,
+    cleanse_negative_statuses,
+    healing_multiplier,
+)
 from voxel_frontier.world.chunk import WATER_SURFACE_OFFSET
 from voxel_frontier.world.physics import sample_water_wave
 
@@ -174,16 +188,19 @@ def update_survival(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
     max_hp = sim.effective_max_hp()
     if p.hp > max_hp:
         p.hp = max_hp
+    eff_max_stamina_fn = getattr(sim, "effective_max_stamina", None)
+    max_stamina = eff_max_stamina_fn() if callable(eff_max_stamina_fn) else p.max_stamina
     stam_regen = 24.0 if p.hunger >= 30.0 else 12.0
     if p.dash_timer <= 0.0:
-        p.stamina = min(p.max_stamina, max(0.0, p.stamina + stam_regen * safe_dt))
+        p.stamina = min(max_stamina, max(0.0, p.stamina + stam_regen * safe_dt))
 
     drain = 0.22 + (0.08 if p.dash_timer > 0.0 else 0.0)
     p.hunger = max(0.0, min(p.max_hunger, p.hunger - drain * safe_dt))
 
+    heal_mult = healing_multiplier(p)
     safe_rec = _safe_zone_record(sim, p.pos.x, p.pos.z)
     if p.hunger >= 60.0 and p.out_of_combat_timer >= 5.0 and 0.0 < p.hp < max_hp:
-        p.hp = min(max_hp, p.hp + 1.0 * safe_dt)
+        p.hp = min(max_hp, p.hp + 1.0 * heal_mult * safe_dt)
     elif p.hunger <= 0.0:
         if safe_rec is None and p.hp > 5.0:
             p.hp = max(5.0, p.hp - 1.5 * safe_dt)
@@ -198,32 +215,141 @@ def update_survival(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
     # 모닥불 또는 거점 여관/광장 화로 온기 회복 (제단 보너스 포함 최대 체력 상한)
     if 0.0 < p.hp < max_hp:
         if sim.near_station("campfire"):
-            p.hp = min(max_hp, p.hp + 2.2 * safe_dt)
+            p.hp = min(max_hp, p.hp + 2.2 * heal_mult * safe_dt)
         elif (
             safe_rec is not None
             and p.hunger > 0.0
             and _is_finite_vec3(p.pos)
             and _near_settlement_hearth(safe_rec, p.pos.x, p.pos.y, p.pos.z)
         ):
-            p.hp = min(max_hp, p.hp + _SETTLEMENT_HEARTH_REGEN * safe_dt)
+            p.hp = min(max_hp, p.hp + _SETTLEMENT_HEARTH_REGEN * heal_mult * safe_dt)
 
 
-def consume_active_food(sim: SimulationEngine, events: list[GameEvent]) -> bool:
-    """활성 핫바의 음식 또는 물약을 소비하고 독립 버프 및 CONSUME 이벤트를 발행한다."""
+def _invoke_summon_rare_boss(
+    sim: SimulationEngine,
+    boss_id: str,
+    events: list[GameEvent],
+) -> tuple[bool, str]:
+    """레어보스 소환 훅(sim.summon_rare_boss)을 안전하게 호출한다."""
+    fn = getattr(sim, "summon_rare_boss", None)
+    if not callable(fn):
+        return False, "toast.lure_safe_zone"
+    try:
+        res = fn(boss_id, events)
+    except TypeError:
+        res = fn(boss_id)
+    if isinstance(res, ActionResult):
+        return res.ok, res.reason
+    if isinstance(res, tuple) and res and isinstance(res[0], ActionResult):
+        return res[0].ok, res[0].reason
+    if res is None or res is False:
+        return False, "toast.lure_safe_zone"
+    return True, ""
+
+
+def use_consumable(
+    sim: SimulationEngine,
+    events: list[GameEvent] | None = None,
+    *,
+    container: str = "hotbar",
+    slot_index: int | None = None,
+) -> ActionResult:
+    """음식·물약·비약·해독제·스킬서(9종)·레어보스 미끼(5종)를 소비하고 효과를 적용한다."""
+    evs = events if events is not None else []
     p = sim.player
-    active = sim.active_item_stack()
+    idx = p.active_hotbar if (slot_index is None and container == "hotbar") else slot_index
+    if idx is None:
+        return ActionResult(False, "toast.no_materials")
+    slots = sim.inventory._get_container(container)
+    if slots is None or not (0 <= idx < len(slots)):
+        return ActionResult(False, "toast.no_materials")
+    active = slots[idx]
     if not active:
-        return False
+        return ActionResult(False, "toast.no_materials")
     idef = ITEMS.get(active.item_id)
-    if not idef or idef.kind not in ("food", "potion"):
-        return False
-    if not sim.inventory.consume_slot("hotbar", p.active_hotbar, 1):
-        return False
+    if idef is None:
+        return ActionResult(False, "toast.no_materials")
+
+    # 1) 스킬서 (9종)
+    if idef.unlock_skill_id:
+        sid = idef.unlock_skill_id
+        if sid in p.unlocked_skills:
+            evs.append(make_event(EventKind.TOAST, key="toast.skill_already_unlocked", text=tr("toast.skill_already_unlocked")))
+            return ActionResult(False, "toast.skill_already_unlocked")
+        if not sim.inventory.consume_slot(container, idx, 1):
+            return ActionResult(False, "toast.no_materials")
+        p.unlocked_skills.add(sid)
+        p.skill_cooldowns.setdefault(sid, 0.0)
+        if sid not in p.equipped_skills:
+            for slot_i, eq_sid in enumerate(p.equipped_skills):
+                if not eq_sid:
+                    p.equipped_skills[slot_i] = sid
+                    break
+        sdef = SKILLS.get(sid)
+        skill_name = tr(sdef.name_key) if sdef is not None else sid
+        evs.append(make_event(EventKind.CONSUME, item_id=idef.item_id, qty=1, kind=idef.kind))
+        evs.append(
+            make_event(
+                EventKind.TOAST,
+                key="toast.skill_unlocked",
+                text=tr("toast.skill_unlocked", name=skill_name),
+                skill_id=sid,
+            )
+        )
+        return ActionResult(True, data={"item_id": idef.item_id, "unlocked_skill": sid})
+
+    # 2) 레어보스 소환 미끼 (5종)
+    if idef.summon_boss_id:
+        boss_id = idef.summon_boss_id
+        if _safe_zone_record(sim, p.pos.x, p.pos.z) is not None:
+            evs.append(make_event(EventKind.TOAST, key="toast.lure_safe_zone", text=tr("toast.lure_safe_zone")))
+            return ActionResult(False, "toast.lure_safe_zone")
+        ok, reason = _invoke_summon_rare_boss(sim, boss_id, evs)
+        if not ok:
+            fail_reason = reason or "toast.lure_safe_zone"
+            return ActionResult(False, fail_reason)
+        if not sim.inventory.consume_slot(container, idx, 1):
+            return ActionResult(False, "toast.no_materials")
+        edef = ENEMIES.get(boss_id)
+        boss_name = tr(edef.name_key) if edef is not None else tr(idef.name_key)
+        evs.append(make_event(EventKind.CONSUME, item_id=idef.item_id, qty=1, kind=idef.kind))
+        evs.append(
+            make_event(
+                EventKind.TOAST,
+                key="toast.lure_used",
+                text=tr("toast.lure_used", name=boss_name),
+                enemy_id=boss_id,
+            )
+        )
+        return ActionResult(True, data={"item_id": idef.item_id, "summon_boss_id": boss_id})
+
+    # 3) 식량·요리·물약·비약·전술 버프 소모품
+    has_direct_effect = (
+        idef.hunger_restore > 0.0
+        or idef.hp_restore > 0.0
+        or idef.stamina_restore > 0.0
+        or idef.buff_duration > 0.0
+        or bool(idef.grant_status)
+        or bool(idef.cleanse_negative)
+    )
+    if idef.kind not in ("food", "potion") and not (idef.kind == "consumable" and has_direct_effect):
+        return ActionResult(False, "toast.no_materials")
+    if not sim.inventory.consume_slot(container, idx, 1):
+        return ActionResult(False, "toast.no_materials")
 
     max_hp = sim.effective_max_hp()
+    eff_max_stamina_fn = getattr(sim, "effective_max_stamina", None)
+    max_stamina = eff_max_stamina_fn() if callable(eff_max_stamina_fn) else p.max_stamina
+
+    cleansed = 0
+    if idef.cleanse_negative:
+        cleansed = cleanse_negative_statuses(p)
+        evs.append(make_event(EventKind.TOAST, key="toast.cleanse_status", text=tr("toast.cleanse_status"), removed=cleansed))
+
+    heal_mult = healing_multiplier(p)
     p.hunger = min(p.max_hunger, p.hunger + idef.hunger_restore)
-    p.hp = min(max_hp, p.hp + idef.hp_restore)
-    p.stamina = min(p.max_stamina, p.stamina + idef.stamina_restore)
+    p.hp = min(max_hp, p.hp + idef.hp_restore * heal_mult)
+    p.stamina = min(max_stamina, p.stamina + idef.stamina_restore)
     if idef.buff_duration > 0.0:
         p.buff_attack_mult, p.buff_attack_timer = apply_timed_buff(
             p.buff_attack_mult, p.buff_attack_timer, idef.buff_attack_mult, idef.buff_duration
@@ -231,8 +357,20 @@ def consume_active_food(sim: SimulationEngine, events: list[GameEvent]) -> bool:
         p.buff_speed_mult, p.buff_speed_timer = apply_timed_buff(
             p.buff_speed_mult, p.buff_speed_timer, idef.buff_speed_mult, idef.buff_duration
         )
+    if idef.grant_status and idef.grant_status_duration > 0.0:
+        play_now = float(getattr(sim, "play_seconds", 0.0)) if _is_finite_real(getattr(sim, "play_seconds", 0.0)) else 0.0
+        apply_status(
+            p,
+            idef.grant_status,
+            idef.grant_status_duration,
+            idef.grant_status_power,
+            is_boss=False,
+            max_hp=max_hp,
+            now=play_now,
+            source=idef.item_id,
+        )
 
-    events.append(make_event(EventKind.CONSUME, item_id=idef.item_id, qty=1, kind=idef.kind))
+    evs.append(make_event(EventKind.CONSUME, item_id=idef.item_id, qty=1, kind=idef.kind))
     if idef.hunger_restore > 0:
         suffix = tr("label.food_hunger_suffix", val=int(idef.hunger_restore))
     elif idef.hp_restore > 0:
@@ -241,8 +379,21 @@ def consume_active_food(sim: SimulationEngine, events: list[GameEvent]) -> bool:
         suffix = tr("label.food_stamina_suffix", val=int(idef.stamina_restore))
     else:
         suffix = tr("label.food_use_suffix")
-    events.append(make_event(EventKind.TOAST, text=f"{tr(idef.name_key)}{suffix}"))
-    return True
+    evs.append(make_event(EventKind.TOAST, text=f"{tr(idef.name_key)}{suffix}"))
+    return ActionResult(
+        True,
+        data={"item_id": idef.item_id, "kind": idef.kind, "cleansed": cleansed},
+    )
+
+
+def consume_active_food(sim: SimulationEngine, events: list[GameEvent]) -> bool:
+    """활성 핫바의 소비품(음식·물약·스킬서·미끼)을 소비하고 성공 여부를 반환한다."""
+    return use_consumable(sim, events).ok
+
+
+def eat_food(sim: SimulationEngine, events: list[GameEvent]) -> bool:
+    """활성 핫바 음식·물약 소비 별칭."""
+    return use_consumable(sim, events).ok
 
 
 def resolve_crop_plant_pos(sim: SimulationEngine, target_pos: tuple[int, int, int]) -> tuple[int, int, int] | None:
@@ -299,9 +450,13 @@ def try_till_soil(sim: SimulationEngine, bpos: tuple[int, int, int] | None, even
 
 
 def try_plant_seed(sim: SimulationEngine, target_pos: tuple[int, int, int] | None, events: list[GameEvent]) -> bool:
-    """비어 있는 농지 또는 farmland_plot에 밀 씨앗을 심고 성공 여부를 반환한다."""
+    """비어 있는 농지 또는 farmland_plot에 선택된 6종 작물 씨앗을 심고 성공 여부를 반환한다."""
     if target_pos is None or not sim._in_reach(target_pos):
         events.append(make_event(EventKind.TOAST, text=tr("toast.out_of_range")))
+        return False
+    active = sim.active_item_stack()
+    crop_id = SEED_TO_CROP.get(active.item_id) if active is not None else None
+    if crop_id is None or crop_id not in CROPS:
         return False
     cpos = resolve_crop_plant_pos(sim, target_pos)
     if cpos is None or cpos in sim.crops:
@@ -309,23 +464,44 @@ def try_plant_seed(sim: SimulationEngine, target_pos: tuple[int, int, int] | Non
     if not sim.inventory.consume_slot("hotbar", sim.player.active_hotbar, 1):
         return False
     cx, cy, cz = cpos
-    sim.crops[cpos] = CropState(crop_id="wheat", x=cx, y=cy, z=cz, growth=0.0, stage=0)
-    events.append(make_event(EventKind.BLOCK_PLACED, x=cx, y=cy, z=cz, crop="wheat"))
+    sim.crops[cpos] = CropState(crop_id=crop_id, x=cx, y=cy, z=cz, growth=0.0, stage=0)
+    events.append(make_event(EventKind.BLOCK_PLACED, x=cx, y=cy, z=cz, crop=crop_id))
     events.append(make_event(EventKind.TOAST, text=tr("toast.planted")))
     return True
 
 
 def harvest_crop(sim: SimulationEngine, cpos: tuple[int, int, int], events: list[GameEvent]) -> bool:
-    """다 자란 작물을 수확하고 수확 카운터를 증가시킨다."""
+    """다 자란 작물(6종)을 수확하고 작물별 수확물·씨앗 드랍 및 수확 카운터를 갱신한다."""
     crop = sim.crops.pop(cpos, None)
     if crop is None:
         return False
+    cdef = CROPS.get(crop.crop_id, CROPS["wheat"])
     sim.player.crops_harvested += 1
+
+    bonuses_fn = getattr(sim.inventory, "compute_equipment_bonuses", None)
+    yield_bonus = 0.0
+    if callable(bonuses_fn):
+        bonuses = bonuses_fn()
+        if isinstance(bonuses, dict) and _is_finite_real(bonuses.get("harvest_yield_bonus", 0.0)):
+            yield_bonus = max(0.0, float(bonuses["harvest_yield_bonus"]))
+
+    if cdef.crop_id == "wheat":
+        qty = cdef.min_yield
+        seed_qty = 2
+    else:
+        qty = sim.rng.randint(cdef.min_yield, max(cdef.min_yield, cdef.max_yield))
+        seed_qty = 1 + (1 if sim.rng.random() < cdef.seed_return_chance else 0)
+
+    if yield_bonus > 0.0:
+        extra_whole = int(math.floor(yield_bonus))
+        extra_frac = yield_bonus - extra_whole
+        qty += extra_whole + (1 if extra_frac > 0.0 and sim.rng.random() < extra_frac else 0)
+
     dpos = Vec3(cpos[0] + 0.5, cpos[1] + 0.35, cpos[2] + 0.5)
-    sim.spawn_drop("wheat", 2, dpos)
-    sim.spawn_drop("wheat_seed", 2, dpos)
-    events.append(make_event(EventKind.CROP_HARVEST, x=cpos[0], y=cpos[1], z=cpos[2], qty=2))
-    events.append(make_event(EventKind.TOAST, text=tr("toast.harvested", qty=2)))
+    sim.spawn_drop(cdef.harvest_item, qty, dpos)
+    sim.spawn_drop(cdef.seed_item, seed_qty, dpos)
+    events.append(make_event(EventKind.CROP_HARVEST, x=cpos[0], y=cpos[1], z=cpos[2], qty=qty, crop_id=cdef.crop_id))
+    events.append(make_event(EventKind.TOAST, text=tr("toast.harvested", qty=qty)))
     return True
 
 
@@ -340,12 +516,13 @@ def cleanup_crop_on_support_break(
     crop = sim.crops.pop(cpos, None)
     if crop is None:
         return
+    cdef = CROPS.get(crop.crop_id, CROPS["wheat"])
     dpos = Vec3(cpos[0] + 0.5, cpos[1] + 0.35, cpos[2] + 0.5)
     if crop.stage >= 3:
-        sim.spawn_drop("wheat", 2, dpos)
-        sim.spawn_drop("wheat_seed", 2, dpos)
+        sim.spawn_drop(cdef.harvest_item, cdef.min_yield, dpos)
+        sim.spawn_drop(cdef.seed_item, 2, dpos)
     else:
-        sim.spawn_drop("wheat_seed", 1, dpos)
+        sim.spawn_drop(cdef.seed_item, 1, dpos)
 
 
 _CROP_HYDRATION_REFRESH_SEC = 1.5
@@ -376,7 +553,7 @@ def get_crop_hydrated(sim: SimulationEngine, crop: CropState, dt: float = 0.0) -
 
 
 def update_crops(sim: SimulationEngine, dt: float) -> None:
-    """작물 성장도 및 단계(성장 100.0에서 stage=3 보장)를 갱신한다."""
+    """작물(6종) 성장도 및 단계(성장 100.0에서 stage=3 보장)를 갱신한다."""
     safe_dt = _clamp_dt(dt)
     if safe_dt is None:
         return
@@ -388,7 +565,9 @@ def update_crops(sim: SimulationEngine, dt: float) -> None:
             crop.growth = 100.0
             crop.stage = 3
             continue
-        rate = 3.2 if hydrated else 1.4
+        cdef = CROPS.get(crop.crop_id, CROPS["wheat"])
+        speed_scale = 100.0 / max(10.0, float(cdef.growth_seconds))
+        rate = (3.2 if hydrated else 1.4) * speed_scale
         crop.growth = min(100.0, cur_growth + rate * day_mult * safe_dt)
         crop.stage = 3 if crop.growth >= 100.0 else min(3, int(crop.growth // 33.4))
 
@@ -407,6 +586,52 @@ def _emit_cue(sim: SimulationEngine, cue: PhysicsCue) -> None:
     emit = getattr(sim, "emit_physics_cue", None)
     if callable(emit):
         emit(cue)
+
+
+def _resolve_fishing_biome(sim: SimulationEngine, pos: Vec3) -> BiomeId:
+    get_biome = getattr(getattr(sim, "world", None), "get_biome", None)
+    if callable(get_biome) and _is_finite_vec3(pos):
+        try:
+            biome = get_biome(math.floor(pos.x), math.floor(pos.z))
+            if isinstance(biome, BiomeId):
+                return biome
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return BiomeId.MEADOW_RIVER
+
+
+def select_fishing_catch(sim: SimulationEngine, pos: Vec3) -> FishingLootEntry:
+    """바이옴·시간대별 12종 낚시 테이블에서 결정론적 RNG로 어종·인양물을 선택한다."""
+    biome = _resolve_fishing_biome(sim, pos)
+    clock_phase = getattr(getattr(sim, "clock", None), "phase", DayPhase.DAY)
+    phase = clock_phase if isinstance(clock_phase, DayPhase) else DayPhase.DAY
+
+    # 기존 단일 포획 호환: 초원·강 주간 첫 포획은 결정론적으로 raw_fish 반환
+    if biome == BiomeId.MEADOW_RIVER and phase == DayPhase.DAY and getattr(sim.player, "fish_caught", 0) == 0:
+        for entry in FISHING_LOOT_TABLE:
+            if entry.item_id == "raw_fish":
+                return entry
+
+    candidates = [
+        entry
+        for entry in FISHING_LOOT_TABLE
+        if entry.weight > 0.0
+        and (not entry.biomes or biome in entry.biomes)
+        and (not entry.phases or phase in entry.phases)
+    ]
+    if not candidates:
+        return FISHING_LOOT_TABLE[0]
+
+    total_weight = sum(entry.weight for entry in candidates)
+    if total_weight <= 0.0:
+        return candidates[0]
+    roll = sim.rng.random() * total_weight
+    acc = 0.0
+    for entry in candidates:
+        acc += entry.weight
+        if roll < acc:
+            return entry
+    return candidates[-1]
 
 
 def find_nearby_water(sim: SimulationEngine, max_dist: float = 6.5) -> Vec3 | None:
@@ -491,17 +716,18 @@ def handle_fishing_action(sim: SimulationEngine, events: list[GameEvent]) -> Non
             ),
         )
         fs.reset()
+        catch = select_fishing_catch(sim, bpos_vec)
         sim.player.fish_caught += 1
-        left = sim.inventory.add_item("raw_fish", 1)
+        left = sim.inventory.add_item(catch.item_id, 1)
         if left > 0:
-            sim.spawn_drop("raw_fish", left, sim.player.pos.copy())
+            sim.spawn_drop(catch.item_id, left, sim.player.pos.copy())
         if sim.rng.random() <= 0.20:
             bonus = "crystal_shard" if sim.rng.random() < 0.35 else "wheat_seed"
             bonus_left = sim.inventory.add_item(bonus, 1)
             if bonus_left > 0:
                 sim.spawn_drop(bonus, bonus_left, sim.player.pos.copy())
-        sim.grant_xp(12, events)
-        events.append(make_event(EventKind.FISHING_CATCH, pos=bpos, item_id="raw_fish"))
+        sim.grant_xp(catch.xp_reward, events)
+        events.append(make_event(EventKind.FISHING_CATCH, pos=bpos, item_id=catch.item_id))
         events.append(make_event(EventKind.TOAST, text=tr("toast.fishing_catch")))
     else:
         fs.reset()
