@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 보안 정책 및 경계 명세 (`SECURITY.md`)
 
-> 문서 버전: `0.7.1` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 7~10 감사 `PASS` 반영) | 기준 문서: `spec.md` §17, `DESIGN_DECISIONS.md`
+> 문서 버전: `0.7.1` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 7~11 감사 최종 `PASS` 반영) | 기준 문서: `spec.md` §17, `DESIGN_DECISIONS.md`
 
 ---
 

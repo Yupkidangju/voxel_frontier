@@ -1,8 +1,8 @@
 # 복셀 프론티어 (Voxel Frontier) — 교훈 및 엔지니어링 회고 (`LESSONS_LEARNED.md`)
 
-> 문서 버전: `0.7.1` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 7~10 감사 `PASS` 반영) | 기준 문서: `spec.md`, `DESIGN_DECISIONS.md`, `CHANGELOG.md`
+> 문서 버전: `0.7.1` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 7~11 감사 최종 `PASS` 반영) | 기준 문서: `spec.md`, `DESIGN_DECISIONS.md`, `CHANGELOG.md`
 
-본 문서는 Phase 1~4 개발, Turn 1~8 독립 감사(`docs/audit/audit_report_1.md`~`audit_report_8.md`), Windows PyInstaller 패키징(`c799600`), `v0.5.0` 유기적 연결성·완성도 업그레이드(M1~M5 + E2E + Final F22), `v0.6.0` 그래픽·물리 표현 업그레이드(G1~G5 + E2E `gfx-phys-v1` + Final `F18`), 그리고 `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드(S1~S4 + E2E + Final `F16`) 및 Turn 4~8 감사 보완 과정에서 실제로 발견·해결한 핵심 엔지니어링 교훈을 정리합니다.
+본 문서는 Phase 1~4 개발, Turn 1~11 독립 감사(`docs/audit/audit_report_1.md`~`audit_report_11.md`), Windows PyInstaller 패키징(`c799600`), `v0.5.0` 유기적 연결성·완성도 업그레이드(M1~M5 + E2E + Final F22), `v0.6.0` 그래픽·물리 표현 업그레이드(G1~G5 + E2E `gfx-phys-v1` + Final `F18`), `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드(S1~S4 + E2E + Final `F16`), 그리고 `v0.7.1` Turn 9~11 감사 보완(`PASS` 최종 승인) 과정에서 실제로 발견·해결한 핵심 엔지니어링 교훈을 정리합니다.
 
 ---
 
@@ -100,3 +100,13 @@
 - **Final `F16` Tier 5 화이트박스 적대적 검증 교훈**:
   - **스텁이 가리는 실엔진 Ursina 8.3 계약**: 스텁 `Button`이 `on_click=None`을 묵묵히 허용하면 `show_inventory`·`show_title`·`show_paused`·`show_dead`의 실제 Ursina 8.3 `TypeError`가 단위 테스트에서 가려집니다. 모든 nullable `on_click`에 `_click_kw()`를 일관 적용하고 `_StrictUrsina8Button`으로 회귀를 고정해야 합니다.
   - **Python 3.11+ `4,300`자리 정수 제한 · `±1e308` 뺄셈 오버플로 · Panda3D float32 `TransformState`**: `10**5000` 정수는 `str()`/`f"{v:,}"` 단계에서 `ValueError`, `10**400` XP는 `int / int` 나눗셈에서 `OverflowError`, 양극단 `±1e308` 뺄셈은 `inf`, `1e308` 3D 좌표는 Panda3D C++ float32 `TransformState` `AssertionError`를 유발합니다. HUD 정수/골드/XP 상한 클램프, 미니맵 델타 유한 검사, 렌더러 `[-1e6, 1e6]` 좌표 클램프, 영속성-런타임 단일 `1e7` 상한 일치로 전 경계를 닫아야 합니다.
+
+## 11. Turn 9~11 실실행 종합 감사 및 `v0.7.1` 최종 승인 교훈
+- **1D 중심선 평활화 vs 2D 4-인접 1-Lipschitz(`|dy| <= 1`) 불변식**:
+  - 도로 중심선만 1차원으로 평활화하면 다중 차선(좌/우 1블록)과 근접 도로 합류부에서 `2~6`블록 수직 절벽이 잔존합니다. `top_deck_xz` 조립 직후 거점 게이트·스폰 지선 상한을 고정한 $O(|V|)$ 버킷 큐 2D 4-인접 1-Lipschitz 완화를 적용하면 20/20 시드(미공개 7시드 포함)에서 도로·교량 절벽을 `0`건으로 수학적 보장할 수 있습니다.
+- **언로드 청크 가드의 전 도메인 일관성 (`DBG-F015` → `DBG-F029` / `DBG-F033`)**:
+  - 포탈 이동으로 플레이어가 원거리로 점프하면 포탑·함정·비행 투사체·NPC·접지 그림자 캐시 중 하나만 `ensure_chunk()`를 호출하거나 미로드 폴백 높이를 캐시해도 청크 스래싱·원격 AFK 보스 처치·그림자 영구 소실이 발생합니다. 모든 월드 조회를 `is_chunk_loaded_at()` + `*_if_loaded` 계열로 통일하고 미로드 폴백은 캐시하지 않아야 합니다.
+- **결정론적 회귀 단언 vs 공유 CI 러너 벽시계 지터**:
+  - 미니맵 최적화(`DBG-F034`, `11.11 → 4.40 ms`)를 순수 `< 5.0 ms` 벽시계 임계치로만 검증하면 공유 VM CPU 지터(`5.09 ms`)에 간헐적 실패가 발생할 수 있습니다. `road_cell_kind()` `0`회 호출 카운터와 `_minimap_road_cache` 크기 불변성을 주 단언으로 잠그고 CI-안전 상한(`< 8.5 ms`)을 병행해야 결정론적 안정성과 성능 회귀 방어를 동시에 달성합니다.
+- **릴리스 아티팩트 6중 포렌식 교차 검증**:
+  - `pyproject.toml` · `__version__` · Git 태그 · 10종 루트 문서 · GitHub Actions CI(`--self-check OK`) · 발행된 ZIP의 `sha256sum -c` 및 `PYZ.pyz` 바이트코드 버전/모듈 TOC(`44/44`)까지 확인해야 배포 패키지 무결성이 완전히 닫힙니다.

@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 구현 요약 (`IMPLEMENTATION_SUMMARY.md`)
 
-> 문서 버전: `0.7.1` (거점·도로·다리·포탈·상점·안전지대 업그레이드 S1~S4 + E2E + Final F16 + Turn 7~10 감사 `PASS` 반영) | 최신 동기화: `2026-12-29` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/audit/audit_report_1.md`~`audit_report_10.md`, `SECURITY.md`
+> 문서 버전: `0.7.1` (거점·도로·다리·포탈·상점·안전지대 업그레이드 S1~S4 + E2E + Final F16 + Turn 7~11 감사 최종 `PASS` 반영) | 최신 동기화: `2026-12-29` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/audit/audit_report_1.md`~`audit_report_11.md`, `SECURITY.md`
 
 ## 1. 전체 런타임 흐름
 1. `python3 -m voxel_frontier` (또는 설치형 `voxel-frontier`, Windows 번들 `VoxelFrontier/VoxelFrontier.exe` → `packaging/pyinstaller_entry.py`) → `voxel_frontier.app.main()` 실행
@@ -60,26 +60,28 @@
 | **S4** HUD·미니맵·모달·앱 배선·i18n·문서 | `v0.7.0` | `render/{ui_theme,hud}.py`(11토큰, 안전지대 배지·골드·거점 나침반·미니맵 도로/다리/거점/포탈/외곽 핍·`show_shop`/`show_portal`/`show_inn`), `app.py`(4콜백·Esc/단축키 격리·포탈 스냅·29 WAV 재사용), `ko.json`(`536`키), `test_s4_hud_modals_app_smoke.py`(`10`), 루트 D3D 문서 10종 동기화 | **`775/775 PASS`** |
 | **Final (`F16`)** Phase 1~2 Tier 5 화이트박스 강화 | `v0.7.0` (`fb722ef`) | 21건 화이트박스 결함 전량 수정(`simulation.py` 구조물 보호·`_in_reach` 엄격 정수·조회/근접/지표 `1e7` 유한 가드, `lifestyle.py` 정착지 화로 유한 좌표 가드, `settlements_runtime.py` 유한 거리/비수치·0-HP 거부/`max_dist`·Y `1e7` 정합/부유 몹 Y 정제, `persistence.py`/`entities.py` `1e7` 상한 일치·`GameMode.PLAYING` 복원, `bosses.py`/`defense.py`/`landmarks.py`/`transport.py` 토템 보존·방향 정규화·직접 호출 `10**400` 방어·웨이포인트 좌표·하차 동기화, `hud.py` 실엔진 Ursina 8.3 `_click_kw()` 전 모달 확장·`>4,300`자리 정수/`MAX_GOLD`/XP/`±1e308`/공격력/부분 스텁 방어, `world_renderer.py` float32 `[-1e6, 1e6]` 클램프, 미사용 import `12`건 제거) + `test_settlement_tier5_hardening.py`(`25`) | **`800/800 PASS`** |
 | **Turn 9 전 기능 실실행 감사 보완** | `9aacac2` (`v0.7.1`) | `audit_report_9.md`(`HOLD`, `a4db2ce`): `DBG-F029`(로드 청크 포탑/LOS/함정 가드·언로드 투사체 즉시 정리/`*_if_loaded`), `IMP-F020`(새벽 임박 안전지대 습격 무임승차 차단·야간 대피 유지), `DBG-F030`(0 HP `GameMode.DEAD` 복원·사망 자동저장 차단·포탈/웨이포인트/상점 `hp > 0` 가드), `DBG-F031`(`start_city` 진입로 건조 강둑 확장·수면 종단 제거), `DBG-F032`(2D 4-인접 1-Lipschitz `|dy| <= 1` 도로·다리 완화), `IMP-F021`(여관 4방위 3폭 개방·이정표 보호), `IMP-F022`(`BUILD_GUIDE.md` 태그·HUD `_click_kw()`), `DBG-F033`(`_sync_npcs` 로드 청크 가드·미로드 그림자 비캐시), `DBG-F034`(미니맵 도로 오버레이 캐시·2-패스 `dilate_no_foliage`), `DBG-F035`(`select_hotbar` 모달 가드·`MAX_GOLD` 초과 판매 거부), `SEC-F008`(보호 블록 변조 델타 차단·화로 수직 `Y` 경계) + `test_turn9_audit_regressions.py`(`11`) | **`811/811 PASS`** |
-| **Turn 10 독립 재감사 (`PASS`) & `v0.7.1`** | `1c07310` (`v0.7.1`) | `audit_report_10.md` **`PASS`**: Turn 9 `12/12` + 보너스 `Info` 전량 `Verified`, 신규 `Critical`/`Major`/`Minor` 및 회귀 `0`건, 미공개 7시드 포함 20-시드 스트레스 `0`결함, 미니맵 베이스 재구축 `-60.4%`(`11.11 → 4.40 ms`), `IMP-F023`(`spec.md` §8 트리 4줄) 정리 및 `v0.7.1` 패치 릴리스 | **`811/811 PASS`** |
+| **Turn 10 독립 재감사 (`PASS`)** | `1c07310` (`v0.7.1`) | `audit_report_10.md` **`PASS`**: Turn 9 `12/12` + 보너스 `Info` 전량 `Verified`, 신규 `Critical`/`Major`/`Minor` 및 회귀 `0`건, 미공개 7시드 포함 20-시드 스트레스 `0`결함, 미니맵 베이스 재구축 `-60.4%`(`11.11 → 4.40 ms`), 비차단 `IMP-F023`(`spec.md` §8 트리 4줄) 1건 권고 | **`811/811 PASS`** |
+| **Turn 11 `v0.7.1` 릴리스 최종 승인 감사** | `9854cf1` / `6cbc631` (`v0.7.1`) | `audit_report_11.md` **`PASS` (최종 승인)**: `IMP-F023` **`Verified`**, `0.7.1` 6중 교차 일치, `test_turn9_dbg_f034` 결정론적 `road_kind_calls == 0` 강화, GitHub Actions `52443606883`(4/4 `success`) & `52443603300`(3/3 `success`), `VoxelFrontier-v0.7.1-windows-x64.zip` SHA-256·`PYZ.pyz` `44/44` 모듈 포렌식 검증 완료, 신규 결함 **`0`건** | **`811/811 PASS`** |
 
 ## 4. 최신 검증 증거 (실측 명령 및 출력 요약)
 
-### 4.1 `v0.7.1` Turn 9 보완 및 Turn 10 독립 재감사 `PASS` 실측 검증 (`9aacac2` / `7368783` / `1c07310`)
+### 4.1 `v0.7.1` 패치 릴리스 최종 승인 검증 (Turn 9~11 `PASS`, 커밋 `9aacac2` / `9854cf1` / `6cbc631`, 태그 `v0.7.1`)
 1. **전체 테스트 스위트 (총 `811` 수집 항목, `49` 모듈: `v0.7.0` `800` + Turn 9 회귀 `11`)**
    - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider -q`: **`811 passed in 507.75s (0:08:27)`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
-2. **25시드/20시드 결정론적 스트레스 · 컴파일 · YAML · `--self-check` · `git diff --check`**
+   - Turn 11 독립 로컬 회귀·콘텐츠·계약/AST 보안 스위트(`test_turn9_audit_regressions.py` 강화 `road_kind_calls == 0` 포함): **`33 passed in 68.48s` (`0 warnings`)**
+2. **20-시드 독립 스트레스 · 성능 · 정적 · `--self-check` · `git diff --check`**
    - Turn 10 독립 20-시드 스트레스(미공개 7시드 `256, 512, 999, 1234, 2026, 4096, 8888` 포함): `bad_spurs=0`, `bad_cliffs_outside=0`, `bad_cliffs_all=0`, `bad_inns_unseen=0`, `unprotected_signs=0`
    - 성능 실측: 웜 미니맵 베이스 재구축 `11.11 ms → 4.40 ms` (`-60.4%`), 콜드 플랜 `seed=4242` `737.8 → 656.4 ms` / `seed=42` `601.2 → 484.8 ms`, 웜 49청크 생성 `43.62 ms/chunk` · 메싱 `29.76 ms/chunk` (회귀 `0`), AST 보안·격리 `0`위반
-   - `PYTHONDONTWRITEBYTECODE=1 python3 -m compileall -q src tests packaging`: 종료 코드 `0`
-   - Ruby `YAML.safe_load_file` (`.github/workflows/windows-release.yml`, `.gitlab-ci.yml`): 2건 모두 `OK`
-   - 격리 `VOXEL_FRONTIER_HOME` `--self-check`: `self-check OK: i18n=536 wavs=29 atlas=25110 bytes frozen=False` (`saves/` 미생성)
-   - `git diff --check`: 종료 코드 `0`
-3. **GitHub Actions CI 실측 (커밋 `9aacac2` 런 `52433738492` & 커밋 `7368783` 런 `52434616380` — 전 Job `success`)**
-   - `Headless Tests (Linux)` (`162199464412`): `success` (`4m2s`, **`811 passed in 226.15s (0:03:46)`**, 경고 `0`건)
-   - `Offscreen Smoke (Linux)` (`162201277198`): `success` (`34s`, `ci-smoke-screenshot` `1,277,501` bytes 업로드)
-   - `Build Windows Desktop App (.exe zip)` (`162201277284`): `success` (`1m30s`)
-     - `Self-check frozen Windows executable`: `self-check OK: i18n=536 wavs=29 atlas=24729 bytes frozen=True` (`110` bytes 로그, 종료 코드 `0`, 오류/트레이스백/`saves/` 부재)
-     - 아티팩트: `VoxelFrontier-v0.7.0-windows-x64.zip` (`71,830,880` bytes) + `.sha256` (`104` bytes), 최상위 단일 폴더 `VoxelFrontier/`
+   - `PYTHONDONTWRITEBYTECODE=1 python3 -m compileall -q src tests packaging`: 종료 코드 `0`, Ruby `YAML.safe_load_file` 2건 `OK`, 격리 `--self-check` `self-check OK: i18n=536 wavs=29 atlas=25110 bytes frozen=False` (`saves/` 미생성), `git diff --check` 종료 코드 `0`
+3. **GitHub Actions CI & `v0.7.1` GitHub Release 실측 (태그 `v0.7.1` 커밋 `9854cf1` — 런 `52443606883` 4/4 `success` & `main` 런 `52443603300` 3/3 `success`; 직전 `9aacac2`/`7368783` 런 `52433738492`/`52434616380` 전량 `success`)**
+   - `Headless Tests (Linux)` (`162232421258`): `success` (`2m59s`, **`811 passed, 0 failed, 0 warnings`**)
+   - `Offscreen Smoke (Linux)` (`162233716830`): `success` (`22s`, 실엔진 Ursina `8.3.0` 4방향 제로-롤 불변식 + `ci_smoke.png` 업로드)
+   - `Build Windows Desktop App (.exe zip)` (`162233716835`): `success` (`1m19s`, `voxel_frontier-0.7.1-py3-none-any.whl` `354,928` bytes, `VoxelFrontier.exe` `13,032,972` bytes, `self-check OK: i18n=536 wavs=29 atlas=24729 bytes frozen=True` `110` bytes 로그, Node.js 20 경고 `0`건)
+   - `Publish GitHub Release` (`162234296075`): `success` (`26s`, `Voxel Frontier v0.7.1` `Latest` 발행)
+4. **`VoxelFrontier-v0.7.1-windows-x64.zip` 포렌식 무결성 실증 (`audit_report_11.md`)**
+   - `sha256sum -c`: **`OK`** (`2cbcdf370eafc6ba412c955f07d83f9f56ff7a8cfe50770171090bd45b8d836d`), 크기 `71,830,831` bytes (`.sha256` `104` bytes)
+   - 압축 구조: 단일 루트 `VoxelFrontier/`, `500` 엔트리(`494` 파일 `6` 디렉터리), 금지 항목(`saves/`, `logs/`, `.cache/`, `numpy`, `pytest`, `tkinter`, `.env`, `token`) **`0`건**, `ko.json` `536`키 · `Config.prc` · `87` DLL(`panda3d` `37`개) 포함
+   - `VoxelFrontier.exe` 내부 PyInstaller `PYZ.pyz` (`1,539` 모듈): `voxel_frontier` 모듈 **`44/44` 포함 (`MISSING=[]`)**, 내장 바이트코드 `__version__ == '0.7.1'` 일치 확인
 
 ### 4.2 `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드 실측 검증 (`fb722ef`, 태그 `v0.7.0`, CI 런 `52063236755`)
 1. **전체 테스트 스위트 (총 `800` 수집 항목, `48` 모듈: 기존 `595` + S1 `37` + S2 `9` + S3 `10` + S4 `10` + Settlement E2E `114` + Tier 5 강화 `25`)**

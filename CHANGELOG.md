@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.7.1] - 2026-12-29
 
-> `v0.7.0`(`fb722ef`)에 대한 **Turn 9 전 기능 실실행 종합 감사 보완(`9aacac2`, `7368783`)** 및 **Turn 10 독립 재감사 `PASS`(`1c07310`, `12/12 Verified`, 회귀·신규 결함 `0`건, 20-시드 스트레스 `0`결함, 미니맵 베이스 재구축 `-60.4%`, 전체 `811 passed, 0 warnings`)**을 반영한 안정화 패치 릴리스입니다.
+> `v0.7.0`(`fb722ef`)에 대한 **Turn 9 전 기능 실실행 종합 감사 보완(`9aacac2`, `7368783`)**, **Turn 10 독립 재감사 `PASS`(`1c07310`, `12/12 Verified`)**, 그리고 **Turn 11 최종 릴리스 승인 감사 `PASS`(`6cbc631`, `IMP-F023` `Verified`, GitHub Actions `52443606883` 4/4 `success` · `52443603300` 3/3 `success`, `VoxelFrontier-v0.7.1-windows-x64.zip` `71,830,831 B` SHA-256 `2cbcdf37...` 및 `PYZ.pyz` `44/44` 모듈 포렌식 검증 완료, 결함 `0`건)**을 확정한 안정화 패치 릴리스입니다.
 
-### Turn 9~10 전 기능 실실행 종합 감사 보완 (`docs/audit/audit_report_9.md` → `audit_report_10.md` `PASS`)
+### Turn 9~11 전 기능 실실행 종합 감사 보완 (`docs/audit/audit_report_9.md` → `audit_report_11.md` 최종 `PASS`)
 - **`IMP-F020` (새벽 직전 안전지대 이탈 습격 무임승차 차단)**: `game/bosses.py:handle_day_cycle_events()`에서 야간(`NIGHT`) 안전지대 대피로 습격이 유예되거나 야간 중 안전지대에 머무른 경우 `_raid_sheltered_in_safe_zone = True`를 유지하고(유예 후 외곽 이탈 시 리셋 금지, 새벽 임박 `tod >= 0.87` 유예 스폰 생략), `game/persistence.py:restore_snapshot()`에서도 `DayPhase.NIGHT` 재로드 시 대피 플래그를 보존해 새벽 `raids_survived`/무피해 보상 우회를 원천 차단했습니다.
 - **`DBG-F029` (포탈 이동 후 언로드 청크 포탑·함정·투사체 스래싱 & 원격 AFK 보스 킬 차단)**: `game/defense.py`(`has_turret_los`, `update_turrets`, `update_traps`)에 `is_chunk_loaded_at()` 가드를 추가해 언로드 청크의 벽 투시(X-ray LOS)·원격 사격·함정 발동을 차단했고, `game/bosses.py:update_projectiles()`에서 미로드 청크 진입 투사체를 즉시 정리하며 `is_water_if_loaded`/`get_water_surface_y_if_loaded`/`is_solid_if_loaded`/`get_block_if_loaded`로 전환해 `ensure_chunk()` 재생성 루프를 제거했습니다.
 - **`DBG-F030` (0 HP 사망 틱 자동저장/재로드 & 웨이포인트·포탈·상점 이중 사망 방지)**: `app.py:_update()`에서 `mode == GameMode.PLAYING and sim.player.hp > 0.0`일 때만 자동저장을 허용하고, `persistence.py:restore_snapshot()`이 복원 `hp <= 0.0` 시 `GameMode.DEAD`를 유지하며(`app.py:_enter_world()` `show_dead(sim)` 연동), `transport.py:teleport_to_waypoint()`·`settlements_runtime.py:teleport_to_portal()`·`economy.py:find_nearby_shop_settlement()`에 `mode`/`hp > 0.0` 가드를 통일했습니다.

@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 감사 및 로드맵 (`audit_roadmap.md`)
 
-> 문서 버전: `0.7.1` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 7~10 감사 `PASS` 반영) | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `SECURITY.md`
+> 문서 버전: `0.7.1` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 7~11 감사 최종 `PASS` 반영) | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `SECURITY.md`
 
 ## 1. Phase별 목표 및 검증 포인트
 
@@ -144,7 +144,11 @@
 
 ### Turn 10 독립 재감사 (`docs/audit/audit_report_10.md`, `1c07310` — **`PASS`**, `v0.7.1` 릴리스)
 - [x] **Turn 9 전 항목 `12/12 Verified` + 보너스 `Info` 검증 완료**: 신규 `Critical`/`Major`/`Minor` 및 회귀 `0`건, AST 보안·격리 `0`위반, 미공개 7시드 포함 20-시드 스트레스 `0`결함(`bad_spurs=0`, `bad_cliffs=0`, `bad_inns=0`, `unprotected_signs=0`), 웜 미니맵 베이스 재구축 `-60.4%`(`11.11 → 4.40 ms`).
-- [x] **`IMP-F023` (비차단 `Info`) 정리 & `v0.7.1` 패치 릴리스**: `spec.md` §8 디렉터리 트리 주석 4줄(`L129, 134, 188, 221`) 동기화 및 `0.7.1` 버전 범프·`v0.7.1` 태그 릴리스 발행.
+- [x] **`IMP-F023` (비차단 `Info`) 정리 & `v0.7.1` 패치 릴리스**: `spec.md` §8 디렉터리 트리 주석 4줄(`L129, 134, 188, 221`) 동기화 및 `0.7.1` 버전 범프·`v0.7.1` 태그 릴리스 발행 (`9854cf1`).
+
+### Turn 11 `v0.7.1` 릴리스 최종 승인 감사 (`docs/audit/audit_report_11.md`, `6cbc631` — **`PASS` 최종 승인**)
+- [x] **`IMP-F023` `Verified` & `v0.7.1` 6중 교차 일치**: `pyproject.toml == __version__ == "0.7.1"`, `tag v0.7.1 == 9854cf1`, 10종 루트 문서·`BUILD_GUIDE.md` 태그(`0.7.0` `0`건)·`spec.md` §8 수치(`45` `.py`/`31,856` LOC, `49` 모듈/`811` 테스트) 100% 일치, 강화된 `test_turn9_dbg_f034` (`road_kind_calls == 0`) 포함 `33/33` 로컬 회귀·콘텐츠·AST 보안 PASS.
+- [x] **CI/CD & 릴리스 ZIP 포렌식 무결성 최종 승인**: GitHub Actions `52443606883`(`v0.7.1`, 4/4 `success`) & `52443603300`(`main`, 3/3 `success`) 전량 `811 passed, 0 warnings` · `Offscreen Smoke` PASS · `VoxelFrontier.exe --self-check OK`; 발행된 `VoxelFrontier-v0.7.1-windows-x64.zip` (`71,830,831 B`) `sha256sum -c OK` (`2cbcdf370eafc6ba412c955f07d83f9f56ff7a8cfe50770171090bd45b8d836d`), 단일 루트 `VoxelFrontier/` `500` 엔트리, 금지 항목 `0`건, `PYZ.pyz` `44/44` 모듈 + 바이트코드 `__version__ == '0.7.1'` 확인. 신규 결함 **`0`건**.
 
 ### Phase 5 후보 (추후 진행 예정)
 - [ ] 실기기 Windows에서 릴리스 ZIP(`VoxelFrontier.exe`) 실행·한글 폰트(`malgun.ttf`)·OpenAL 오디오·마우스 피킹 검증
