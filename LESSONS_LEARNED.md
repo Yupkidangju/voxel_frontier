@@ -1,8 +1,8 @@
 # 복셀 프론티어 (Voxel Frontier) — 교훈 및 엔지니어링 회고 (`LESSONS_LEARNED.md`)
 
-> 문서 버전: `0.7.1` + `v0.8.0` `[Unreleased]` (Phases 1~4 구현·검증 완료) | 기준 문서: `spec.md`, `DESIGN_DECISIONS.md`, `CHANGELOG.md`
+> 문서 버전: `0.7.1` + `v0.8.0` `[Unreleased]` (Phases 1~4 구현 및 Turn 12 감사 보완 완료) | 기준 문서: `spec.md`, `DESIGN_DECISIONS.md`, `CHANGELOG.md`
 
-본 문서는 Phase 1~4 개발, Turn 1~11 독립 감사(`docs/audit/audit_report_1.md`~`audit_report_11.md`), Windows PyInstaller 패키징(`c799600`), `v0.5.0` 유기적 연결성·완성도 업그레이드(M1~M5 + E2E + Final F22), `v0.6.0` 그래픽·물리 표현 업그레이드(G1~G5 + E2E `gfx-phys-v1` + Final `F18`), `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드(S1~S4 + E2E + Final `F16`), 그리고 `v0.7.1` Turn 9~11 감사 보완(`PASS` 최종 승인) 과정에서 실제로 발견·해결한 핵심 엔지니어링 교훈을 정리합니다.
+본 문서는 Phase 1~4 개발, Turn 1~12 독립 감사(`docs/audit/audit_report_1.md`~`audit_report_12.md`), Windows PyInstaller 패키징(`c799600`), `v0.5.0` 유기적 연결성·완성도 업그레이드(M1~M5 + E2E + Final F22), `v0.6.0` 그래픽·물리 표현 업그레이드(G1~G5 + E2E `gfx-phys-v1` + Final `F18`), `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드(S1~S4 + E2E + Final `F16`), `v0.7.1` Turn 9~11 감사 보완(`PASS` 최종 승인), 그리고 `v0.8.0` `[Unreleased]` Phases 1~4 및 Turn 12 감사 보완 과정에서 실제로 발견·해결한 핵심 엔지니어링 교훈을 정리합니다.
 
 ---
 
@@ -122,3 +122,14 @@
   - `render/*.py` 내부의 헬퍼 함수(`_warn_once(...)`)에 한국어 로그 문자열을 넘기면 `test_imp_f013`이 하드코딩 UI 문자열로 감지하므로 진단 로그는 ASCII 영문으로 유지합니다. `tools/import_glb.py`를 `src/` 외부에 격리하고 기본 `data/models/registry.json`을 `{}`로 비워 두어 100만+ 폴리곤 `.glb` 변환 준비와 Windows `.exe` 경량성·보안 불변식을 양립시켰습니다.
 - **Phase 4 HUD 정상 프레임 `0`회 `.text` 쓰기 & `K` 스킬 모달 격리**:
   - 7슬롯 장비·54칸 배낭·8제작대·4스킬바·9상태이상·중간/레어보스 보스바·미니맵 정예 핍을 추가하면서도 모든 상시 `play_root` 위젯에 dirty-check를 일관 적용해 정상 프레임 `.text` 쓰기를 `0`회로 유지하고, 전 모달 버튼에 `**_click_kw(...)`를 강제해 Ursina 8.3 호환성을 보존했습니다.
+
+## 13. Turn 12 종합 실실행 감사 보완 교훈 (`docs/audit/audit_report_12.md`)
+- **`harvest_yield_bonus` 보존 불변식 & `large_chest` 상자 유형 단일 원천 (`DBG-F036`, `DBG-F037`)**:
+  - `harvest_yield_bonus = 0` 기준 경제 검증만으로는 초반 `bronze_pickaxe`(+5%)부터 성립하는 배치→채굴 무한 블록 복제(`34`개 골드 차익거래 루프)를 발견할 수 없습니다. `_mine_block()`에서 `world.deltas` 배치 셀을 사전 검사해 보너스를 차단하고 `HARVEST_YIELD_ELIGIBLE_BLOCKS`(천연 비설치 22종) 화이트리스트와 `hyb=1.0` Bellman-Ford 검증을 상시 강제해야 합니다.
+  - 또한 `simulation.py`와 `persistence.py`가 상자 구조물 유형을 따로 열거하면 신규 `large_chest`의 36칸 내용물이 재로드 시 조용히 삭제되므로 공용 상수 `_CHEST_STRUCTURE_TYPES = frozenset({"chest", "large_chest"})`와 디스크 왕복 테스트로 묶어야 합니다.
+- **느슨한 `FakeEntity` 스텁 vs 엄격 Panda3D `NodePath`/`Actor` 계약 (`DBG-F047`, `DBG-F053`)**:
+  - `FakeEntity` 스텁이 `.color`/`.position` 임의 속성을 허용하면 실제 C++ Panda3D `NodePath`의 `AttributeError` 크래시와 `Actor`의 죽은 파이썬 속성(보빙·틴트 무작동)이 테스트에서 가려집니다. `GlbRigHandle`에 `set_local_offset()`(`setPos` 우선)과 `set_tint()`(`setColorScale` 우선, 텍스처 GLB 중립 `(1,1,1,1)` 기준)을 캡슐화하고 `__slots__` 엄격 스텁으로 검증하며, `(resolved_path, mtime_ns, size)` SHA·템플릿 캐시와 `actor is not root` 가드로 중복 디스크 해싱·이중 `removeNode()`를 제거해야 합니다.
+- **비신뢰 바이너리(bufferless glTF OOM DoS) & 원자적 스테이징 검증 (`SEC-F009`~`F011`, `DBG-F048`~`F049`)**:
+  - glTF 2.0 `bufferView` 생략(제로-초기화) 접근자는 단 `240 B` 파일로 `2.24 GiB` 할당을 유발할 수 있고, `--verify` 이전에 산출물과 `registry.json`을 덮어쓰면 실패 시 영구 오염이 잔존합니다. 사전 할당 상한(`count <= 4_000_000`, `<= 64 MB`)·반복 스택 DFS(`depth <= 256`)·`math.isfinite`/OOB 인덱스 검사·`bool`-as-`int` 차단·필수 64-hex `sha256` Fail-Closed를 강제하고, 임시 스테이징에서 `--verify`를 통과한 뒤에만 원자적 교체·커밋해야 합니다.
+- **전투·투사체·UI 교차 경계 패리티 (`IMP-F024`~`F029`, `DBG-F038`~`F046`, `SEC-F012`~`F013`)**:
+  - 근접 경로에만 적용한 스킬 시너지(`hunters_mark`/`berserk_roar`/`shadow_step`)·안전지대 가드·치사 DoT 사망 판정이 투사체/스킬/직접 API 호출에서 누락되기 쉽고, 가방과 상점이 별도 필터 규칙을 쓰면 `380`종 중 `86`종(포션 `32`종 포함)이 UI에서 사라집니다. `damage_monster() -> float` 실피해 반환, 단일 `inventory.classify_item_category()` 분류, 활성 `InputField` 단축키 억제, 그리고 `380/380` 전 아이템 도달성 클로저 회귀 테스트로 모든 교차 경계를 잠가야 합니다.

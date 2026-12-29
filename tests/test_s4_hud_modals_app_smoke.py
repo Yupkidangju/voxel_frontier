@@ -1190,8 +1190,8 @@ def test_s4_i18n_hygiene_no_dead_keys_no_hardcoded_hangul_and_no_sys_modules_lea
 
     table = json.loads(raw, object_pairs_hook=_no_dupes)
     assert len(seen) == len(set(seen))
-    assert len(table) == 1260
-    assert len(load_i18n("ko")) == 1260
+    assert len(table) == 1280
+    assert len(load_i18n("ko")) == 1280
 
     hud_src = (SRC_ROOT / "render" / "hud.py").read_text(encoding="utf-8")
     app_src = (SRC_ROOT / "app.py").read_text(encoding="utf-8")

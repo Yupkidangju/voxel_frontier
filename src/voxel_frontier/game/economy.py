@@ -12,7 +12,7 @@ from statistics import median
 from typing import TYPE_CHECKING, Any
 
 from voxel_frontier.core.events import EventKind, GameEvent, make_event
-from voxel_frontier.core.types import ActionResult, GameMode, ItemStack
+from voxel_frontier.core.types import ActionResult, BlockId, GameMode, ItemStack
 from voxel_frontier.data.catalog import BLOCKS, ITEMS, RECIPES, tr
 
 if TYPE_CHECKING:
@@ -253,24 +253,39 @@ BASE_SELL_PRICES: dict[str, int] = {
     "obsidian_heart": 150,
     "rare_boss_trophy": 250,
     "architect_aether_blade": 520,
-    "amber_staff": 95,
-    "treant_staff": 135,
-    "frost_staff": 185,
-    "amber_grimoire": 85,
-    "crystal_grimoire": 175,
-    "sunleaf_brew": 18,
-    "moonlight_draught": 28,
-    "bleed_blade_oil": 26,
-    "recall_scroll": 35,
-    "warding_salve": 30,
-    "mana_draft": 32,
-    "hunters_tonic": 38,
-    "void_elixir": 95,
 }
 
+# 수확량 보너스(harvest_yield_bonus) 허용 천연 비설치 채집 블록 화이트리스트 (DBG-F036)
+HARVEST_YIELD_ELIGIBLE_BLOCKS: frozenset[BlockId] = frozenset({
+    BlockId.COAL_ORE,
+    BlockId.COPPER_ORE,
+    BlockId.IRON_ORE,
+    BlockId.CRYSTAL_ORE,
+    BlockId.TIN_ORE,
+    BlockId.SILVER_ORE,
+    BlockId.FROST_IRON_ORE,
+    BlockId.OBSIDIAN_ORE,
+    BlockId.AMBER_ORE,
+    BlockId.ANCIENT_GOLD_ORE,
+    BlockId.RUNE_STONE_ORE,
+    BlockId.AETHER_ORE,
+    BlockId.FLOWER_PATCH,
+    BlockId.BERRY_BUSH,
+    BlockId.HERB_SUNLEAF,
+    BlockId.HERB_BRIAR,
+    BlockId.HERB_MOONSHROOM,
+    BlockId.HERB_FROSTMINT,
+    BlockId.HERB_SULFURMOSS,
+    BlockId.HERB_CRYSTALLOTUS,
+    BlockId.HERB_STARFLOWER,
+    BlockId.HERB_BLOODTHORN,
+})
 
-def compute_min_acquisition_costs() -> dict[str, Fraction]:
+
+def compute_min_acquisition_costs(harvest_yield_bonus: float = 0.0) -> dict[str, Fraction]:
     """정확한 유리수 Bellman-Ford로 상점 도달 가능 품목의 최소 취득원가를 계산한다."""
+    hyb_clean = max(0.0, float(harvest_yield_bonus)) if not isinstance(harvest_yield_bonus, bool) else 0.0
+    hyb_frac = Fraction(str(hyb_clean)) if math.isfinite(hyb_clean) else Fraction(0, 1)
     min_acq: dict[str, Fraction] = {
         iid: Fraction(price, 1) for iid, price in SHOP_BUY_PRICES.items()
     }
@@ -289,7 +304,9 @@ def compute_min_acquisition_costs() -> dict[str, Fraction]:
                 continue
             bdef = BLOCKS[idef.place_block_id]
             if bdef.drop_item and bdef.drop_qty > 0:
-                unit_cost = min_acq[iid] / Fraction(bdef.drop_qty, 1)
+                eff_bonus = hyb_frac if idef.place_block_id in HARVEST_YIELD_ELIGIBLE_BLOCKS else Fraction(0, 1)
+                eff_qty = Fraction(bdef.drop_qty, 1) + eff_bonus
+                unit_cost = min_acq[iid] / eff_qty
                 if bdef.drop_item not in min_acq or unit_cost < min_acq[bdef.drop_item]:
                     min_acq[bdef.drop_item] = unit_cost
                     changed = True
@@ -358,47 +375,67 @@ def _build_sell_prices() -> dict[str, int]:
 SELL_PRICES: dict[str, int] = _build_sell_prices()
 
 
-def verify_zero_arbitrage() -> tuple[float, int, int]:
-    """전체 아이템·레시피·블록 드랍에 대한 유리수 Bellman-Ford 무차익거래 불변식을 검증한다."""
+def verify_zero_arbitrage(harvest_yield_bonus: float = 1.0) -> tuple[float, int, int]:
+    """전체 아이템·레시피·블록 드랍(수확 보너스 0.0 및 1.0 포함)에 대한 유리수 Bellman-Ford 무차익거래 불변식을 검증한다."""
     if set(SELL_PRICES) | set(PROTECTED_ITEMS) != set(ITEMS):
         raise AssertionError("SELL_PRICES | PROTECTED_ITEMS must equal ITEMS")
     if set(SELL_PRICES) & set(PROTECTED_ITEMS):
         raise AssertionError("SELL_PRICES and PROTECTED_ITEMS must be disjoint")
-    min_acq = compute_min_acquisition_costs()
-    for iid, buy_p in SHOP_BUY_PRICES.items():
-        sell_p = SELL_PRICES[iid]
-        if sell_p <= 0 or sell_p >= buy_p or (sell_p / buy_p) > 0.72:
-            raise AssertionError(f"shop spread violation: {iid} ({sell_p}/{buy_p})")
-    for iid, acq in min_acq.items():
-        if iid in SELL_PRICES and Fraction(SELL_PRICES[iid], 1) >= acq:
-            raise AssertionError(f"acquisition arbitrage violation: {iid} (sell={SELL_PRICES[iid]} >= acq={acq})")
+    placeable_blocks = {
+        idef.place_block_id for idef in ITEMS.values() if idef.place_block_id is not None
+    }
+    overlap = placeable_blocks & HARVEST_YIELD_ELIGIBLE_BLOCKS
+    if overlap:
+        raise AssertionError(f"placeable blocks must not receive harvest_yield_bonus: {sorted(b.name for b in overlap)}")
+
+    hyb_hi = max(0.0, float(harvest_yield_bonus)) if not isinstance(harvest_yield_bonus, bool) else 1.0
+    if not math.isfinite(hyb_hi):
+        hyb_hi = 1.0
+    hyb_scenarios = (0.0,) if hyb_hi == 0.0 else (0.0, hyb_hi)
+
     margins: list[float] = []
-    for recipe in RECIPES:
-        if recipe.output_item in PROTECTED_ITEMS:
-            continue
-        out_sell = Fraction(SELL_PRICES[recipe.output_item] * recipe.output_qty, 1)
-        ing_sell = sum((Fraction(SELL_PRICES[ing] * q, 1) for ing, q in recipe.ingredients), Fraction(0, 1))
-        if out_sell < ing_sell:
-            raise AssertionError(f"negative craft margin: {recipe.recipe_id}")
-        margins.append(float(out_sell / ing_sell))
-        if all(ing in min_acq for ing, _ in recipe.ingredients):
-            ing_acq = sum((min_acq[ing] * q for ing, q in recipe.ingredients), Fraction(0, 1))
-            if out_sell >= ing_acq:
-                raise AssertionError(f"recipe arbitrage violation: {recipe.recipe_id}")
-    for iid, idef in ITEMS.items():
-        if idef.place_block_id is None:
-            continue
-        bdef = BLOCKS[idef.place_block_id]
-        ev = Fraction(0, 1)
-        if bdef.drop_item and bdef.drop_item in SELL_PRICES:
-            ev += Fraction(SELL_PRICES[bdef.drop_item] * bdef.drop_qty, 1)
-        for bi, bq, prob in bdef.bonus_drops:
-            if bi in SELL_PRICES:
-                ev += Fraction(SELL_PRICES[bi] * bq, 1) * Fraction(str(prob))
-        if ev > Fraction(SELL_PRICES[iid], 1):
-            raise AssertionError(f"block drop value exceeds sell_price: {iid}")
-        if iid in min_acq and ev >= min_acq[iid]:
-            raise AssertionError(f"block place/mine arbitrage violation: {iid}")
+    for hyb in hyb_scenarios:
+        hyb_frac = Fraction(str(hyb))
+        min_acq = compute_min_acquisition_costs(harvest_yield_bonus=hyb)
+        for iid, buy_p in SHOP_BUY_PRICES.items():
+            sell_p = SELL_PRICES[iid]
+            if sell_p <= 0 or sell_p >= buy_p or (sell_p / buy_p) > 0.72:
+                raise AssertionError(f"shop spread violation: {iid} ({sell_p}/{buy_p})")
+        for iid, acq in min_acq.items():
+            if iid in SELL_PRICES and Fraction(SELL_PRICES[iid], 1) >= acq:
+                raise AssertionError(
+                    f"acquisition arbitrage violation (hyb={hyb}): {iid} (sell={SELL_PRICES[iid]} >= acq={acq})"
+                )
+        scenario_margins: list[float] = []
+        for recipe in RECIPES:
+            if recipe.output_item in PROTECTED_ITEMS:
+                continue
+            out_sell = Fraction(SELL_PRICES[recipe.output_item] * recipe.output_qty, 1)
+            ing_sell = sum((Fraction(SELL_PRICES[ing] * q, 1) for ing, q in recipe.ingredients), Fraction(0, 1))
+            if out_sell < ing_sell:
+                raise AssertionError(f"negative craft margin: {recipe.recipe_id}")
+            scenario_margins.append(float(out_sell / ing_sell))
+            if all(ing in min_acq for ing, _ in recipe.ingredients):
+                ing_acq = sum((min_acq[ing] * q for ing, q in recipe.ingredients), Fraction(0, 1))
+                if out_sell >= ing_acq:
+                    raise AssertionError(f"recipe arbitrage violation (hyb={hyb}): {recipe.recipe_id}")
+        for iid, idef in ITEMS.items():
+            if idef.place_block_id is None:
+                continue
+            bdef = BLOCKS[idef.place_block_id]
+            eff_bonus = hyb_frac if idef.place_block_id in HARVEST_YIELD_ELIGIBLE_BLOCKS else Fraction(0, 1)
+            ev = Fraction(0, 1)
+            if bdef.drop_item and bdef.drop_item in SELL_PRICES:
+                ev += Fraction(SELL_PRICES[bdef.drop_item], 1) * (Fraction(bdef.drop_qty, 1) + eff_bonus)
+            for bi, bq, prob in bdef.bonus_drops:
+                if bi in SELL_PRICES:
+                    ev += Fraction(SELL_PRICES[bi] * bq, 1) * Fraction(str(prob))
+            if ev > Fraction(SELL_PRICES[iid], 1):
+                raise AssertionError(f"block drop value exceeds sell_price (hyb={hyb}): {iid}")
+            if iid in min_acq and ev >= min_acq[iid]:
+                raise AssertionError(f"block place/mine arbitrage violation (hyb={hyb}): {iid}")
+        margins = scenario_margins
+
     med_margin = median(margins)
     if not (1.20 <= med_margin <= 1.35):
         raise AssertionError(f"median craft margin out of range: {med_margin:.4f}")

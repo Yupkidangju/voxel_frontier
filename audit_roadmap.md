@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 감사 및 로드맵 (`audit_roadmap.md`)
 
-> 문서 버전: `0.7.1` + `v0.8.0` `[Unreleased]` (Phases 1~4 구현·검증 완료, `840/840 PASS`) | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `SECURITY.md`
+> 문서 버전: `0.7.1` + `v0.8.0` `[Unreleased]` (Phases 1~4 구현 및 Turn 12 감사 보완 완료, `858/858 PASS`) | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `SECURITY.md`
 
 ## 1. Phase별 목표 및 검증 포인트
 
@@ -158,6 +158,16 @@
 - [x] **Phase 4 — UI/HUD 전면 개편 · `app.py` 배선 · 문서 전수 동기화 (`840/840 PASS`, `53` 모듈, `test_v080_phase4_hud.py` `6/6`)**: `7`슬롯 장비창·세트/확장 스탯·`54`칸 탭/정렬/병합 가방·`36`칸 보관함·`8`제작대 `11`카테고리/검색·상점 필터·`4`스킬바(`R/V/C/X`)·`K` 스킬 로드아웃 모달·상태이상 바·중간/레어보스 티어/호위 보스바·미니맵 정예/레어보스 핍(정상 프레임 `.text` 쓰기 `0`회, 전 `9`모달 `_click_kw`), `ko.json` `1,260`키, `compileall`/`YAML OK`/`AST_SEC=0`/`AST_ISO=0`/격리 `--self-check`(`models=0`)/Xvfb 12프레임 스모크(`1,273,028` bytes, 4방향 제로-롤) 전량 PASS.
 - [x] **CI 실측 통과 (`main` 커밋 `977ca97`, GitHub Actions 런 `52538992254` 활성 3/3 `success`)**: `Headless Tests` (`162551579904`, `840 passed in 228.86s`, 경고 `0`건), `Offscreen Smoke` (`162554456184`, 4방향 제로-롤 불변식 통과 · `ci-smoke-screenshot` `1,273,404` bytes), `Build Windows Desktop App` (`162554456244`, Windows `--self-check OK: i18n=1260 wavs=29 atlas=75499 bytes models=0 frozen=True`, `VoxelFrontier-v0.7.1-windows-x64.zip` `72,080,446` bytes). *(독립 D3D 감사 승인 후 `0.8.0` 버전 범프 및 릴리스 태그 발행 예정)*
 
+### Turn 12 전수 실실행 종합 감사 보완 (`docs/audit/audit_report_12.md`, `eb219cd` — **`HOLD`** → `2 Critical + 17 Major + 11 Minor + XPF-F008` 전량 보완 완료, Turn 13 재감사 대기)
+- [x] **`DBG-F036` (`Critical`)**: `simulation.py:_mine_block()` `world.deltas` 배치 셀 `harvest_yield_bonus` 0 차단 + `economy.py:HARVEST_YIELD_ELIGIBLE_BLOCKS`(천연 비설치 22종) 화이트리스트 + `hyb=0.0`/`1.0` Bellman-Ford `verify_zero_arbitrage()` 차익 `0`건(중앙 마진 `1.2797`).
+- [x] **`DBG-F037` (`Critical`)**: `persistence.py:restore_snapshot()` `valid_chest_ids`에 `_CHEST_STRUCTURE_TYPES = frozenset({"chest", "large_chest"})` 적용해 `large_chest` 36칸 디스크 왕복 100% 보존.
+- [x] **`IMP-F024`~`F026` (`Major` 3건)**: 죽은 아이템 `13`종 레시피 추가(`RECIPES` `285 → 298`, 비보호 `295`, `380/380` 전량 도달 가능), 특수 화살 `6`종 활 사격 연동 + 투척 폭탄 `3`종(`frost_bomb`/`fire_bomb`/`shock_orb`, 안전지대 차단) 구현, `ProjectileEntity` 확장으로 투사체 `hunters_mark`(+30%)·`berserk_roar`(+12% 실피해 흡혈)·`arrow_volley` 관통·`shadow_step` 확정 치명타 통합.
+- [x] **`DBG-F038`~`F044` (`Major` 7건)**: `damage_monster() -> float` 실피해 반환으로 안전지대 경계 디버프·무료 흡혈 및 `venom_rain`/`meteor_strike`/`piercing_lunge`/`shadow_step` 안전지대 진입 차단, 치사 DoT 즉시 사망 및 `DEAD` 직접 호출 가드, `grappling_hook` LOS/안전지대/스웹트 충돌/지면 검사, 원거리 적/보스 `8/8`종 투사체 `on_hit_status` 전파, 3페이즈 레어보스 + 다중 보스(`active_bosses` 8체)·호위(`active_boss_escorts` 24체) 영속화, `_append_herb_cross` 법선 교정(`bad_winding == 0`), 신규 5작물 미성숙 시 고유 `seed_item` 반환.
+- [x] **`DBG-F045`~`F046` (`Major` 2건)**: `inventory.classify_item_category()`로 `380/380` 가방·상점 필터(포션 32종·`consumable` 24종 포함) 및 정렬 버킷 통일, `_craft_search_field.active` 동안 `app._on_input()` 전역 단축키 억제(`Enter` 적용/`Esc` 닫기).
+- [x] **`DBG-F047`~`F049`, `SEC-F009`~`F010` (`Major` 5건)**: `GlbRigHandle.set_local_offset()`/`set_tint()` Panda3D `NodePath`/`Actor` 실호환(텍스처 GLB 중립 `(1,1,1,1)` 틴트), `model_loader.py` 필수 64-hex `sha256` Fail-Closed, `tools/import_glb.py` 퇴화 높이(`raw_h < 1e-4`) 거부·임시 스테이징 `--verify` 원자적 교체/롤백·`NaN`/`Inf`/OOB 인덱스 차단·bufferless `accessor.count` OOM 폭탄 방어(`<= 4_000_000`, `<= 64 MB`)·반복 스택 DFS(`depth <= 256` + 순환 탐지)·`bool`-as-`int` 거부(`registry.json` 빈 `{}` 유지).
+- [x] **`IMP-F027`~`F030`, `DBG-F050`~`F053`, `SEC-F011`~`F013` (`Minor` 11건) & `XPF-F008`**: `ko.json` `1,280`키(`status.*` `9`키 + `X`/`K` 힌트 + `label.shop_empty_filter` + `label.tt_*` `10`키), `INVENTORY` `K` 전환, 툴팁 확장 스탯 `10`종 + 전 `7`슬롯 `[정보]`, `STATUS_NEG_BG`/`STATUS_POS_BG`, `pyproject.toml` `"data/models/*.json"`, `poison` `3.5` SSoT · `crystal_fishing_rod` `7.5`/`0.25` · `venom_rain` `4s` 장판 · `meteor_strike` `0.6s` 예고, 수중 캠프/원거리 DoT 전 디스폰/`36`캡/경계 `stuck_timer`/탑승 대시 하차, `shield` 언클램프/포탑 명중 상태이상/호위 재로드, HUD·여관 `effective_max_stamina()`/오버레이 `[X]`/`craft_recipe`·`upgrade_gear` 가드, `model_loader` SHA·템플릿 캐시·이중 `removeNode` 방지, `height`/`schema_version`/`StatusEffectInstance`/`persistence` 화이트리스트/`hud.py` `±1e308`·`10**5000` 정제, 루트 D3D 문서 10종 동기화 및 `tests/test_turn12_audit_regressions.py`(`17`건) + `380/380` 도달성(`1`건) 추가.
+- [x] **Turn 12 수정 후 로컬 게이트 실측 통과 (`54` 모듈 `858/858 PASS`)**: `pytest` **`858 passed, 0 failed, 0 errors, 0 skipped, 0 warnings`**(`1,455.74s`), `compileall -q src tests packaging tools` / `YAML OK` / `AST_SEC=0` / `AST_ISO=0` / `registry.json == {}` / 격리 `--self-check` (`self-check OK: i18n=1280 wavs=29 atlas=77133 bytes models=0 frozen=False`, `saves/` 미생성) / Xvfb 12프레임 실엔진 스모크(4방향 제로-롤 불변식 통과, `1,274,034` bytes PNG, `saves/` 미생성) 전량 PASS.
+
 ### Phase 5 후보 (추후 진행 예정)
 - [ ] 실기기 Windows에서 릴리스 ZIP(`VoxelFrontier.exe`) 실행·한글 폰트(`malgun.ttf`)·OpenAL 오디오·마우스 피킹 검증
 - [ ] `windows-latest` 러너의 GDI Generic OpenGL 1.1 제약 하에서 `.exe` 스모크 단계 실측 검증
@@ -170,10 +180,10 @@
 | GLSL 130 미지원 구형 GPU / Mesa `llvmpipe` 드라이버 제약 | 중 | `DirectionalLight(shadows=True)`/`lit_with_shadows_shader` 영구 배제, `shaders.py` 예외 포착 시 고정 파이프라인 자동 폴백, Pause `그래픽 품질`(`높음`/`보통`) 토글 제공 |
 | 실기기 Windows OpenAL/`malgun.ttf`/GPU 및 `windows-latest` OpenGL 1.1 | 중 | `--onedir` + `upx=False` + `<runtime_root>/logs/voxel_frontier.log` + 비-`tkinter` `MessageBoxW` 폴백; 실기기 및 CI 실측 필요 |
 | 3파일 순차 `os.replace()` 전원 차단 창 | 하 | 3파일 사전 심볼릭 링크 검사 + `allow_nan=False` 사전 직렬화 + `.tmp` `fsync` 후 커밋 (`SECURITY.md` §5) |
-| 비보스 습격자 `WorldSnapshot` v3 미저장 | 하 | 습격 플래그(`raid_spawned_today`, `raid_active`, `raid_damage_taken`, `dusk_warned_today`) 및 활성 보스/드랍/탑승 탈것은 v3에 보존 |
+| 비보스 습격자 `WorldSnapshot` `v4` 미저장 | 하 | 습격 플래그(`raid_spawned_today`, `raid_active`, `raid_damage_taken`, `dusk_warned_today`) 및 다중 활성 보스(최대 `8`체·3페이즈)·호위 부하(최대 `24`체)·`elite_camps`/드랍/탑승 탈것은 `v4`에 보존 |
 | 무한 청크 생성/메싱 프레임 드랍 | 중 | 노출면 컬링 + LUT/지연 바이옴 캐시 + 인접 청크 `dirty` 전파 + 프레임당 리빌드 `2`청크 제한 + 미니맵 캐싱 |
 | 절차적 거점·도로 생성 지연 | 중 | `SettlementPlan` 시드별 LRU-32 캐시 + 6블록 거친 A* 탐색 + 4-레이어 `ChunkOverlay` 지연 적용(`sample_column()` 무손상) |
-| 상점 경제 차익거래 · 안전지대 우회 (`v0.8.0` 380아이템 확장 포함) | 하 | 정확 유리수(`Fraction`) 제로-차익거래 전수 자동 검증 + 원자적 스냅샷 롤백 + 14개 경로 안전지대 봉쇄 + 2D 선분-원 투사체 차단 |
-| 세이브 손상 및 경로 트래버설 (`schema_version=4` 마이그레이션 포함) | 하 | `SLOT_ID_RE` `\A...\Z` + 심볼릭 링크 거부 + `meta.slot_id` 일치 + `persistence.py` 상한 검증 + `v1~v3 → v4` 무손실 마이그레이션 + AST 보안 테스트 |
+| 상점 경제 차익거래 · 안전지대 우회 (`v0.8.0` 380아이템 확장 포함) | 하 | 천연 `HARVEST_YIELD_ELIGIBLE_BLOCKS` 화이트리스트 + 정확 유리수(`Fraction`) `hyb=0.0`/`1.0` 제로-차익거래 전수 자동 검증 + 원자적 스냅샷 롤백 + 14개 경로 안전지대 봉쇄(경계 디버프/흡혈 차단 포함) + 2D 선분-원 투사체 차단 |
+| 세이브 손상 및 경로 트래버설 (`schema_version=4` 마이그레이션 포함) | 하 | `SLOT_ID_RE` `\A...\Z` + 심볼릭 링크 거부 + `meta.slot_id` 일치 + `persistence.py` 상한·`SKILLS`/`ENEMIES` 화이트리스트·`chest`/`large_chest` 보존 + `v1~v3 → v4` 무손실 마이그레이션 + AST 보안 테스트 |
 | 40종 몬스터·중간/레어보스 부하 편대 누적에 의한 성능 저하 | 중 | 전 몬스터 3단계 리쉬·원점복귀·원거리 디스폰(`64/96/120/128m`) + 경량 `elite_camps` 재방문 복원 + `MAX_ACTIVE_MOBS = 36` 하드 캡 |
-| 100만+ 폴리곤 `.glb` 변환 부하·런타임 용량/보안 오염 | 중 | `tools/import_glb.py`를 `src/` 외부 개발 도구로 격리(`numpy` 런타임 배제), `1,000~2,500` tris + `128×128` PNG 사전 베이크, `registry.json` 초기 비움(Opt-in) 및 절차적 모델 무해 폴백 강제 |
+| 100만+ 폴리곤 `.glb` 변환 부하·런타임 용량/보안 오염 | 중 | `tools/import_glb.py`를 `src/` 외부 개발 도구로 격리(`numpy` 런타임 배제, bufferless OOM 상한·반복 DFS·원자적 스테이징 `--verify`), `1,000~2,500` tris + `128×128` PNG 사전 베이크, `registry.json` 초기 비움(Opt-in)·필수 64-hex `sha256` Fail-Closed 및 절차적 모델 무해 폴백 강제 |

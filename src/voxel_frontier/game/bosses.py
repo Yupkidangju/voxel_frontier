@@ -10,7 +10,18 @@ from typing import TYPE_CHECKING, Any
 
 from voxel_frontier.core.events import EventKind, GameEvent, make_event
 from voxel_frontier.core.math_utils import clamp, hash2i, normalize_2d
-from voxel_frontier.core.types import BiomeId, BlockId, DayPhase, MAX_ACTIVE_MOBS, PhysicsCue, Vec3, WORLD_HEIGHT
+from voxel_frontier.core.types import (
+    ActionResult,
+    BiomeId,
+    BlockId,
+    DayPhase,
+    GameMode,
+    MAX_ACTIVE_MOBS,
+    PhysicsCue,
+    SEA_LEVEL,
+    Vec3,
+    WORLD_HEIGHT,
+)
 from voxel_frontier.data.catalog import (
     ENEMIES,
     EnemyDef,
@@ -54,7 +65,7 @@ from voxel_frontier.game.defense import (
     try_raider_attack_structure,
 )
 from voxel_frontier.game.entities import MonsterEntity, ProjectileEntity
-from voxel_frontier.game.lifestyle import apply_timed_buff
+from voxel_frontier.game.lifestyle import COMBAT_BOMB_IDS, apply_timed_buff
 from voxel_frontier.world.chunk import WATER_SURFACE_OFFSET
 from voxel_frontier.world.physics import (
     collides_aabb,
@@ -85,6 +96,22 @@ MAX_ELITE_CAMPS: int = 256
 _VALID_AI_STATES: frozenset[str] = frozenset({"idle", "chase", "returning"})
 _BOSS_TIERS: frozenset[str] = frozenset({"mid_boss", "rare_boss", "main_boss"})
 _ELITE_CAMP_TIERS: frozenset[str] = frozenset({"mid_boss", "rare_boss"})
+SPECIAL_ARROW_PRIORITY: tuple[str, ...] = (
+    "crystal_arrow",
+    "fire_arrow",
+    "venom_arrow",
+    "frost_arrow",
+    "silver_arrow",
+    "iron_arrow",
+)
+SPECIAL_ARROW_IDS: frozenset[str] = frozenset(SPECIAL_ARROW_PRIORITY)
+_SILVER_BONUS_ENEMIES: frozenset[str] = frozenset({
+    "night_bat",
+    "shadow_wraith",
+    "void_stalker",
+    "midnight_reaper",
+    "void_architect",
+})
 PICKUP_RADIUS: float = 2.1
 MAGNET_RADIUS: float = 4.2
 MAGNET_SPEED: float = 7.5
@@ -589,48 +616,84 @@ def _find_loaded_ground_y(
     return clamp(ground_y, 1.0, max_y)
 
 
-def prune_excess_mobs(sim: SimulationEngine) -> int:
+def prune_excess_mobs(sim: SimulationEngine, *, reserve_slots: int = 0) -> int:
     """전역 성능 캡(MAX_ACTIVE_MOBS=36: 일반 24 + 보스/부하 예약 12)을 유지하며 먼 비보스 idle 몹부터 정리한다."""
     p = sim.player
     px = float(p.pos.x) if _is_finite_vec3(p.pos) else 0.0
     pz = float(p.pos.z) if _is_finite_vec3(p.pos) else 0.0
+    max_total = max(0, MAX_ACTIVE_MOBS - max(0, int(reserve_slots)))
 
-    live_boss_ids: set[str] = {
-        m.entity_id
-        for m in sim.monsters
-        if (ed := ENEMIES.get(m.enemy_id)) is not None and _is_boss_tier(m, ed)
-    }
-
-    def _is_protected(m: MonsterEntity) -> bool:
-        ed = ENEMIES.get(m.enemy_id)
-        if ed is not None and _is_boss_tier(m, ed):
-            return True
-        lid = getattr(m, "escort_leader_id", None)
-        if isinstance(lid, str) and lid in live_boss_ids:
-            return True
-        return False
+    def _dist_sq_key(m: MonsterEntity) -> float:
+        return math.hypot(float(m.pos.x) - px, float(m.pos.z) - pz) if _is_finite_vec3(m.pos) else math.inf
 
     removed = 0
-    # 1) 일반(비보스·비부하) 몹이 MAX_REGULAR_MOBS(24)를 초과하거나 전체가 MAX_ACTIVE_MOBS(36)를 초과하면 정리
     while True:
+        live_boss_ids: set[str] = {
+            m.entity_id
+            for m in sim.monsters
+            if (ed := ENEMIES.get(m.enemy_id)) is not None and _is_boss_tier(m, ed)
+        }
+
+        def _is_protected(m: MonsterEntity) -> bool:
+            ed = ENEMIES.get(m.enemy_id)
+            if ed is not None and _is_boss_tier(m, ed):
+                return True
+            lid = getattr(m, "escort_leader_id", None)
+            if isinstance(lid, str) and lid in live_boss_ids:
+                return True
+            return False
+
         regular_mobs = [m for m in sim.monsters if not _is_protected(m)]
         over_regular = len(regular_mobs) > MAX_REGULAR_MOBS
-        over_total = len(sim.monsters) > MAX_ACTIVE_MOBS
+        over_total = len(sim.monsters) > max_total
         if not over_regular and not over_total:
             break
-        if not regular_mobs:
+        if regular_mobs:
+            # 1순위: 일반 비보스·비부하 몹 (idle -> 비습격자 -> 플레이어에게서 가장 먼 순)
+            victim = max(
+                regular_mobs,
+                key=lambda m: (
+                    1 if _mob_ai_state(m) == "idle" else 0,
+                    0 if m.is_raider else 1,
+                    _dist_sq_key(m),
+                ),
+            )
+            sim.monsters.remove(victim)
+            removed += 1
+            continue
+        if not over_total:
             break
-        # idle 우선 -> 비습격자 우선 -> 플레이어에게서 가장 먼 순으로 정리
-        victim = max(
-            regular_mobs,
-            key=lambda m: (
-                1 if _mob_ai_state(m) == "idle" else 0,
-                0 if m.is_raider else 1,
-                math.hypot(float(m.pos.x) - px, float(m.pos.z) - pz) if _is_finite_vec3(m.pos) else math.inf,
-            ),
-        )
-        sim.monsters.remove(victim)
-        removed += 1
+        # 2순위: 전역 캡(36) 초과 시 가장 먼 호위 부하 정리
+        escorts = [
+            m
+            for m in sim.monsters
+            if isinstance(getattr(m, "escort_leader_id", None), str)
+            and getattr(m, "escort_leader_id", None)
+            and not ((ed := ENEMIES.get(m.enemy_id)) is not None and _is_boss_tier(m, ed))
+        ]
+        if escorts:
+            victim = max(
+                escorts,
+                key=lambda m: (1 if _mob_ai_state(m) == "idle" else 0, _dist_sq_key(m)),
+            )
+            sim.monsters.remove(victim)
+            removed += 1
+            continue
+        # 3순위: 메인 보스를 제외한 가장 먼 비활성 보스 정리
+        non_main_bosses = [
+            m
+            for m in sim.monsters
+            if _mob_tier(m, ENEMIES.get(m.enemy_id)) != "main_boss"
+        ]
+        if non_main_bosses:
+            victim = max(
+                non_main_bosses,
+                key=lambda m: (1 if _mob_ai_state(m) == "idle" else 0, _dist_sq_key(m)),
+            )
+            sim.monsters.remove(victim)
+            removed += 1
+            continue
+        break
     return removed
 
 
@@ -687,6 +750,22 @@ def spawn_monster(
     return mob if mob in sim.monsters else None
 
 
+def _is_dry_loaded_spot(sim: SimulationEngine, cx: float, sy: float, cz: float) -> bool:
+    """좌표가 해수면 이상 건조 지반인지 로드된 청크에서 검증한다."""
+    if sy < float(SEA_LEVEL):
+        return False
+    bx, bz = math.floor(cx), math.floor(cz)
+    by = math.floor(sy)
+    is_water_fn = getattr(sim.world, "is_water_if_loaded", sim.world.is_water)
+    if is_water_fn(bx, by, bz) or is_water_fn(bx, max(0, by - 1), bz):
+        return False
+    if by + 1 < WORLD_HEIGHT and is_water_fn(bx, by + 1, bz):
+        return False
+    if is_water_fn(bx, SEA_LEVEL, bz):
+        return False
+    return True
+
+
 def _find_clear_loaded_pos(
     sim: SimulationEngine,
     wx: float,
@@ -698,7 +777,7 @@ def _find_clear_loaded_pos(
     *,
     safe_margin: float,
 ) -> Vec3 | None:
-    """로드된 청크 범위 내에서 안전지대·고체 AABB 충돌을 피하는 좌표를 탐색한다."""
+    """로드된 청크 범위 내에서 수중·안전지대·고체 AABB 충돌을 피하는 건조 좌표를 탐색한다."""
     if not _is_chunk_loaded(sim.world, wx, wz):
         return None
     offsets = (
@@ -715,13 +794,12 @@ def _find_clear_loaded_pos(
         sy = _find_loaded_ground_y(sim, cx, cz, fallback_y, half_w, height, is_solid)
         if sy is None:
             continue
+        if not _is_dry_loaded_spot(sim, cx, sy, cz):
+            continue
         cand = Vec3(cx, sy, cz)
         if not collides_aabb(cand, half_w, height, is_solid):
             return cand
-    sy0 = _find_loaded_ground_y(sim, wx, wz, fallback_y, half_w, height, is_solid)
-    if sy0 is None:
-        return None
-    return Vec3(wx, sy0, wz)
+    return None
 
 
 def _spawn_escort_squad_for_leader(
@@ -749,7 +827,9 @@ def _spawn_escort_squad_for_leader(
             if max_count is not None and len(spawned) >= max_count:
                 return spawned
             if len(sim.monsters) >= MAX_ACTIVE_MOBS:
-                return spawned
+                prune_excess_mobs(sim, reserve_slots=1)
+                if len(sim.monsters) >= MAX_ACTIVE_MOBS:
+                    return spawned
             ang = (math.tau * escort_idx) / max(1, total_escorts)
             escort_idx += 1
             ex = leader.pos.x + math.cos(ang) * 3.2
@@ -812,6 +892,10 @@ def spawn_elite_camp(
     )
     if leader_pos is None:
         return None
+    if len(sim.monsters) >= MAX_ACTIVE_MOBS:
+        prune_excess_mobs(sim, reserve_slots=1)
+        if len(sim.monsters) >= MAX_ACTIVE_MOBS:
+            return None
     sim._mob_seq += 1
     leader = MonsterEntity(
         entity_id=f"elite_{sim._mob_seq}",
@@ -877,6 +961,10 @@ def summon_rare_boss(
         if isinstance(out_events, list):
             out_events.append(make_event(EventKind.TOAST, text=tr("toast.lure_safe_zone")))
         return None
+    if len(sim.monsters) >= MAX_ACTIVE_MOBS:
+        prune_excess_mobs(sim, reserve_slots=1)
+        if len(sim.monsters) >= MAX_ACTIVE_MOBS:
+            return None
     fx, fz = normalize_2d(_finite_or(p.facing_x, 0.0), _finite_or(p.facing_z, 1.0))
     if not (math.isfinite(fx) and math.isfinite(fz)) or (fx == 0.0 and fz == 0.0):
         fx, fz = 0.0, 1.0
@@ -1237,22 +1325,6 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
             live_ids.discard(mob.entity_id)
             continue
 
-        # 상태이상 타이머·내성 타이머·slow_timer·DoT 갱신
-        dot_dmg, _expired = status_engine.tick_statuses(
-            mob,
-            dt,
-            defense=float(edef.defense),
-            is_boss=is_boss,
-        )
-        if dot_dmg > 0.0 and not _is_in_safe_zone(sim, mob.pos.x, mob.pos.z):
-            rem_dot, _ = status_engine.absorb_with_shield(mob, dot_dmg)
-            if rem_dot > 0.0:
-                mob.hp = _finite_or(mob.hp, 0.0) - rem_dot
-                if mob.hp <= 0.0:
-                    kill_monster(sim, mob, events)
-                    live_ids.discard(mob.entity_id)
-                    continue
-
         home = _mob_home_pos(mob)
         if player_pos_ok:
             dist_p = math.hypot(float(p.pos.x) - float(mob.pos.x), float(p.pos.z) - float(mob.pos.z))
@@ -1261,7 +1333,7 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
             dist_p = math.inf
             dist_p_home = math.inf
 
-        # 원거리 디스폰 (부하는 살아 있는 리더와 운명 공유, 메인보스/습격자 제외)
+        # 원거리 디스폰은 상태이상 DoT보다 먼저 검사해 언로드 원거리 몹의 원격 사망을 방지한다
         despawn_r = max(16.0, _finite_or(getattr(edef, "despawn_radius", 64.0), 64.0))
         leader_id = getattr(mob, "escort_leader_id", None)
         has_live_leader = isinstance(leader_id, str) and leader_id in live_ids
@@ -1289,6 +1361,22 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
                     sim.monsters.remove(mob)
                 live_ids.discard(mob.entity_id)
                 continue
+
+        # 상태이상 타이머·내성 타이머·slow_timer·DoT 갱신
+        dot_dmg, _expired = status_engine.tick_statuses(
+            mob,
+            dt,
+            defense=float(edef.defense),
+            is_boss=is_boss,
+        )
+        if dot_dmg > 0.0 and not _is_in_safe_zone(sim, mob.pos.x, mob.pos.z):
+            rem_dot, _ = status_engine.absorb_with_shield(mob, dot_dmg)
+            if rem_dot > 0.0:
+                mob.hp = _finite_or(mob.hp, 0.0) - rem_dot
+                if mob.hp <= 0.0:
+                    kill_monster(sim, mob, events)
+                    live_ids.discard(mob.entity_id)
+                    continue
 
         if not _is_chunk_loaded(sim.world, mob.pos.x, mob.pos.z):
             continue
@@ -1453,6 +1541,9 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
                                 gravity=0.0,
                                 drag=0.0,
                                 kind="orb",
+                                on_hit_status=getattr(edef, "on_hit_status", None),
+                                on_hit_duration=_finite_or(getattr(edef, "on_hit_status_duration", 0.0), 0.0),
+                                on_hit_chance=_finite_or(getattr(edef, "on_hit_status_chance", 0.0), 0.0),
                             )
                         )
                     elif abs(p.pos.y - mob.pos.y) <= 1.8:
@@ -1506,6 +1597,7 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
             ai_vx = mob.wander_x * spd_mult
             ai_vz = mob.wander_z * spd_mult
 
+        pre_border_ai_spd = math.hypot(ai_vx, ai_vz)
         mob.vel.x = ai_vx + mob.kb_vel_x
         mob.vel.z = ai_vz + mob.kb_vel_z
 
@@ -1597,7 +1689,7 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
                     mob.is_raider
                     and st_ahead is not None
                     and st_ahead.structure_type in DESTRUCTIBLE_DEFENSE_TYPES
-                    and not (st_ahead.structure_type == "wood_door" and st_ahead.is_open)
+                    and not (st_ahead.structure_type in ("wood_door", "iron_door", "stone_door") and st_ahead.is_open)
                 )
                 if not is_defense_wall and is_solid(fx, fy, fz) and not is_solid(fx, fy + 1, fz) and was_grounded:
                     mob.vel.y = 7.4
@@ -1645,9 +1737,9 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
         if res.hit_z:
             mob.kb_vel_z = 0.0
 
-        # 추적·귀환 경로 막힘 타이머 갱신 (근접 사거리 정지나 빙결·기절은 고착으로 오인하지 않음)
+        # 추적·귀환 경로 막힘 타이머 갱신 (안전지대 경계 차단 포함, 근접 사거리 정지·빙결·기절 제외)
         if not mob.is_raider and ai_state in ("chase", "returning"):
-            desired_spd = math.hypot(ai_vx, ai_vz)
+            desired_spd = max(math.hypot(ai_vx, ai_vz), pre_border_ai_spd)
             if desired_spd > 0.25 and not immobilized and mob.hurt_flash <= 0.0 and blocking_struct is None:
                 moved_h = math.hypot(float(mob.pos.x) - prev_x, float(mob.pos.z) - prev_z)
                 cur_stuck = _finite_or(getattr(mob, "stuck_timer", 0.0), 0.0)
@@ -1787,6 +1879,8 @@ def summon_boss(sim: SimulationEngine, boss_id: str, events: list[GameEvent]) ->
     if _is_in_safe_zone(sim, p.pos.x, p.pos.z):
         _emit_safe_zone_no_combat_toast(sim, events)
         return None
+    if len(sim.monsters) >= MAX_ACTIVE_MOBS:
+        prune_excess_mobs(sim, reserve_slots=1)
     fx, fz = normalize_2d(_finite_or(p.facing_x, 0.0), _finite_or(p.facing_z, 1.0))
     if not (math.isfinite(fx) and math.isfinite(fz)) or (fx == 0.0 and fz == 0.0):
         fx, fz = 0.0, 1.0
@@ -1807,6 +1901,7 @@ def summon_boss(sim: SimulationEngine, boss_id: str, events: list[GameEvent]) ->
     _set_mob_attr(boss, "ai_state", "idle")
     _set_mob_attr(boss, "tier", getattr(edef, "tier", "main_boss"))
     sim.monsters.append(boss)
+    prune_excess_mobs(sim)
     bname = tr(edef.name_key)
     player_biome = sim.world.get_biome(int(math.floor(p.pos.x)), int(math.floor(p.pos.z)))
     native_biome = edef.biome is not None and player_biome == edef.biome
@@ -1841,6 +1936,10 @@ def _fire_boss_spread_projectiles(
     gravity: float = 0.0,
     kind: str = "orb",
 ) -> None:
+    edef = ENEMIES.get(mob.enemy_id)
+    oh_status = getattr(edef, "on_hit_status", None) if edef is not None else None
+    oh_dur = _finite_or(getattr(edef, "on_hit_status_duration", 0.0), 0.0) if edef is not None else 0.0
+    oh_chance = _finite_or(getattr(edef, "on_hit_status_chance", 0.0), 0.0) if edef is not None else 0.0
     for delta in spread:
         sim._proj_seq += 1
         sim.projectiles.append(
@@ -1856,6 +1955,9 @@ def _fire_boss_spread_projectiles(
                 gravity=gravity,
                 drag=0.0,
                 kind=kind,
+                on_hit_status=oh_status,
+                on_hit_duration=oh_dur,
+                on_hit_chance=oh_chance,
             )
         )
 
@@ -2321,9 +2423,148 @@ def kill_monster(sim: SimulationEngine, mob: MonsterEntity, events: list[GameEve
                 events.append(make_event(EventKind.TOAST, text=tr("toast.all_bosses_cleared")))
 
 
+def _consume_special_arrow(sim: SimulationEngine) -> Any | None:
+    """인벤토리(핫바 우선 -> 백팩 고티어 우선)에서 특수 화살 1발을 소비하고 ItemDef를 반환한다."""
+    inv = getattr(sim, "inventory", None)
+    if inv is None:
+        return None
+    hotbar = getattr(inv, "hotbar", None)
+    if isinstance(hotbar, list):
+        for idx, stack in enumerate(hotbar):
+            if stack is not None and stack.item_id in SPECIAL_ARROW_IDS and stack.quantity > 0:
+                if inv.consume_slot("hotbar", idx, 1):
+                    return ITEMS.get(stack.item_id)
+    backpack = getattr(inv, "backpack", None)
+    if isinstance(backpack, list):
+        for arrow_id in SPECIAL_ARROW_PRIORITY:
+            for idx, stack in enumerate(backpack):
+                if stack is not None and stack.item_id == arrow_id and stack.quantity > 0:
+                    if inv.consume_slot("backpack", idx, 1):
+                        return ITEMS.get(arrow_id)
+    return None
+
+
+def throw_combat_bomb(
+    sim: SimulationEngine,
+    item_id: str,
+    events: list[GameEvent],
+) -> ActionResult:
+    """전투 투척 폭탄 3종(frost_bomb/fire_bomb/shock_orb)을 야생에서 투척해 AoE 피해·상태이상을 적용한다."""
+    mode = getattr(sim, "mode", GameMode.PLAYING)
+    if mode != GameMode.PLAYING:
+        return ActionResult(False, "not_playing")
+    p = sim.player
+    if not _is_finite_real(getattr(p, "hp", 0.0)) or float(p.hp) <= 0.0:
+        return ActionResult(False, "player_dead")
+    if not _is_finite_vec3(p.pos):
+        return ActionResult(False, "toast.safe_zone_no_combat")
+    if item_id not in COMBAT_BOMB_IDS or item_id not in ITEMS:
+        return ActionResult(False, "toast.no_materials")
+    if _is_in_safe_zone(sim, p.pos.x, p.pos.z):
+        _emit_safe_zone_no_combat_toast(sim, events, force=True)
+        return ActionResult(False, "toast.safe_zone_no_combat")
+
+    idef = ITEMS[item_id]
+    fx, fz = normalize_2d(_finite_or(p.facing_x, 0.0), _finite_or(p.facing_z, 1.0))
+    if fx == 0.0 and fz == 0.0:
+        fx, fz = 0.0, 1.0
+    cx, cz = float(p.pos.x) + fx * 4.5, float(p.pos.z) + fz * 4.5
+    best_d = 8.0
+    for mob in sim.monsters:
+        if not _is_finite_vec3(mob.pos) or _is_in_safe_zone(sim, mob.pos.x, mob.pos.z):
+            continue
+        d = math.hypot(float(mob.pos.x) - float(p.pos.x), float(mob.pos.z) - float(p.pos.z))
+        if d <= best_d:
+            best_d = d
+            cx, cz = float(mob.pos.x), float(mob.pos.z)
+    if _is_in_safe_zone(sim, cx, cz):
+        _emit_safe_zone_no_combat_toast(sim, events, force=True)
+        return ActionResult(False, "toast.safe_zone_no_combat")
+
+    bomb_radius = 3.8
+    py = float(p.pos.y)
+    play_now = _finite_or(getattr(sim, "play_seconds", 0.0), 0.0)
+    hits = 0
+    p.out_of_combat_timer = 0.0
+    for mob in list(sim.monsters):
+        if not _is_finite_vec3(mob.pos) or _is_in_safe_zone(sim, mob.pos.x, mob.pos.z):
+            continue
+        if abs(float(mob.pos.y) - py) > 3.5:
+            continue
+        if math.hypot(float(mob.pos.x) - cx, float(mob.pos.z) - cz) <= bomb_radius:
+            edef = ENEMIES.get(mob.enemy_id)
+            if edef is None:
+                continue
+            dmg = compute_damage(
+                float(p.base_attack) * 0.5,
+                float(idef.atk),
+                edef.defense,
+                attacker=p,
+                target=mob,
+            )
+            applied = damage_monster(
+                sim,
+                mob,
+                dmg,
+                4.2,
+                cx,
+                cz,
+                0.03,
+                False,
+                events,
+                extra_lift=0.8,
+                aggro_on_hit=True,
+            )
+            if applied > 0.0:
+                hits += 1
+                if mob in sim.monsters:
+                    boss_flag = _is_boss_tier(mob, edef)
+                    if item_id == "frost_bomb":
+                        status_engine.apply_status(
+                            mob, "chill", 4.0,
+                            is_boss=boss_flag, max_hp=float(mob.max_hp), now=play_now, source=item_id,
+                        )
+                        status_engine.apply_status(
+                            mob, "freeze", _finite_or(idef.on_hit_duration, 1.5) or 1.5,
+                            is_boss=boss_flag, max_hp=float(mob.max_hp), now=play_now, source=item_id,
+                        )
+                    elif item_id == "fire_bomb":
+                        status_engine.apply_status(
+                            mob, "burn", _finite_or(idef.on_hit_duration, 5.0) or 5.0,
+                            power=6.0, is_boss=boss_flag, max_hp=float(mob.max_hp), now=play_now, source=item_id,
+                        )
+                    elif item_id == "shock_orb":
+                        status_engine.apply_status(
+                            mob, "stun", _finite_or(idef.on_hit_duration, 1.2) or 1.2,
+                            is_boss=boss_flag, max_hp=float(mob.max_hp), now=play_now, source=item_id,
+                        )
+                        status_engine.apply_status(
+                            mob, "armor_break", 5.0,
+                            is_boss=boss_flag, max_hp=float(mob.max_hp), now=play_now, source=item_id,
+                        )
+    _emit_cue(
+        sim,
+        PhysicsCue(
+            kind="proj_impact",
+            pos=Vec3(cx, py + 0.5, cz),
+            normal=Vec3(0.0, 1.0, 0.0),
+            intensity=1.0,
+            material="arcane",
+            color_hex=idef.color_hex,
+            radius=bomb_radius,
+        ),
+    )
+    return ActionResult(True, data={"item_id": item_id, "center": [cx, cz], "hits": hits})
+
+
 def perform_attack(sim: SimulationEngine, is_heavy: bool, events: list[GameEvent]) -> None:
     """7무기군(검·도끼·대검·단검·활·지팡이) 및 보조장비 분화 기반 근접·원거리 공격을 수행한다."""
+    mode = getattr(sim, "mode", GameMode.PLAYING)
+    if mode != GameMode.PLAYING:
+        return
     p = sim.player
+    if not _is_finite_real(getattr(p, "hp", 0.0)) or float(p.hp) <= 0.0:
+        return
     if not _is_finite_vec3(p.pos):
         return
     if status_engine.is_immobilized(p):
@@ -2371,37 +2612,53 @@ def perform_attack(sim: SimulationEngine, is_heavy: bool, events: list[GameEvent
     if bool(wprof.get("is_ranged", False)):
         if _finite_or(getattr(sim, "_guaranteed_crit_timer", 0.0), 0.0) > 0.0:
             sim._guaranteed_crit_timer = 0.0
+            rolled_crit = True
             crit_mult_val = BASE_CRIT_MULT + max(0.0, crit_mult_bonus)
         else:
-            _, crit_mult_val = roll_critical(sim.rng, crit_chance, crit_mult_bonus)
+            rolled_crit, crit_mult_val = roll_critical(sim.rng, crit_chance, crit_mult_bonus)
+        is_bow = wcls == "bow"
+        arrow_def = _consume_special_arrow(sim) if is_bow else None
+        arrow_bonus_dmg = float(arrow_def.atk) if arrow_def is not None else 0.0
+        arrow_status = getattr(arrow_def, "on_hit_effect", None) if arrow_def is not None else None
+        arrow_dur = _finite_or(getattr(arrow_def, "on_hit_duration", 0.0), 0.0) if arrow_def is not None else 0.0
+        arrow_chance = _finite_or(getattr(arrow_def, "on_hit_chance", 0.0), 0.0) if arrow_def is not None else 0.0
+        proj_color = (
+            arrow_def.color_hex
+            if arrow_def is not None
+            else str(wprof.get("proj_color", "#FDE047" if is_bow else "#A78BFA"))
+        )
         raw_dmg = (
             float(p.base_attack + weapon_atk)
             * combo_mult
             * atk_mult
             * atk_buff
             * status_engine.attack_damage_multiplier(p)
-            * crit_mult_val
         )
-        is_bow = wcls == "bow"
         spd = float(wprof.get("proj_speed", 20.0 if is_bow else 14.0))
         spawn_pos = Vec3(float(p.pos.x) + fx * 0.7, float(p.pos.y) + 1.15, float(p.pos.z) + fz * 0.7)
         sim._proj_seq += 1
+        proj_prefix = "p_silver" if (arrow_def is not None and arrow_def.item_id == "silver_arrow") else "p"
         sim.projectiles.append(
             ProjectileEntity(
-                proj_id=f"p_{sim._proj_seq}",
+                proj_id=f"{proj_prefix}_{sim._proj_seq}",
                 owner="player",
                 pos=spawn_pos,
                 vel=Vec3(fx * spd, 0.90 if is_bow else 0.0, fz * spd),
-                damage=max(1, round(raw_dmg)),
+                damage=max(1, round((raw_dmg + arrow_bonus_dmg) * crit_mult_val)),
                 ttl=rng_dist / spd,
                 splash_radius=float(wprof.get("splash_radius", 0.0 if is_bow else 1.6)),
-                color_hex=str(wprof.get("proj_color", "#FDE047" if is_bow else "#A78BFA")),
+                color_hex=proj_color,
                 raw_damage=raw_dmg,
                 apply_defense=True,
                 prev_pos=spawn_pos.copy(),
                 gravity=float(wprof.get("proj_gravity", 4.2 if is_bow else 0.0)),
                 drag=0.0,
                 kind=str(wprof.get("proj_kind", "arrow" if is_bow else "orb")),
+                on_hit_status=arrow_status,
+                on_hit_duration=arrow_dur,
+                on_hit_chance=arrow_chance,
+                is_crit=rolled_crit,
+                bonus_damage=arrow_bonus_dmg,
             )
         )
         return
@@ -2413,7 +2670,7 @@ def perform_attack(sim: SimulationEngine, is_heavy: bool, events: list[GameEvent
     mark_active = _finite_or(getattr(sim, "_hunters_mark_timer", 0.0), 0.0) > 0.0
     mark_id = getattr(sim, "_hunters_mark_target_id", None) if mark_active else None
     for mob in list(sim.monsters):
-        if not _is_finite_vec3(mob.pos):
+        if not _is_finite_vec3(mob.pos) or _is_in_safe_zone(sim, mob.pos.x, mob.pos.z):
             continue
         if abs(float(mob.pos.y) - py) > 2.2:
             continue
@@ -2437,7 +2694,7 @@ def perform_attack(sim: SimulationEngine, is_heavy: bool, events: list[GameEvent
                 target=mob,
                 crit_mult=crit_mult_val,
             )
-            damage_monster(
+            applied = damage_monster(
                 sim,
                 mob,
                 dmg,
@@ -2449,19 +2706,20 @@ def perform_attack(sim: SimulationEngine, is_heavy: bool, events: list[GameEvent
                 events,
                 aggro_on_hit=True,
             )
-            if lifesteal > 0.0:
-                heal = compute_lifesteal_heal(dmg, lifesteal, target=p)
-                if heal > 0.0:
-                    p.hp = min(sim.effective_max_hp(), _finite_or(p.hp, 0.0) + heal)
-            if mob in sim.monsters and combat_defs:
-                apply_on_hit_equipment_effects(
-                    sim.rng,
-                    combat_defs,
-                    mob,
-                    is_boss=_is_boss_tier(mob, edef),
-                    target_max_hp=float(mob.max_hp),
-                    now=_finite_or(getattr(sim, "play_seconds", 0.0), 0.0),
-                )
+            if applied > 0.0:
+                if lifesteal > 0.0:
+                    heal = compute_lifesteal_heal(applied, lifesteal, target=p)
+                    if heal > 0.0:
+                        p.hp = min(sim.effective_max_hp(), _finite_or(p.hp, 0.0) + heal)
+                if mob in sim.monsters and combat_defs:
+                    apply_on_hit_equipment_effects(
+                        sim.rng,
+                        combat_defs,
+                        mob,
+                        is_boss=_is_boss_tier(mob, edef),
+                        target_max_hp=float(mob.max_hp),
+                        now=_finite_or(getattr(sim, "play_seconds", 0.0), 0.0),
+                    )
 
 
 def cast_skill(sim: SimulationEngine, skill_id: str, events: list[GameEvent]) -> None:
@@ -2490,17 +2748,21 @@ def damage_monster(
     *,
     extra_lift: float = 0.0,
     aggro_on_hit: bool = False,
-) -> None:
-    """몬스터에 보호막 흡수·피해·질량/강인도 기반 넉백을 적용하고 처치 시 kill_monster를 호출한다."""
+) -> float:
+    """몬스터에 보호막 흡수·피해·질량/강인도 기반 넉백을 적용하고 실제 적용 피해량을 반환한다."""
     if not _is_finite_real(dmg):
-        return
+        return 0.0
     if _is_finite_vec3(mob.pos) and _is_in_safe_zone(sim, mob.pos.x, mob.pos.z):
-        return
+        return 0.0
     if _is_finite_real(src_x) and _is_finite_real(src_z) and _is_in_safe_zone(sim, float(src_x), float(src_z)):
-        return
+        return 0.0
     if not _is_finite_real(mob.hp):
         mob.hp = 0.0
+    if float(mob.hp) <= 0.0:
+        return 0.0
     safe_dmg = max(0, min(1_000_000_000, int(round(float(dmg)))))
+    if safe_dmg <= 0:
+        return 0.0
     rem_dmg, _absorbed = status_engine.absorb_with_shield(mob, float(safe_dmg))
     hp_dmg = max(0, min(1_000_000_000, int(round(rem_dmg))))
     mob.hp -= hp_dmg
@@ -2557,6 +2819,7 @@ def damage_monster(
     )
     if mob.hp <= 0.0:
         kill_monster(sim, mob, events)
+    return float(safe_dmg)
 
 
 def damage_player(
@@ -2568,13 +2831,13 @@ def damage_player(
     src_z: float | None = None,
     knock: float = 0.0,
     attacker_mob: MonsterEntity | None = None,
-) -> None:
-    """방어력·보호막 흡수·가시 반사·적중 상태이상을 반영해 플레이어 피해를 적용한다."""
+) -> float:
+    """방어력·보호막 흡수·가시 반사·적중 상태이상을 반영해 플레이어 피해를 적용하고 실제 적용 피해량을 반환한다."""
     if not _is_finite_real(raw_atk):
-        return
+        return 0.0
     p = sim.player
     if _is_in_safe_zone(sim, p.pos.x, p.pos.z):
-        return
+        return 0.0
     if (
         src_x is not None
         and src_z is not None
@@ -2582,9 +2845,9 @@ def damage_player(
         and _is_finite_real(src_z)
         and _is_in_safe_zone(sim, float(src_x), float(src_z))
     ):
-        return
+        return 0.0
     if p.dash_inv_timer > 0.0 or p.hit_inv_timer > 0.0:
-        return
+        return 0.0
     dmg = compute_damage(raw_atk, 0.0, sim.effective_armor_defense(), target=p)
     rem_dmg, _absorbed = status_engine.absorb_with_shield(p, float(dmg))
     hp_dmg = max(0, int(round(rem_dmg)))
@@ -2651,6 +2914,7 @@ def damage_player(
         reflected = compute_thorns_damage(dmg, thorns_ratio)
         if reflected > 0:
             damage_monster(sim, attacker_mob, reflected, 0.0, p.pos.x, p.pos.z, 0.0, False, events)
+    return float(dmg)
 
 
 def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> None:
@@ -2822,8 +3086,20 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
             )
 
         if not hit and proj.owner in ("player", "turret"):
+            piercing = bool(getattr(proj, "piercing", False))
+            hit_ids = getattr(proj, "hit_ids", None)
+            if piercing and not isinstance(hit_ids, set):
+                hit_ids = set()
+            is_player_proj = proj.owner == "player"
+            play_now = _finite_or(getattr(sim, "play_seconds", 0.0), 0.0)
             for mob in list(sim.monsters):
-                edef = ENEMIES[mob.enemy_id]
+                if not _is_finite_vec3(mob.pos) or _is_in_safe_zone(sim, mob.pos.x, mob.pos.z):
+                    continue
+                if isinstance(hit_ids, set) and mob.entity_id in hit_ids:
+                    continue
+                edef = ENEMIES.get(mob.enemy_id)
+                if edef is None:
+                    continue
                 if edef.is_boss:
                     hit_r = max(0.85, min(1.35, edef.size[0] * 0.55))
                     hit_cy = mob.pos.y + edef.size[1] * 0.5
@@ -2834,10 +3110,19 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
                     hit_h = 1.35
                 if math.hypot(mob.pos.x - proj.pos.x, mob.pos.z - proj.pos.z) < hit_r and abs(hit_cy - proj.pos.y) < hit_h:
                     splash_r = max(0.0, _finite_or(proj.splash_radius, 0.0))
-                    targets = (
-                        [m2 for m2 in list(sim.monsters) if math.hypot(m2.pos.x - proj.pos.x, m2.pos.z - proj.pos.z) <= splash_r]
-                        if splash_r > 0.0 else [mob]
-                    )
+                    if splash_r > 0.0:
+                        targets = [
+                            m2
+                            for m2 in list(sim.monsters)
+                            if _is_finite_vec3(m2.pos)
+                            and not _is_in_safe_zone(sim, m2.pos.x, m2.pos.z)
+                            and not (isinstance(hit_ids, set) and m2.entity_id in hit_ids)
+                            and math.hypot(m2.pos.x - proj.pos.x, m2.pos.z - proj.pos.z) <= splash_r
+                        ]
+                    else:
+                        targets = [mob]
+                    if not targets:
+                        continue
                     knock = 3.0 if splash_r > 0.0 else 2.2
                     hstop = 0.025 if splash_r > 0.0 else 0.02
                     base_dmg = max(1, min(1_000_000_000, int(round(float(proj.damage))))) if _is_finite_real(proj.damage) else 1
@@ -2846,21 +3131,72 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
                         if (proj.raw_damage is not None and _is_finite_real(proj.raw_damage))
                         else float(base_dmg)
                     )
-                    is_player_proj = proj.owner == "player"
-                    lifesteal = (
-                        _finite_or(_player_equip_bonuses(sim).get("lifesteal", 0.0), 0.0)
-                        if is_player_proj
-                        else 0.0
-                    )
-                    combat_defs = _player_combat_item_defs(sim) if is_player_proj else []
+                    bonus_dmg = max(0.0, _finite_or(getattr(proj, "bonus_damage", 0.0), 0.0))
+                    proj_is_crit = bool(getattr(proj, "is_crit", False))
+                    if is_player_proj:
+                        p_bonuses = _player_equip_bonuses(sim)
+                        base_ls = _finite_or(p_bonuses.get("lifesteal", 0.0), 0.0)
+                        berserk_ls = (
+                            _finite_or(getattr(sim, "_berserk_lifesteal_bonus", 0.0), 0.0)
+                            if _finite_or(getattr(sim, "_berserk_lifesteal_timer", 0.0), 0.0) > 0.0
+                            else 0.0
+                        )
+                        lifesteal = min(MAX_LIFESTEAL, max(0.0, base_ls + berserk_ls))
+                        cm_bonus = max(0.0, _finite_or(p_bonuses.get("crit_mult", 0.0), 0.0))
+                        crit_mul = (BASE_CRIT_MULT + cm_bonus) if proj_is_crit else 1.0
+                        mark_active = _finite_or(getattr(sim, "_hunters_mark_timer", 0.0), 0.0) > 0.0
+                        mark_id = getattr(sim, "_hunters_mark_target_id", None) if mark_active else None
+                        combat_defs = _player_combat_item_defs(sim)
+                        is_silver = str(proj.proj_id).startswith("p_silver_")
+                    else:
+                        lifesteal = 0.0
+                        crit_mul = 1.0
+                        mark_id = None
+                        combat_defs = []
+                        is_silver = False
+
+                    p_status = getattr(proj, "on_hit_status", None)
+                    p_dur = _finite_or(getattr(proj, "on_hit_duration", 0.0), 0.0)
+                    p_chance = _finite_or(getattr(proj, "on_hit_chance", 0.0), 0.0)
+                    src_turret = bool(getattr(proj, "source_is_turret", False)) or proj.owner == "turret"
+                    is_night = getattr(getattr(sim, "clock", None), "phase", None) == DayPhase.NIGHT
+
                     for tgt in targets:
-                        tedef = ENEMIES[tgt.enemy_id]
+                        if not _is_finite_vec3(tgt.pos) or _is_in_safe_zone(sim, tgt.pos.x, tgt.pos.z):
+                            continue
+                        tedef = ENEMIES.get(tgt.enemy_id)
+                        if tedef is None:
+                            continue
+                        mark_mult = (
+                            HUNTERS_MARK_DAMAGE_MULT
+                            if (is_player_proj and mark_id is not None and tgt.entity_id == mark_id)
+                            else 1.0
+                        )
+                        silver_mult = (
+                            1.25
+                            if (
+                                is_silver
+                                and (
+                                    _is_boss_tier(tgt, tedef)
+                                    or tgt.enemy_id in _SILVER_BONUS_ENEMIES
+                                    or is_night
+                                )
+                            )
+                            else 1.0
+                        )
                         dmg = (
-                            compute_damage(raw_val, 0.0, tedef.defense, target=tgt)
+                            compute_damage(
+                                raw_val + bonus_dmg,
+                                0.0,
+                                tedef.defense,
+                                attack_type_mult=mark_mult * silver_mult,
+                                target=tgt,
+                                crit_mult=crit_mul,
+                            )
                             if proj.apply_defense
                             else base_dmg
                         )
-                        damage_monster(
+                        applied = damage_monster(
                             sim,
                             tgt,
                             dmg,
@@ -2868,23 +3204,40 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
                             proj.pos.x,
                             proj.pos.z,
                             hstop,
-                            False,
+                            proj_is_crit,
                             events,
                             aggro_on_hit=is_player_proj,
                         )
-                        if is_player_proj and lifesteal > 0.0:
-                            heal = compute_lifesteal_heal(dmg, lifesteal, target=p)
-                            if heal > 0.0:
-                                p.hp = min(sim.effective_max_hp(), _finite_or(p.hp, 0.0) + heal)
-                        if is_player_proj and tgt in sim.monsters and combat_defs:
-                            apply_on_hit_equipment_effects(
-                                sim.rng,
-                                combat_defs,
-                                tgt,
-                                is_boss=_is_boss_tier(tgt, tedef),
-                                target_max_hp=float(tgt.max_hp),
-                                now=_finite_or(getattr(sim, "play_seconds", 0.0), 0.0),
-                            )
+                        if isinstance(hit_ids, set):
+                            hit_ids.add(tgt.entity_id)
+                        if applied > 0.0:
+                            if is_player_proj and lifesteal > 0.0:
+                                heal = compute_lifesteal_heal(applied, lifesteal, target=p)
+                                if heal > 0.0:
+                                    p.hp = min(sim.effective_max_hp(), _finite_or(p.hp, 0.0) + heal)
+                            if tgt in sim.monsters:
+                                if isinstance(p_status, str) and p_status and p_dur > 0.0 and p_chance > 0.0:
+                                    if p_chance >= 1.0 or sim.rng.random() < p_chance:
+                                        p_power = 6.0 if (src_turret and p_status == "burn") else 0.0
+                                        status_engine.apply_status(
+                                            tgt,
+                                            p_status,
+                                            p_dur,
+                                            p_power,
+                                            is_boss=_is_boss_tier(tgt, tedef),
+                                            max_hp=float(tgt.max_hp),
+                                            now=play_now,
+                                            source=proj.kind,
+                                        )
+                                if is_player_proj and combat_defs:
+                                    apply_on_hit_equipment_effects(
+                                        sim.rng,
+                                        combat_defs,
+                                        tgt,
+                                        is_boss=_is_boss_tier(tgt, tedef),
+                                        target_max_hp=float(tgt.max_hp),
+                                        now=play_now,
+                                    )
                     imp_norm = (
                         Vec3(-move_x / move_dist, -move_y / move_dist, -move_z / move_dist)
                         if move_dist > 1e-6
@@ -2903,11 +3256,12 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
                             radius=max(0.35, proj.splash_radius),
                         ),
                     )
-                    hit = True
-                    break
+                    if not piercing:
+                        hit = True
+                        break
         elif not hit and proj.owner == "enemy":
             if math.hypot(p.pos.x - proj.pos.x, p.pos.z - proj.pos.z) < 0.72 and abs((p.pos.y + 0.9) - proj.pos.y) < 1.2:
-                damage_player(
+                applied_p = damage_player(
                     sim,
                     proj.damage,
                     events,
@@ -2915,6 +3269,21 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
                     src_z=prev_pos.z,
                     knock=5.5 if proj.kind == "boulder" else 3.5,
                 )
+                if applied_p > 0.0 and not _is_in_safe_zone(sim, p.pos.x, p.pos.z) and float(p.hp) > 0.0:
+                    p_status = getattr(proj, "on_hit_status", None)
+                    p_dur = _finite_or(getattr(proj, "on_hit_duration", 0.0), 0.0)
+                    p_chance = _finite_or(getattr(proj, "on_hit_chance", 0.0), 0.0)
+                    if isinstance(p_status, str) and p_status and p_dur > 0.0 and p_chance > 0.0:
+                        if p_chance >= 1.0 or sim.rng.random() < p_chance:
+                            status_engine.apply_status(
+                                p,
+                                p_status,
+                                p_dur,
+                                is_boss=False,
+                                max_hp=sim.effective_max_hp(),
+                                now=_finite_or(getattr(sim, "play_seconds", 0.0), 0.0),
+                                source=proj.kind,
+                            )
                 imp_norm = (
                     Vec3(-move_x / move_dist, -move_y / move_dist, -move_z / move_dist)
                     if move_dist > 1e-6
@@ -2945,6 +3314,159 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
         ):
             # 발사한 포탑 칸의 수평 범위 또는 하단을 벗어나면 예외 해제
             ignore_map.pop(proj_key, None)
+
+
+def update_hazard_zones(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> None:
+    """지속 독 장판(venom_rain) 및 지연 낙하 예고(meteor_strike 0.6s)를 갱신한다."""
+    safe_dt = _clamp_dt(dt)
+    if safe_dt is None:
+        return
+    zones = getattr(sim, "_hazard_zones", None)
+    if not isinstance(zones, list) or not zones:
+        return
+    p = sim.player
+    play_now = _finite_or(getattr(sim, "play_seconds", 0.0), 0.0)
+    mark_active = _finite_or(getattr(sim, "_hunters_mark_timer", 0.0), 0.0) > 0.0
+    mark_id = getattr(sim, "_hunters_mark_target_id", None) if mark_active else None
+    remaining_zones: list[dict[str, Any]] = []
+
+    for zone in zones:
+        if not isinstance(zone, dict):
+            continue
+        kind = zone.get("kind", "")
+        cx = _finite_or(zone.get("x", 0.0), 0.0)
+        cy = _finite_or(zone.get("y", 0.0), 0.0)
+        cz = _finite_or(zone.get("z", 0.0), 0.0)
+        radius = max(0.5, _finite_or(zone.get("radius", 3.5), 3.5))
+        rem = _finite_or(zone.get("remaining", 0.0), 0.0) - safe_dt
+        zone["remaining"] = rem
+
+        if _is_in_safe_zone(sim, cx, cz):
+            continue
+
+        if kind == "venom_rain":
+            tick_int = max(0.1, _finite_or(zone.get("tick_interval", 0.5), 0.5))
+            accum = _finite_or(zone.get("tick_accum", 0.0), 0.0) + safe_dt
+            if accum >= tick_int:
+                accum -= tick_int
+                weapon_atk = int(_finite_or(zone.get("weapon_atk", 0.0), 0.0))
+                atk_buff = _finite_or(zone.get("atk_buff", 1.0), 1.0)
+                dmg_mult = _finite_or(zone.get("damage_mult", 0.25), 0.25)
+                lifesteal = min(MAX_LIFESTEAL, max(0.0, _finite_or(zone.get("lifesteal", 0.0), 0.0)))
+                for mob in list(sim.monsters):
+                    if not _is_finite_vec3(mob.pos) or _is_in_safe_zone(sim, mob.pos.x, mob.pos.z):
+                        continue
+                    if abs(float(mob.pos.y) - cy) > 3.0:
+                        continue
+                    if math.hypot(float(mob.pos.x) - cx, float(mob.pos.z) - cz) <= radius:
+                        edef = ENEMIES.get(mob.enemy_id)
+                        if edef is None:
+                            continue
+                        mark_mult = HUNTERS_MARK_DAMAGE_MULT if (mark_id is not None and mob.entity_id == mark_id) else 1.0
+                        dmg = compute_damage(
+                            p.base_attack,
+                            weapon_atk,
+                            edef.defense,
+                            attack_type_mult=dmg_mult * mark_mult,
+                            buff_mult=atk_buff,
+                            attacker=p,
+                            target=mob,
+                        )
+                        applied = damage_monster(sim, mob, dmg, 0.0, cx, cz, 0.0, False, events, aggro_on_hit=True)
+                        if applied > 0.0:
+                            if lifesteal > 0.0 and float(p.hp) > 0.0:
+                                heal = compute_lifesteal_heal(applied, lifesteal, target=p)
+                                if heal > 0.0:
+                                    p.hp = min(sim.effective_max_hp(), _finite_or(p.hp, 0.0) + heal)
+                            if mob in sim.monsters:
+                                status_engine.apply_status(
+                                    mob,
+                                    "poison",
+                                    4.0,
+                                    power=status_engine.DEFAULT_STATUS_POWER[status_engine.STATUS_POISON],
+                                    is_boss=_is_boss_tier(mob, edef),
+                                    max_hp=float(mob.max_hp),
+                                    now=play_now,
+                                    source="venom_rain",
+                                )
+            zone["tick_accum"] = accum
+            if rem > 0.0:
+                remaining_zones.append(zone)
+        elif kind == "meteor_strike":
+            if rem <= 0.0:
+                weapon_atk = int(_finite_or(zone.get("weapon_atk", 0.0), 0.0))
+                atk_buff = _finite_or(zone.get("atk_buff", 1.0), 1.0)
+                dmg_mult = _finite_or(zone.get("damage_mult", 3.1), 3.1)
+                knock = _finite_or(zone.get("knockback", 8.0), 8.0)
+                burn_dur = _finite_or(zone.get("status_duration", 5.0), 5.0)
+                lifesteal = min(MAX_LIFESTEAL, max(0.0, _finite_or(zone.get("lifesteal", 0.0), 0.0)))
+                is_crit = bool(zone.get("is_crit", True))
+                crit_mul = max(1.0, _finite_or(zone.get("crit_mul", 1.0), 1.0))
+                for mob in list(sim.monsters):
+                    if not _is_finite_vec3(mob.pos) or _is_in_safe_zone(sim, mob.pos.x, mob.pos.z):
+                        continue
+                    if abs(float(mob.pos.y) - cy) > 3.5:
+                        continue
+                    if math.hypot(float(mob.pos.x) - cx, float(mob.pos.z) - cz) <= radius:
+                        edef = ENEMIES.get(mob.enemy_id)
+                        if edef is None:
+                            continue
+                        mark_mult = HUNTERS_MARK_DAMAGE_MULT if (mark_id is not None and mob.entity_id == mark_id) else 1.0
+                        dmg = compute_damage(
+                            p.base_attack,
+                            weapon_atk,
+                            edef.defense,
+                            attack_type_mult=dmg_mult * mark_mult,
+                            buff_mult=atk_buff,
+                            attacker=p,
+                            target=mob,
+                            crit_mult=crit_mul,
+                        )
+                        applied = damage_monster(
+                            sim,
+                            mob,
+                            dmg,
+                            knock,
+                            cx,
+                            cz,
+                            0.055,
+                            is_crit,
+                            events,
+                            extra_lift=1.5,
+                            aggro_on_hit=True,
+                        )
+                        if applied > 0.0:
+                            if lifesteal > 0.0 and float(p.hp) > 0.0:
+                                heal = compute_lifesteal_heal(applied, lifesteal, target=p)
+                                if heal > 0.0:
+                                    p.hp = min(sim.effective_max_hp(), _finite_or(p.hp, 0.0) + heal)
+                            if mob in sim.monsters:
+                                status_engine.apply_status(
+                                    mob,
+                                    "burn",
+                                    burn_dur,
+                                    power=6.0,
+                                    is_boss=_is_boss_tier(mob, edef),
+                                    max_hp=float(mob.max_hp),
+                                    now=play_now,
+                                    source="meteor_strike",
+                                )
+                _emit_cue(
+                    sim,
+                    PhysicsCue(
+                        kind="proj_impact",
+                        pos=Vec3(cx, cy + 0.5, cz),
+                        normal=Vec3(0.0, 1.0, 0.0),
+                        intensity=1.2,
+                        material="fire",
+                        color_hex="#EA580C",
+                        radius=radius,
+                    ),
+                )
+            else:
+                remaining_zones.append(zone)
+
+    zones[:] = remaining_zones
 
 
 def update_drops(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> None:

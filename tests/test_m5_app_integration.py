@@ -308,7 +308,8 @@ def test_craft_upgrade_reclaim_flush_pending_no_double_sfx() -> None:
         sim = _make_sim()
         app, rec = _make_recorder_app(app_mod, sim)
 
-        # 제작 성공 (중복 ui_click 없음)
+        # 제작 성공 (중복 ui_click 없음) — DBG-F052: INVENTORY 모드에서만 제작/강화 허용
+        app.mode = GameMode.INVENTORY
         sim.inventory.add_item("wood_log", 4)
         app.craft_recipe("craft_planks")
         sfx_names = [n for n, _ in rec["sfx"]]
@@ -337,6 +338,7 @@ def test_craft_upgrade_reclaim_flush_pending_no_double_sfx() -> None:
         assert [n for n, _ in rec["sfx"]] == ["error"]
 
         # 탈것 회수 성공/실패
+        app.mode = GameMode.PLAYING
         sim.vehicles["v1"] = VehicleEntity("v1", "minecart", Vec3(1.0, float(sy), 0.5))
         rec["sfx"].clear()
         rec["toasts"].clear()
@@ -1289,6 +1291,7 @@ def test_modal_hotkey_blocking_respawn_reset_and_reason_guards(monkeypatch: pyte
         assert app._hit_stop == 0.0 and app._shake_timer == 0.0 and app._shake_amp == 0.0
 
         # craft_recipe / upgrade_gear: reason=None 또는 비-toast 문자열 시 안전 폴백
+        app.mode = GameMode.INVENTORY
         for bad_reason in (None, "RAW_SECRET_INTERNAL"):
             monkeypatch.setattr(sim, "craft_item", lambda _rid, _r=bad_reason: ActionResult(False, _r))
             monkeypatch.setattr(sim, "upgrade_gear", lambda _sk, _r=bad_reason: ActionResult(False, _r))

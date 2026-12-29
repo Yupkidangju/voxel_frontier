@@ -161,15 +161,15 @@ class StatusEffectInstance:
     source: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        rem = max(0.0, _finite_float(self.remaining, 0.0))
-        pwr = max(0.0, _finite_float(self.power, 0.0))
+        rem = max(0.0, min(3600.0, _finite_float(self.remaining, 0.0)))
+        pwr = max(0.0, min(10_000.0, _finite_float(self.power, 0.0)))
         st = _safe_int(self.stacks, 1)
         return {
             "effect_id": str(self.effect_id),
             "remaining": round(rem, 4),
-            "stacks": max(1, st if st is not None else 1),
+            "stacks": max(1, min(99, st if st is not None else 1)),
             "power": round(pwr, 4),
-            "source": str(self.source) if isinstance(self.source, str) else "",
+            "source": str(self.source)[:64] if isinstance(self.source, str) else "",
         }
 
     @staticmethod
@@ -182,20 +182,29 @@ class StatusEffectInstance:
         raw_rem = data.get("remaining")
         if isinstance(raw_rem, bool) or not isinstance(raw_rem, (int, float)):
             return None
-        rem = float(raw_rem)
+        try:
+            rem = float(raw_rem)
+        except (TypeError, ValueError, OverflowError):
+            return None
         if not math.isfinite(rem) or rem <= 0.0:
             return None
+        rem = min(3600.0, rem)
         st = _safe_int(data.get("stacks", 1))
         if st is None or st <= 0:
             return None
+        st = min(99, st)
         raw_power = data.get("power", 0.0)
         if isinstance(raw_power, bool) or not isinstance(raw_power, (int, float)):
             return None
-        pwr = float(raw_power)
+        try:
+            pwr = float(raw_power)
+        except (TypeError, ValueError, OverflowError):
+            return None
         if not math.isfinite(pwr) or pwr < 0.0:
             return None
+        pwr = min(10_000.0, pwr)
         raw_src = data.get("source", "")
-        src = raw_src if isinstance(raw_src, str) else ""
+        src = raw_src[:64] if isinstance(raw_src, str) else ""
         return StatusEffectInstance(
             effect_id=raw_id,
             remaining=rem,

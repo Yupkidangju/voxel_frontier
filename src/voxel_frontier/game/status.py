@@ -112,7 +112,7 @@ MAX_STATUS_STACKS: dict[str, int] = {
 DEFAULT_STATUS_POWER: dict[str, float] = {
     STATUS_BLEED: 4.0,
     STATUS_BURN: 5.0,
-    STATUS_POISON: 4.0,
+    STATUS_POISON: 3.5,
 }
 
 MAX_STATUS_DURATION: float = 120.0

@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 설계 의사결정 기록 (`DESIGN_DECISIONS.md`)
 
-> 문서 버전: `0.7.1` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 7~11 감사 최종 `PASS` 반영) | 기준 문서: `spec.md`
+> 문서 버전: `0.7.1` + `v0.8.0` `[Unreleased]` (Phases 1~4 구현 및 Turn 12 감사 보완 완료, `ADR-015`~`ADR-018`) | 기준 문서: `spec.md`
 
 ---
 
@@ -122,13 +122,13 @@
 - **결과**: 기존 595개 회귀 테스트·5개 스텁 로더·Mesa `llvmpipe` 오프스크린 스모크를 무손상 유지하면서도 9개 사용자 요구사항(거점·도로·다리·포탈·상점·안전지대)을 유기적으로 통합하고, Final `F16` Tier 5 화이트박스 강화(전 모달 실엔진 Ursina 8.x `_click_kw()` 정합, `1e7` 영속성-런타임 상한 일치, `_in_reach` 엄격 정수 검증, `>4,300`자리 정수/`±1e308`/float32 클램프, `tests/test_settlement_tier5_hardening.py` `25`건)까지 `800/800` 통과로 마감했다.
 
 ## ADR-015: `v0.8.0` 5배 컨텐츠 확장 선행 아키텍처 — 모듈형 카탈로그, 7슬롯 장비, 상태이상, 4슬롯 스킬, 스키마 `v4` (`구현 완료`, `[Unreleased]`)
-- **맥락**: 아이템(`79 → 380`), 제작(`57 → 285`), 스킬(`3 → 15`), 몬스터(`8 → 40`)를 약 5배 규모로 확장할 때 단일 `catalog.py`·`3`슬롯 장비(`weapon/tool/armor`)·`27`칸 가방·평면 페이지 UI·수동 상점 가격표·`4×4` 16타일 아틀라스가 구조적 병목으로 작용한다(`docs/design/v0.8.0_expansion_spec.md`).
+- **맥락**: 아이템(`79 → 380`), 제작(`57 → 298`), 스킬(`3 → 15`), 몬스터(`8 → 40`)를 약 5배 규모로 확장할 때 단일 `catalog.py`·`3`슬롯 장비(`weapon/tool/armor`)·`27`칸 가방·평면 페이지 UI·수동 상점 가격표·`4×4` 16타일 아틀라스가 구조적 병목으로 작용한다(`docs/design/v0.8.0_expansion_spec.md`).
 - **결정**:
   1. `src/voxel_frontier/data/catalog/` 패키지로 도메인 분할하되 `__init__.py`에서 기존 모든 공개 심볼을 100% 재수출해 기존 `811` 테스트 호환성을 보존한다.
   2. 채집 기반(`BlockId` `21 → 40`, `ATLAS_VERSION=4` `8×8` 타일, 작물 `6`종, 바이옴·시간대별 낚시 `12`종, 약초 `8`종)을 선행 확충하고, 장비 `7`슬롯(`weapon/offhand/tool/head/body/boots/accessory`) + 2/3피스 세트효과 + 공용 `StatusEffect` `9`종 + 스킬 `15`종 중 `4`슬롯(`R/V/C/X`) 로드아웃 + `54`칸 가방/`36`칸 상자·카테고리/검색 UI로 동반 확장한다.
-  3. `CURRENT_SCHEMA_VERSION = 4`로 상향하되 `v1/v2/v3 → v4` 자동 마이그레이션(`armor → body`, 가방 `27 → 54` 패딩, 기본 3스킬 해금 유지)과 `Fraction` Bellman-Ford 자동 제로-차익거래 검증을 전 `380`아이템·`285`레시피에 강제한다.
-- **검토한 대안 및 기각 사유**: 기존 3슬롯 장비·27칸 가방·평면 페이지 유지 시 380종 아이템/285레시피의 플레이어블 탐색성과 빌드 다양성이 급감하므로 기각.
-- **구현 결과**: `data/catalog/` `12`모듈(`__init__`, `i18n`, `blocks`, `status_effects`, `items_gathering`, `items_consumables`, `items_equipment`, `items_structures`, `recipes`, `enemies`, `skills`, `milestones`) 100% 재수출, `40` `BlockId`/`SURFACE_MATERIALS`, `ATLAS_VERSION=4` (`8×8`, `512×512`), `380` `ITEMS`, `285` `RECIPES`(`8` 제작대, 엄격 DAG), `40` `STRUCTURES`, `15` `SKILLS`, `10` `SET_BONUSES`, `game/status.py` `9`종 상태이상, `EquipmentMap` `"armor"↔"body"` 투명 별칭, `v1~v3 → v4` 무손실 마이그레이션, `economy.verify_zero_arbitrage()` (`SELL_PRICES=374`, `PROTECTED_ITEMS=6`, 중앙 마진 `1.2800`, 차익 `0`건), `ko.json` `1,260`키(약어 충돌 `0`건) 구현 완료.
+  3. `CURRENT_SCHEMA_VERSION = 4`로 상향하되 `v1/v2/v3 → v4` 자동 마이그레이션(`armor → body`, 가방 `27 → 54` 패딩, `chest`/`large_chest` 공용 보존, 기본 3스킬 해금 유지)과 `Fraction` Bellman-Ford 자동 제로-차익거래 검증(`harvest_yield_bonus=0.0` 및 `1.0` 모두)을 전 `380`아이템·`298`레시피에 강제한다.
+- **검토한 대안 및 기각 사유**: 기존 3슬롯 장비·27칸 가방·평면 페이지 유지 시 380종 아이템/298레시피의 플레이어블 탐색성과 빌드 다양성이 급감하므로 기각.
+- **구현 결과**: `data/catalog/` `12`모듈(`__init__`, `i18n`, `blocks`, `status_effects`, `items_gathering`, `items_consumables`, `items_equipment`, `items_structures`, `recipes`, `enemies`, `skills`, `milestones`) 100% 재수출, `40` `BlockId`/`SURFACE_MATERIALS`, `ATLAS_VERSION=4` (`8×8`, `512×512`), `380` `ITEMS`(`380/380` 전량 도달 가능), `298` `RECIPES`(`8` 제작대, 엄격 DAG, 비보호 `295`), `40` `STRUCTURES`, `15` `SKILLS`, `10` `SET_BONUSES`, `game/status.py` `9`종 상태이상(`poison=3.5` SSoT 통일), `EquipmentMap` `"armor"↔"body"` 투명 별칭, `v1~v3 → v4` 무손실 마이그레이션(`large_chest` 36칸 보존 + `SKILLS`/`ENEMIES` 화이트리스트·`shield` 클램프), `HARVEST_YIELD_ELIGIBLE_BLOCKS`(천연 22종 화이트리스트) + `economy.verify_zero_arbitrage()` (`SELL_PRICES=374`, `PROTECTED_ITEMS=6`, `hyb=0.0`/`1.0` 차익 `0`건, 중앙 마진 `1.2797`), `ko.json` `1,280`키(약어 충돌 `0`건), `pyproject.toml` `"data/models/*.json"` 패키징 포함 구현 완료.
 
 ## ADR-016: 중간보스(8)·레어보스(5) 부하 편대 및 전 몬스터 3단계 리쉬·원점복귀·원거리 디스폰 수명주기 (`구현 완료`, `[Unreleased]`)
 - **맥락**: 현행 `game/bosses.py`는 일반 몹이 `52m`에서 즉시 삭제되고 보스는 원점 복귀 없이 무한 추격한다. 몬스터가 `40`종(혼합 부하 편대를 대동한 중간보스 `8`종·레어보스 `5`종 포함)으로 늘어나면 무한 잔류로 인한 성능 저하와 리쉬 경계 카이팅 악용을 동시에 방지해야 한다.
@@ -136,7 +136,7 @@
   1. `MonsterEntity`에 `home_pos`, `ai_state`(`idle`/`chase`/`returning`), `tier`, `escort_leader_id`, `camp_id`를 도입하고 모든 비-습격 몬스터에 3단계 거리 상태 머신(`aggro_range` → `leash_radius`/`chase_drop_range` 초과 또는 안전지대 진입 시 원점 복귀 → `despawn_radius` 초과 시 정리)을 적용한다.
   2. 중간보스(`96m`)·레어보스(`120m`)는 원거리 디스폰 시 활성 엔티티와 소속 부하 편대를 일괄 해제해 Windows 10 60 FPS(`MAX_ACTIVE_MOBS = 36`)를 유지하되, 경량 `elite_camps` 레코드만 보관해 플레이어 재방문 시 미처치 캠프를 자연스럽게 복원한다.
   3. 보스/중간보스는 원점 복귀 완료 시 점진 HP 회복을 수행해 리쉬 경계 카이팅 꼼수를 차단하며, 부하 편대는 리더의 `home_pos`/귀환/디스폰 수명주기에 동기화한다.
-- **구현 결과**: `ENEMIES` `40`종(`24` 일반 + `8` 중간보스 + `5` 레어보스 + `3` 메인보스) 및 `MOB_PHYSICS` `40`종 1:1 매핑, `bosses.py` 3단계 리쉬/부하 `18m` 동기화/보스 귀환 `12%/s` HP 회복/`6s` 끼임 로드 지상 복귀(미로드 `ensure_chunk` 금지)/원거리 디스폰(`64/96/120m`) + `elite_camps`(상한 `256`, `<=52m` 재방문 복원)/`MAX_ACTIVE_MOBS=36`(`24+12`) 정리, `5`종 레어보스 미끼(`lure_*`) 및 `PEDESTAL_SPECS` `MAIN_BOSS_IDS` 분리 구현 완료.
+- **구현 결과**: `ENEMIES` `40`종(`24` 일반 + `8` 중간보스 + `5` 레어보스 + `3` 메인보스) 및 `MOB_PHYSICS` `40`종 1:1 매핑, `bosses.py` 3단계 리쉬/부하 `18m` 동기화/보스 귀환 `12%/s` HP 회복/`6s` 끼임 로드 지상 복귀(미로드 `ensure_chunk` 금지·안전지대 경계 `stuck_timer` 동작)/원거리 디스폰(`64/96/120m`, 언로드 DoT 선행 차단) + `elite_camps`(상한 `256`, `<=52m` 재방문 복원·수중/안전마진 위배 스폰 차단)/`MAX_ACTIVE_MOBS=36`(`24+12`, 레어 미끼 소환 캡 적용), `5`종 레어보스 미끼(`lure_*`), `PEDESTAL_SPECS` `MAIN_BOSS_IDS` 분리, Turn 12 영속화 확장(`boss_phase` 3페이즈 보존 + `active_bosses` 최대 8체 + `active_boss_escorts` 최대 24체) 및 원거리 적/보스 `8/8`종 투사체 `on_hit_status` 전파 구현 완료.
 
 ## ADR-017: 100만+ 폴리곤 풀리깅 `.glb` 개발환경 에이전트 변환 CLI (`tools/import_glb.py`) 및 Opt-in 런타임 로더 (`구현 완료`, `[Unreleased]`)
 - **맥락**: 100만+ 폴리곤 풀리깅 `.glb`(50~300 MB)를 런타임에 직접 로드·축소하면 Windows `.exe` 용량 비대화(`numpy`/C 데시메이터 번들 불가, `SECURITY.md` 위반) 및 치명적 프레임 정지를 유발한다. 또한 `v0.8.0`에서는 실제 `.glb`를 적용하지 않고 **구조와 도구만 사전 준비**하며, 추후 사용자가 `.glb`를 첨부해 특정 대상을 지정할 때만 선택 적용해야 한다.
@@ -144,9 +144,9 @@
   1. 변환 도구 `tools/import_glb.py`를 `src/` 외부 개발 도구로 배치해 런타임 `numpy` 금지·AST 보안 `0`위반·Windows `.exe` 경량성을 100% 보존한다.
   2. `tools/import_glb.py`는 순수 Python(`struct`/`array`/`json`) + `Pillow` 스트리밍 기반 적응형 3D 격자 정점 클러스터링(`JOINTS_0`/`WEIGHTS_0` 상위 4본 병합·재정규화 및 `skins`/`animations` 보존, 설치 시 Blender QEM 자동 가속 지원)으로 100만+ 삼각형을 `1,000~2,500` 삼각형 + 현재 게임 크기(`target_height`, 발바닥 `Y=0`) 정규화 + `128×128` PNG 텍스처로 변환해 `src/voxel_frontier/data/models/<role>/<id>/` 및 `registry.json`에 등록한다.
   3. 런타임 `render/model_loader.py`는 `registry.json`을 Opt-in 조회(초기값 `{"schema_version": 1, "models": {}}` — 기본 적용 `0`건)해 등록된 대상만 이미 번들된 `panda3d-gltf` + `direct.actor.Actor`로 로드하며, 미등록·누락·오류 시 기존 절차적 다관절 모델로 100% 무해 폴백한다.
-- **구현 결과**: `tools/import_glb.py`(`2,875` LOC, `1,003,520 → 1,772` tris `15.88s` 스트리밍 변환·`JOINTS_0/WEIGHTS_0` 합 `1.0` 보존·`2×2` 아틀라스·`--verify`·`--remove` 검증), `src/voxel_frontier/data/models/registry.json`(`{"schema_version": 1, "models": {}}`, 번들 `.glb` `0`건), `render/model_loader.py`(지연 엔진 import·심링크/경계/SHA-256 검증·`idle/walk/attack/hurt/die` 클립 매핑·`0ms` 빈 레지스트리 폴백), `voxel_frontier.spec` `data/models` 번들링, `--self-check` `models=0` 검증 완료.
+- **구현 결과**: `tools/import_glb.py`(`3,263` LOC, `1,024,000 → 1,382` tris `50.7 KB` 스트리밍 변환·중복 추출 제거·`JOINTS_0/WEIGHTS_0` 합 `1.0` 보존·`2×2` 아틀라스·퇴화 높이 `raw_h < 1e-4` 거부·임시 스테이징 `--verify` 원자적 커밋/롤백·`NaN`/`Inf`/OOB 인덱스 차단·bufferless `accessor.count` OOM 폭탄 방어·반복 스택 DFS `depth <= 256`·`bool`-as-`int` 거부), `src/voxel_frontier/data/models/registry.json`(`{"schema_version": 1, "models": {}}`, 번들 `.glb` `0`건), `render/model_loader.py`(지연 엔진 import·심링크/경계/필수 64-hex `sha256`·`height`/`schema_version` Fail-Closed 검증·`(path, mtime_ns, size)` SHA·템플릿 캐시·`setPos`/`setColorScale` Panda3D `NodePath`/`Actor` 호환 + 텍스처 GLB 중립 `(1,1,1,1)` 틴트·이중 `removeNode` 방지·`0ms` 빈 레지스트리 폴백), `voxel_frontier.spec` `data/models` 번들링, `--self-check` `models=0` 검증 완료.
 
 ## ADR-018: 플레이어·몬스터·NPC 기본 절차적 모델 `128×128` 텍스처 해상도 통일 (`구현 완료`, `[Unreleased]`)
 - **맥락**: 향후 사용자가 일부 캐릭터/몬스터/NPC에만 `128×128` 텍스처 기반 경량 `.glb`를 선택 적용할 때, 기존 단색 프리미티브 절차적 모델과 한 화면에서 시각적 이질감이 발생하지 않아야 한다.
 - **결정**: `render/atlas.py`에 캐시 기반 `build_character_texture_128()`을 추가해 기본 절차적 히어로·40종 몬스터·5종 NPC 모델도 기존 크기/히트박스를 유지한 채 `128×128` 해상도 표면 텍스처를 적용한다. 이로써 `.glb` 미지정 상태에서도 시각 밀도가 일관되게 향상되며, 향후 부분 `.glb` 교체 시 자연스럽게 조화된다.
-- **구현 결과**: `render/atlas.py` `build_character_texture_128()`/`load_character_texture_128()`(상한 `128` 캐시, 순수 PIL, `numpy` `0`), `render/mesh_builders.py` 영웅 팔·`40`종 몬스터(중간보스 왕관/레어보스 신화 문양)·`5`역할 NPC 적용, `render/entity_renderer.py` Opt-in `try_build_glb_rig()` 훅 + 절차적 폴백/장비 텍스처 갱신 완료.
+- **구현 결과**: `render/atlas.py` `build_character_texture_128()`/`load_character_texture_128()`(상한 `128` 캐시, 순수 PIL, `numpy` `0`), `render/mesh_builders.py` 영웅 팔·`40`종 몬스터(중간보스 왕관/레어보스 신화 문양)·`5`역할 NPC 적용, `render/entity_renderer.py` Opt-in `try_build_glb_rig()` 훅 + `GlbRigHandle.set_local_offset`/`set_tint` Panda3D 실호환 + 절차적 폴백/장비 텍스처 갱신 완료.

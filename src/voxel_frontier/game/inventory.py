@@ -50,7 +50,7 @@ def resolve_item_equip_slot(idef: ItemDef | None) -> str | None:
     kind = idef.kind
     if kind == "armor":
         return "body"
-    if kind == "tool_pickaxe":
+    if kind in ("tool_pickaxe", "tool_fishing"):
         return "tool"
     if kind.startswith("weapon_"):
         return "weapon"
@@ -61,14 +61,44 @@ def resolve_item_equip_slot(idef: ItemDef | None) -> str | None:
     return None
 
 
+def classify_item_category(idef_or_kind: ItemDef | str | None) -> str:
+    """아이템(ItemDef, item_id, 또는 kind 문자열)을 'gear' | 'consumable' | 'resource' 중 정확히 하나로 분류한다."""
+    if idef_or_kind is None:
+        return "resource"
+    equip_slot: str | None = None
+    if isinstance(idef_or_kind, str):
+        idef = ITEMS.get(idef_or_kind)
+        if idef is not None:
+            kind = idef.kind
+            equip_slot = idef.equip_slot
+        else:
+            kind = idef_or_kind
+    else:
+        kind = getattr(idef_or_kind, "kind", "")
+        equip_slot = getattr(idef_or_kind, "equip_slot", None)
+    if not isinstance(kind, str):
+        return "resource"
+    if (
+        kind.startswith("weapon_")
+        or kind.startswith("tool_")
+        or kind in ("armor", "offhand", "head", "body", "boots", "accessory")
+        or equip_slot is not None
+    ):
+        return "gear"
+    if kind in ("food", "potion", "consumable", "summon"):
+        return "consumable"
+    return "resource"
+
+
 def _item_sort_category(idef: ItemDef | None) -> int:
     if idef is None:
         return 99
-    kind = idef.kind
-    if kind.startswith("weapon_") or kind in ("offhand", "armor", "accessory") or kind.startswith("tool_") or idef.equip_slot is not None:
+    cat = classify_item_category(idef)
+    if cat == "gear":
         return 0
-    if kind in ("food", "potion", "summon"):
+    if cat == "consumable":
         return 1
+    kind = idef.kind
     if kind in ("structure", "vehicle", "trophy"):
         return 2
     if kind == "seed":
@@ -84,18 +114,14 @@ def _item_matches_filter(idef: ItemDef | None, category: str) -> bool:
     cat = category.strip().lower()
     if not cat or cat == "all":
         return True
-    kind = idef.kind
+    unified = classify_item_category(idef)
     if cat in ("equipment", "gear"):
-        return (
-            kind.startswith("weapon_")
-            or kind.startswith("tool_")
-            or kind in ("armor", "offhand", "accessory")
-            or idef.equip_slot is not None
-        )
+        return unified == "gear"
     if cat in ("consumable", "consumables"):
-        return kind in ("food", "potion", "summon")
-    if cat in ("material", "materials"):
-        return kind in ("resource", "block", "seed", "structure", "vehicle", "trophy")
+        return unified == "consumable"
+    if cat in ("resource", "resources", "material", "materials"):
+        return unified == "resource"
+    kind = idef.kind
     if cat in ("build", "building"):
         return kind in ("block", "structure", "vehicle")
     if cat == "weapon":
@@ -530,6 +556,25 @@ class InventoryState:
     def armor_defense(self) -> int:
         return self.equipped_defense()
 
+    def equipped_fishing_rod(self, active_hotbar: int | None = None) -> ItemDef | None:
+        """활성 핫바 또는 도구 장착 슬롯의 낚싯대 ItemDef를 반환한다."""
+        if (
+            isinstance(active_hotbar, int)
+            and not isinstance(active_hotbar, bool)
+            and 0 <= active_hotbar < len(self.hotbar)
+        ):
+            h_stack = self.hotbar[active_hotbar]
+            if h_stack is not None:
+                h_def = ITEMS.get(h_stack.item_id)
+                if h_def is not None and h_def.kind == "tool_fishing":
+                    return h_def
+        tool_stack = self.equipment.get("tool")
+        if tool_stack is not None:
+            t_def = ITEMS.get(tool_stack.item_id)
+            if t_def is not None and t_def.kind == "tool_fishing":
+                return t_def
+        return None
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "hotbar": [s.to_dict() if s else None for s in self.hotbar],
@@ -565,7 +610,7 @@ class InventoryState:
         if norm == "offhand":
             return kind == "offhand"
         if norm == "tool":
-            return kind == "tool_pickaxe"
+            return kind in ("tool_pickaxe", "tool_fishing")
         if norm in ("head", "body", "boots"):
             return kind == "armor" or kind == f"armor_{norm}"
         if norm == "accessory":

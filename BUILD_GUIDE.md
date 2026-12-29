@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 빌드 및 실행 가이드 (`BUILD_GUIDE.md`)
 
-> 문서 버전: `0.7.1` + `v0.8.0` `[Unreleased]` (Phases 1~4 구현·검증 완료, Opt-in `tools/import_glb.py` CLI 포함) | 기준 문서: `spec.md`, `.gitlab-ci.yml`, `.github/workflows/windows-release.yml`, `voxel_frontier.spec`, `SECURITY.md`
+> 문서 버전: `0.7.1` + `v0.8.0` `[Unreleased]` (Phases 1~4 구현 및 Turn 12 감사 보완 완료, Opt-in `tools/import_glb.py` CLI 포함) | 기준 문서: `spec.md`, `.gitlab-ci.yml`, `.github/workflows/windows-release.yml`, `voxel_frontier.spec`, `SECURITY.md`
 
 ## 1. 사전 요구 사항
 - Python `3.11+` (검증 환경: `3.12.16`)
@@ -29,7 +29,7 @@ python3 -m pip install -e ".[dev]"
   1. `VOXEL_FRONTIER_HOME` 환경변수 지정 경로
   2. 개발 체크아웃 루트 (`not getattr(sys, "frozen", False)` 이고 `spec.md` 존재 시)
   3. 휠 설치형/번들(`sys.frozen`) 실행 시 OS 사용자 데이터 디렉터리 (`%LOCALAPPDATA%/voxel_frontier`, `~/Library/Application Support/voxel_frontier`, `$XDG_DATA_HOME/voxel_frontier` 또는 `~/.local/share/voxel_frontier`)
-- 세이브 경로: `<runtime_root>/saves/<slot_id>/` (`meta.json`, `player.json`, `world_delta.json`, 스키마 `v4` — `v1~v3` 무손실 자동 마이그레이션, `54`칸 배낭·`36`칸 상자·`7`슬롯 장비·`elite_camps` 보존; `--no-save` 시 미생성)
+- 세이브 경로: `<runtime_root>/saves/<slot_id>/` (`meta.json`, `player.json`, `world_delta.json`, 스키마 `v4` — `v1~v3` 무손실 자동 마이그레이션, `54`칸 배낭·`36`칸 `chest`/`large_chest`·`7`슬롯 장비·다중 보스 3페이즈/호위·`elite_camps` 보존; `--no-save` 시 미생성)
 - 로그 경로: `<runtime_root>/logs/voxel_frontier.log` (UTF-8 파일 로깅; UI 토스트/오류 창에 내부 예외 원문 미노출)
 - 생성 캐시 경로:
   - `<runtime_root>/.cache/audio/*.wav` (`SYNTH_VERSION=3`, `29`개 WAV + `.synth_version` 마커, 손상 시 자동 재생성)
@@ -51,7 +51,7 @@ xvfb-run -a -s "-screen 0 1280x720x24" env PYTHONPATH=src LIBGL_ALWAYS_SOFTWARE=
 - CLI `main()`과 `VoxelFrontierApp.__init__()` 모두 `smoke_frames > 0`이면 `--auto-start` 여부와 무관하게 `--no-save`를 생략해도 기본값으로 저장하지 않습니다.
 
 ### Opt-in 100만+ 폴리곤 `.glb` 변환 CLI (`tools/import_glb.py`, 개발환경 전용)
-기본 배포판은 `.glb`를 전혀 포함하지 않으며(`registry.json == {"schema_version": 1, "models": {}}`), 사용자가 특정 캐릭터·몬스터·NPC용 리깅 `.glb`를 선택 적용하고 싶을 때만 아래 개발 도구로 사전 경량 변환(`1,000~2,500` tris + `128×128` RGBA PNG + 크기/발바닥 `Y=0` 정규화 + 리깅/애니메이션 클립 보존)을 실행합니다.
+기본 배포판은 `.glb`를 전혀 포함하지 않으며(`registry.json == {"schema_version": 1, "models": {}}`), 사용자가 특정 캐릭터·몬스터·NPC용 리깅 `.glb`를 선택 적용하고 싶을 때만 아래 개발 도구로 사전 경량 변환(`1,000~2,500` tris + `128×128` RGBA PNG + 크기/발바닥 `Y=0` 정규화 + 리깅/애니메이션 클립 보존, 임시 스테이징 `--verify` 통과 후 원자적 교체)을 실행합니다.
 ```bash
 # 1) 선택 등록 및 무결성 검증(--verify): role은 player | monster | npc
 PYTHONPATH=src python3 tools/import_glb.py \
@@ -66,14 +66,14 @@ PYTHONPATH=src python3 tools/import_glb.py --remove --role monster --id goblin_w
 
 ### 단위/통합 및 E2E 테스트 실행
 ```bash
-# 전체 테스트 (총 53 모듈, 840 수집 항목: 기존 + M1~M5 + G1~G5 + S1~S4 + Turn 4~9 회귀 + v0.8.0 Phase 1~4 + tests/e2e/)
+# 전체 테스트 (총 54 모듈, 858 수집 항목: 기존 + M1~M5 + G1~G5 + S1~S4 + Turn 4~9/12 회귀 + v0.8.0 Phase 1~4 + tests/e2e/)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider
 
 # 빠른 단위/통합 테스트 전용 (E2E 제외)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider --ignore=tests/e2e
 
-# v0.8.0 확장(Phase 1~4: 5배 컨텐츠·리쉬 AI·Opt-in GLB 파이프라인·HUD 개편) 스위트
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/test_v080_phase1.py tests/test_v080_phase2.py tests/test_glb_pipeline.py tests/test_v080_phase4_hud.py
+# v0.8.0 확장(Phase 1~4) 및 Turn 12 감사 회귀 스위트
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/test_v080_phase1.py tests/test_v080_phase2.py tests/test_glb_pipeline.py tests/test_v080_phase4_hud.py tests/test_turn12_audit_regressions.py
 
 # 그래픽·물리 업그레이드(G1~G5 + Final F18 Tier 5) 단위 및 E2E 스위트
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/test_g1_physics_and_mesher.py tests/test_g2_kinetic_dynamics.py tests/test_g3_graphics_shaders.py tests/test_g4_entities_and_vfx.py tests/test_g5_camera_hud_smoke.py tests/test_gfx_phys_tier5_hardening.py
@@ -86,7 +86,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/e2e
 # 정적 컴파일, 격리 자가진단(--self-check) 및 무결성/보안/스텁 검사
 PYTHONDONTWRITEBYTECODE=1 python3 -m compileall -q src tests packaging tools
 VOXEL_FRONTIER_HOME=/tmp/vf-selfcheck PYTHONPATH=src python3 -m voxel_frontier --self-check
-# 기대 출력: self-check OK: i18n=1260 wavs=29 atlas=77133 bytes models=0 frozen=False (saves/ 미생성)
+# 기대 출력: self-check OK: i18n=1280 wavs=29 atlas=77133 bytes models=0 frozen=False (saves/ 미생성)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/e2e/test_content_integrity.py tests/e2e/test_contracts_and_security.py tests/e2e/test_presentation_stubs.py
 ```
 
@@ -99,7 +99,7 @@ python3 -m pip install build
 python3 -m build --outdir dist
 ```
 - `pyproject.toml`은 PEP 639 `license = "Apache-2.0"` 및 `[build-system].requires = ["setuptools>=77.0"]`를 사용합니다.
-- 생성된 `dist/voxel_frontier-<version>-py3-none-any.whl`에 `voxel_frontier/data/i18n/ko.json`이 포함됩니다(`pyproject.toml` `[tool.setuptools.package-data]`).
+- 생성된 `dist/voxel_frontier-<version>-py3-none-any.whl`에 `voxel_frontier/data/i18n/ko.json`과 `voxel_frontier/data/models/registry.json`이 함께 포함됩니다(`pyproject.toml` `[tool.setuptools.package-data]`: `"data/i18n/*.json"`, `"data/models/*.json"`).
 
 ### GitLab CI/CD 파이프라인 (`.gitlab-ci.yml`)
 1. `test_headless` (`test`): `requirements-dev.txt` 설치 → `python -m compileall -q src tests packaging` → `pytest -v --junitxml=report.xml` 및 JUnit 아티팩트 업로드.

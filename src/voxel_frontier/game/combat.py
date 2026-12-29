@@ -10,12 +10,12 @@ from typing import Any, Callable, Iterable
 
 from voxel_frontier.core.events import EventKind, GameEvent, make_event
 from voxel_frontier.core.math_utils import clamp, normalize_2d
-from voxel_frontier.core.types import Vec3
+from voxel_frontier.core.types import GameMode, PhysicsCue, Vec3
 from voxel_frontier.data.catalog import ENEMIES, ITEMS, SKILLS, tr
 from voxel_frontier.game import status as status_engine
 from voxel_frontier.game.entities import ProjectileEntity
 from voxel_frontier.game.lifestyle import apply_timed_buff
-from voxel_frontier.world.physics import collides_aabb, default_solid_query, move_and_collide_detailed
+from voxel_frontier.world.physics import collides_aabb, default_solid_query, move_and_collide_detailed, raycast_voxel
 
 
 COMBO_MULTS = (1.0, 1.15, 1.45)
@@ -386,9 +386,25 @@ def can_cast_skill(player: Any, skill_id: str) -> tuple[bool, str]:
     return True, ""
 
 
-def _safe_forward_dash(sim: Any, fx: float, fz: float, distance: float) -> tuple[float, float, float, float]:
-    """플레이어를 (fx, fz) 방향으로 최대 distance만큼 충돌 안전 이동시키고 (start_x, start_z, end_x, end_z)를 반환한다."""
+def _safe_forward_dash(
+    sim: Any,
+    fx: float,
+    fz: float,
+    distance: float,
+    *,
+    safe_zone_fn: Callable[[float, float], bool] | None = None,
+    events: list[GameEvent] | None = None,
+) -> tuple[float, float, float, float]:
+    """플레이어를 (fx, fz) 방향으로 최대 distance만큼 충돌·안전지대 경계 안전 이동시키고 (start_x, start_z, end_x, end_z)를 반환한다."""
     p = sim.player
+    # 탈것 탑승 중 대시 스킬 사용 시 1틱 좌표 탈동기를 방지하기 위해 안전 하차한다
+    riding_id = getattr(p, "riding_vehicle_id", None)
+    if riding_id is not None:
+        vehicles = getattr(sim, "vehicles", None)
+        veh = vehicles.get(riding_id) if isinstance(vehicles, dict) else None
+        p.riding_vehicle_id = None
+        if events is not None and veh is not None:
+            events.append(make_event(EventKind.VEHICLE_TOGGLE, kind=veh.kind, mounted=False))
     start_x, start_z = float(p.pos.x), float(p.pos.z)
     blocked = sim._blocked_structure_cells() if callable(getattr(sim, "_blocked_structure_cells", None)) else set()
     is_solid = default_solid_query(sim.world, blocked)
@@ -400,6 +416,7 @@ def _safe_forward_dash(sim: Any, fx: float, fz: float, distance: float) -> tuple
     saved_vy = _finite_or(p.vel.y, 0.0)
     dash_vel = Vec3(fx * speed, 0.0, fz * speed)
     for _ in range(steps):
+        prev_pos = p.pos.copy()
         res = move_and_collide_detailed(
             p.pos,
             dash_vel,
@@ -410,10 +427,86 @@ def _safe_forward_dash(sim: Any, fx: float, fz: float, distance: float) -> tuple
             was_on_ground=bool(p.on_ground),
             step_query=step_q,
         )
+        if callable(safe_zone_fn) and safe_zone_fn(float(p.pos.x), float(p.pos.z)):
+            p.pos.x = prev_pos.x
+            p.pos.y = prev_pos.y
+            p.pos.z = prev_pos.z
+            break
         if res.hit_x and res.hit_z:
             break
     p.vel.y = saved_vy
     return start_x, start_z, float(p.pos.x), float(p.pos.z)
+
+
+def _segment_enters_safe_zone_2d(
+    sim: Any,
+    x0: float,
+    z0: float,
+    x1: float,
+    z1: float,
+    in_safe_fn: Callable[[float, float], bool],
+) -> bool:
+    """선분 (x0, z0)->(x1, z1)이 안전지대 원과 교차하는지 검사한다."""
+    if not all(_is_finite_real(v) for v in (x0, z0, x1, z1)):
+        return False
+    fx0, fz0, fx1, fz1 = float(x0), float(z0), float(x1), float(z1)
+    plan = getattr(getattr(sim, "world", None), "settlement_plan", None)
+    if plan is None:
+        return in_safe_fn(fx0, fz0) or in_safe_fn(fx1, fz1)
+    dx, dz = fx1 - fx0, fz1 - fz0
+    seg_len2 = dx * dx + dz * dz
+    for rec in getattr(plan, "settlements", ()):
+        r = float(rec.safe_radius)
+        if seg_len2 <= 1e-12:
+            if math.hypot(fx0 - rec.center_x, fz0 - rec.center_z) <= r:
+                return True
+            continue
+        t = clamp(((rec.center_x - fx0) * dx + (rec.center_z - fz0) * dz) / seg_len2, 0.0, 1.0)
+        cx = fx0 + dx * t
+        cz = fz0 + dz * t
+        if math.hypot(cx - rec.center_x, cz - rec.center_z) <= r:
+            return True
+    return False
+
+
+def _has_hook_los(
+    sim: Any,
+    origin: Vec3,
+    target: Vec3,
+    blocked: set[tuple[int, int, int]],
+) -> bool:
+    """갈고리 발사점과 대상 사이 직선 시야선(고체 지형·구조물 차단 여부)을 검사한다."""
+    dx = target.x - origin.x
+    dy = target.y - origin.y
+    dz = target.z - origin.z
+    dist = math.hypot(dx, dy, dz)
+    if dist <= 1e-4:
+        return True
+    hit = raycast_voxel(
+        origin,
+        Vec3(dx / dist, dy / dist, dz / dist),
+        dist,
+        sim.world,
+        include_non_solid=False,
+        extra_targets=blocked,
+    )
+    return hit is None or hit.distance >= dist - 0.35
+
+
+def _has_solid_ground_below(
+    wx: float,
+    wy: float,
+    wz: float,
+    is_solid: Callable[[int, int, int], bool],
+) -> bool:
+    """착지 후보 좌표 아래(최대 2블록 이내)에 고체 지면이 존재하는지 확인한다."""
+    bx, bz = math.floor(wx), math.floor(wz)
+    base_y = math.floor(wy)
+    for dy in (0, -1, -2):
+        by = base_y + dy
+        if by >= 0 and is_solid(bx, by, bz):
+            return True
+    return False
 
 
 def _point_to_segment_dist_2d(
@@ -464,16 +557,21 @@ def execute_skill(
     skill_id: str,
     events: list[GameEvent],
     *,
-    damage_monster_fn: Callable[..., None] | None = None,
+    damage_monster_fn: Callable[..., float | None] | None = None,
     safe_zone_fn: Callable[[Any, float, float], bool] | None = None,
     safe_toast_fn: Callable[[Any, list[GameEvent]], None] | None = None,
     equip_bonuses_fn: Callable[[Any], dict[str, Any]] | None = None,
 ) -> bool:
     """15종 액티브 스킬(근접 5·원거리 5·마법/생존 5)의 런타임 실행 엔진."""
+    mode = getattr(sim, "mode", GameMode.PLAYING)
+    if mode != GameMode.PLAYING:
+        return False
     sdef = SKILLS.get(skill_id)
     if sdef is None:
         return False
     p = sim.player
+    if not _is_finite_real(getattr(p, "hp", 0.0)) or float(p.hp) <= 0.0:
+        return False
     if not _is_finite_vec3(p.pos):
         return False
     ok_cast, reason = can_cast_skill(p, skill_id)
@@ -488,12 +586,37 @@ def execute_skill(
         sim_safe = getattr(sim, "is_in_safe_zone", None)
         return bool(sim_safe(x, z)) if callable(sim_safe) else False
 
-    if sdef.is_offensive and _in_safe(p.pos.x, p.pos.z):
+    def _emit_safe_block() -> None:
         if callable(safe_toast_fn):
             safe_toast_fn(sim, events)
         else:
             events.append(make_event(EventKind.TOAST, text=tr("toast.safe_zone_no_combat")))
+
+    if sdef.is_offensive and _in_safe(p.pos.x, p.pos.z):
+        _emit_safe_block()
         return False
+
+    fx, fz = normalize_2d(_finite_or(p.facing_x, 0.0), _finite_or(p.facing_z, 1.0))
+    if fx == 0.0 and fz == 0.0:
+        fx, fz = 0.0, 1.0
+
+    # 투사형 장판/낙하 스킬의 착탄 지점이 안전지대 내부이면 스태미나·쿨타임 소모 전 차단한다
+    aoe_center: tuple[float, float] | None = None
+    if skill_id in ("venom_rain", "meteor_strike"):
+        lead = 4.0 if skill_id == "venom_rain" else 4.5
+        cx, cz = float(p.pos.x) + fx * lead, float(p.pos.z) + fz * lead
+        best_d = 10.0
+        for mob in sim.monsters:
+            if not _is_finite_vec3(mob.pos) or _in_safe(mob.pos.x, mob.pos.z):
+                continue
+            d = math.hypot(mob.pos.x - p.pos.x, mob.pos.z - p.pos.z)
+            if d <= best_d:
+                best_d = d
+                cx, cz = float(mob.pos.x), float(mob.pos.z)
+        if _in_safe(cx, cz):
+            _emit_safe_block()
+            return False
+        aoe_center = (cx, cz)
 
     cd_mult, stam_mult = offhand_skill_modifiers(getattr(sim, "inventory", None))
     req_stam = sdef.stamina_cost * stam_mult
@@ -550,9 +673,6 @@ def execute_skill(
     weapon_atk = sim.effective_weapon()[0]
     atk_buff = p.buff_attack_mult if p.buff_attack_timer > 0.0 else 1.0
     lifesteal = _effective_lifesteal_ratio(sim, equip_bonuses_fn)
-    fx, fz = normalize_2d(_finite_or(p.facing_x, 0.0), _finite_or(p.facing_z, 1.0))
-    if fx == 0.0 and fz == 0.0:
-        fx, fz = 0.0, 1.0
 
     def _apply_hit(
         mob: Any,
@@ -563,10 +683,12 @@ def execute_skill(
         *,
         is_crit: bool = True,
         extra_lift: float = 0.0,
-    ) -> int:
+    ) -> float:
+        if not _is_finite_vec3(mob.pos) or _in_safe(mob.pos.x, mob.pos.z) or _in_safe(src_x, src_z):
+            return 0.0
         edef = ENEMIES.get(mob.enemy_id)
         if edef is None:
-            return 0
+            return 0.0
         mark_mult = _hunters_mark_mult_for(sim, mob)
         crit_mul = 1.0
         if _finite_or(getattr(sim, "_guaranteed_crit_timer", 0.0), 0.0) > 0.0:
@@ -587,7 +709,7 @@ def execute_skill(
             crit_mult=crit_mul,
         )
         if callable(damage_monster_fn):
-            damage_monster_fn(
+            raw_applied = damage_monster_fn(
                 sim,
                 mob,
                 dmg,
@@ -601,17 +723,18 @@ def execute_skill(
                 aggro_on_hit=True,
             )
         else:
-            sim._damage_monster(mob, dmg, knock, src_x, src_z, 0.055, is_crit, events)
-        if lifesteal > 0.0:
-            heal = compute_lifesteal_heal(dmg, lifesteal, target=p)
+            raw_applied = sim._damage_monster(mob, dmg, knock, src_x, src_z, 0.055, is_crit, events)
+        applied = float(raw_applied) if _is_finite_real(raw_applied) else 0.0
+        if applied > 0.0 and lifesteal > 0.0:
+            heal = compute_lifesteal_heal(applied, lifesteal, target=p)
             if heal > 0.0:
                 p.hp = min(sim.effective_max_hp(), _finite_or(p.hp, 0.0) + heal)
-        return dmg
+        return applied
 
     # --- 근접 스킬 ---
     if skill_id in ("whirlwind", "ground_slam"):
         for mob in list(sim.monsters):
-            if not _is_finite_vec3(mob.pos):
+            if not _is_finite_vec3(mob.pos) or _in_safe(mob.pos.x, mob.pos.z):
                 continue
             dist = math.hypot(mob.pos.x - p.pos.x, mob.pos.z - p.pos.z)
             if dist <= sdef.radius and abs(mob.pos.y - p.pos.y) <= 2.6:
@@ -627,14 +750,14 @@ def execute_skill(
 
     if skill_id == "piercing_lunge":
         p.dash_inv_timer = max(_finite_or(p.dash_inv_timer, 0.0), 0.20)
-        sx, sz, ex, ez = _safe_forward_dash(sim, fx, fz, sdef.radius)
+        sx, sz, ex, ez = _safe_forward_dash(sim, fx, fz, sdef.radius, safe_zone_fn=_in_safe, events=events)
         py = float(p.pos.y)
         for mob in list(sim.monsters):
-            if not _is_finite_vec3(mob.pos) or abs(float(mob.pos.y) - py) > 2.4:
+            if not _is_finite_vec3(mob.pos) or _in_safe(mob.pos.x, mob.pos.z) or abs(float(mob.pos.y) - py) > 2.4:
                 continue
             if _point_to_segment_dist_2d(float(mob.pos.x), float(mob.pos.z), sx, sz, ex, ez) <= 1.6:
-                _apply_hit(mob, sdef.damage_mult, sdef.knockback, sx, sz, is_crit=True)
-                if mob in sim.monsters:
+                applied = _apply_hit(mob, sdef.damage_mult, sdef.knockback, sx, sz, is_crit=True)
+                if applied > 0.0 and mob in sim.monsters:
                     status_engine.apply_status(
                         mob,
                         "bleed",
@@ -649,11 +772,11 @@ def execute_skill(
     if skill_id == "shield_bash":
         px, py, pz = float(p.pos.x), float(p.pos.y), float(p.pos.z)
         for mob in list(sim.monsters):
-            if not _is_finite_vec3(mob.pos) or abs(float(mob.pos.y) - py) > 2.4:
+            if not _is_finite_vec3(mob.pos) or _in_safe(mob.pos.x, mob.pos.z) or abs(float(mob.pos.y) - py) > 2.4:
                 continue
             if in_melee_arc(px, pz, fx, fz, float(mob.pos.x), float(mob.pos.z), sdef.radius, 120.0):
-                _apply_hit(mob, sdef.damage_mult, sdef.knockback, px, pz, is_crit=True)
-                if mob in sim.monsters:
+                applied = _apply_hit(mob, sdef.damage_mult, sdef.knockback, px, pz, is_crit=True)
+                if applied > 0.0 and mob in sim.monsters:
                     boss_flag = _is_mob_boss(mob)
                     status_engine.apply_status(
                         mob, "stun", sdef.status_duration or 1.2,
@@ -667,6 +790,14 @@ def execute_skill(
 
     # --- 원거리 스킬 ---
     if skill_id == "arrow_volley":
+        volley_crit = False
+        crit_mul = 1.0
+        if _finite_or(getattr(sim, "_guaranteed_crit_timer", 0.0), 0.0) > 0.0:
+            sim._guaranteed_crit_timer = 0.0
+            bonuses = equip_bonuses_fn(sim) if callable(equip_bonuses_fn) else {}
+            cm_bonus = _finite_or(bonuses.get("crit_mult", 0.0), 0.0) if isinstance(bonuses, dict) else 0.0
+            crit_mul = BASE_CRIT_MULT + max(0.0, cm_bonus)
+            volley_crit = True
         raw_dmg = (
             float(p.base_attack + weapon_atk)
             * sdef.damage_mult
@@ -686,7 +817,7 @@ def execute_skill(
                     owner="player",
                     pos=spawn_pos,
                     vel=Vec3(dfx * spd, 0.85, dfz * spd),
-                    damage=max(1, round(raw_dmg)),
+                    damage=max(1, round(raw_dmg * crit_mul)),
                     ttl=sdef.radius / spd,
                     splash_radius=0.0,
                     color_hex="#FDE047",
@@ -696,41 +827,55 @@ def execute_skill(
                     gravity=4.2,
                     drag=0.0,
                     kind="arrow",
+                    piercing=True,
+                    hit_ids=set(),
+                    is_crit=volley_crit,
                 )
             )
         return True
 
     if skill_id == "venom_rain":
-        cx, cz = float(p.pos.x) + fx * 4.0, float(p.pos.z) + fz * 4.0
-        best_d = 10.0
-        for mob in sim.monsters:
-            if not _is_finite_vec3(mob.pos) or _in_safe(mob.pos.x, mob.pos.z):
-                continue
-            d = math.hypot(mob.pos.x - p.pos.x, mob.pos.z - p.pos.z)
-            if d <= best_d:
-                best_d = d
-                cx, cz = float(mob.pos.x), float(mob.pos.z)
+        cx, cz = aoe_center if aoe_center is not None else (float(p.pos.x) + fx * 4.0, float(p.pos.z) + fz * 4.0)
         py = float(p.pos.y)
         for mob in list(sim.monsters):
-            if not _is_finite_vec3(mob.pos) or abs(float(mob.pos.y) - py) > 3.0:
+            if not _is_finite_vec3(mob.pos) or _in_safe(mob.pos.x, mob.pos.z) or abs(float(mob.pos.y) - py) > 3.0:
                 continue
             if math.hypot(float(mob.pos.x) - cx, float(mob.pos.z) - cz) <= sdef.radius:
-                _apply_hit(mob, sdef.damage_mult, sdef.knockback, cx, cz, is_crit=False)
-                if mob in sim.monsters:
+                applied = _apply_hit(mob, sdef.damage_mult, sdef.knockback, cx, cz, is_crit=False)
+                if applied > 0.0 and mob in sim.monsters:
                     status_engine.apply_status(
                         mob,
                         "poison",
                         sdef.status_duration or 4.0,
-                        power=5.0,
+                        power=status_engine.DEFAULT_STATUS_POWER[status_engine.STATUS_POISON],
                         is_boss=_is_mob_boss(mob),
                         max_hp=float(mob.max_hp),
                         source=skill_id,
                     )
+        zones = getattr(sim, "_hazard_zones", None)
+        if isinstance(zones, list):
+            zones.append(
+                {
+                    "kind": "venom_rain",
+                    "x": cx,
+                    "y": py,
+                    "z": cz,
+                    "radius": float(sdef.radius),
+                    "remaining": float(sdef.status_duration or 4.0),
+                    "tick_accum": 0.0,
+                    "tick_interval": 0.5,
+                    "damage_mult": 0.25,
+                    "weapon_atk": int(weapon_atk),
+                    "atk_buff": float(atk_buff),
+                    "lifesteal": float(lifesteal),
+                    "source": skill_id,
+                }
+            )
         return True
 
     if skill_id == "shadow_step":
         p.dash_inv_timer = max(_finite_or(p.dash_inv_timer, 0.0), 0.35)
-        _safe_forward_dash(sim, fx, fz, sdef.radius)
+        _safe_forward_dash(sim, fx, fz, sdef.radius, safe_zone_fn=_in_safe, events=events)
         if hasattr(sim, "_guaranteed_crit_timer"):
             sim._guaranteed_crit_timer = max(_finite_or(sim._guaranteed_crit_timer, 0.0), sdef.buff_duration or 4.0)
         events.append(make_event(EventKind.DASH, pos=p.pos.to_list(), dir=[fx, fz]))
@@ -738,13 +883,21 @@ def execute_skill(
 
     if skill_id == "grappling_hook":
         px, py, pz = float(p.pos.x), float(p.pos.y), float(p.pos.z)
+        blocked = sim._blocked_structure_cells() if callable(getattr(sim, "_blocked_structure_cells", None)) else set()
+        is_solid = default_solid_query(sim.world, blocked)
+        eye_origin = Vec3(px, py + 1.2, pz)
         target_mob = None
         best_score = math.inf
         for mob in sim.monsters:
             if not _is_finite_vec3(mob.pos) or abs(float(mob.pos.y) - py) > 4.0 or _in_safe(mob.pos.x, mob.pos.z):
                 continue
+            if _segment_enters_safe_zone_2d(sim, px, pz, float(mob.pos.x), float(mob.pos.z), _in_safe):
+                continue
             d = math.hypot(float(mob.pos.x) - px, float(mob.pos.z) - pz)
             if d > sdef.radius:
+                continue
+            mob_eye = Vec3(float(mob.pos.x), float(mob.pos.y) + 0.9, float(mob.pos.z))
+            if not _has_hook_los(sim, eye_origin, mob_eye, blocked):
                 continue
             in_cone = in_melee_arc(px, pz, fx, fz, float(mob.pos.x), float(mob.pos.z), sdef.radius, 110.0)
             score = d - (3.0 if in_cone else 0.0)
@@ -752,8 +905,8 @@ def execute_skill(
                 best_score = score
                 target_mob = mob
         if target_mob is not None:
-            _apply_hit(target_mob, sdef.damage_mult, 0.0, px, pz, is_crit=True)
-            if target_mob in sim.monsters:
+            applied = _apply_hit(target_mob, sdef.damage_mult, 0.0, px, pz, is_crit=True)
+            if applied > 0.0 and target_mob in sim.monsters:
                 boss_flag = _is_mob_boss(target_mob)
                 status_engine.apply_status(
                     target_mob,
@@ -763,24 +916,34 @@ def execute_skill(
                     max_hp=float(target_mob.max_hp),
                     source=skill_id,
                 )
-                # 끌어당기기 (비보스는 전방 1.8m, 보스는 절반 거리; 벽·안전지대 충돌 검사)
+                # 끌어당기기: 단계적 스웹트 충돌·안전지대·지면(공허 방지) 검사
                 dx_m, dz_m = float(target_mob.pos.x) - px, float(target_mob.pos.z) - pz
                 dist_m = math.hypot(dx_m, dz_m)
                 if dist_m > 2.0:
                     pull_dist = (dist_m - 1.8) * (0.4 if boss_flag else 1.0)
                     ux, uz = dx_m / dist_m, dz_m / dist_m
-                    cand_x = float(target_mob.pos.x) - ux * pull_dist
-                    cand_z = float(target_mob.pos.z) - uz * pull_dist
-                    if not _in_safe(cand_x, cand_z):
-                        blocked = sim._blocked_structure_cells() if callable(getattr(sim, "_blocked_structure_cells", None)) else set()
-                        is_solid = default_solid_query(sim.world, blocked)
-                        edef_t = ENEMIES.get(target_mob.enemy_id)
-                        hw = min(0.95, max(0.36, edef_t.size[0] * 0.36)) if (edef_t and boss_flag) else 0.36
-                        hh = float(edef_t.size[1]) if edef_t else 1.2
-                        cand_pos = Vec3(cand_x, float(target_mob.pos.y) + 0.1, cand_z)
-                        if not collides_aabb(cand_pos, hw, hh, is_solid):
-                            target_mob.pos.x = cand_x
-                            target_mob.pos.z = cand_z
+                    edef_t = ENEMIES.get(target_mob.enemy_id)
+                    hw = min(0.95, max(0.36, edef_t.size[0] * 0.36)) if (edef_t and boss_flag) else 0.36
+                    hh = float(edef_t.size[1]) if edef_t else 1.2
+                    mob_y = float(target_mob.pos.y)
+                    steps = max(1, int(math.ceil(pull_dist / 0.35)))
+                    best_x = float(target_mob.pos.x)
+                    best_z = float(target_mob.pos.z)
+                    start_mx, start_mz = best_x, best_z
+                    for step_i in range(1, steps + 1):
+                        frac = step_i / float(steps)
+                        cand_x = start_mx - ux * pull_dist * frac
+                        cand_z = start_mz - uz * pull_dist * frac
+                        if _in_safe(cand_x, cand_z) or _segment_enters_safe_zone_2d(sim, best_x, best_z, cand_x, cand_z, _in_safe):
+                            break
+                        cand_pos = Vec3(cand_x, mob_y + 0.1, cand_z)
+                        if collides_aabb(cand_pos, hw, hh, is_solid):
+                            break
+                        if not _has_solid_ground_below(cand_x, mob_y, cand_z, is_solid):
+                            break
+                        best_x, best_z = cand_x, cand_z
+                    target_mob.pos.x = best_x
+                    target_mob.pos.z = best_z
         return True
 
     if skill_id == "hunters_mark":
@@ -797,7 +960,7 @@ def execute_skill(
             if best_key is None or key < best_key:
                 best_key = key
                 target_mob = mob
-        if target_mob is not None:
+        if target_mob is not None and not _in_safe(target_mob.pos.x, target_mob.pos.z):
             dur = sdef.status_duration or 8.0
             status_engine.apply_status(
                 target_mob,
@@ -818,11 +981,11 @@ def execute_skill(
     if skill_id == "frost_nova":
         px, py, pz = float(p.pos.x), float(p.pos.y), float(p.pos.z)
         for mob in list(sim.monsters):
-            if not _is_finite_vec3(mob.pos) or abs(float(mob.pos.y) - py) > 2.8:
+            if not _is_finite_vec3(mob.pos) or _in_safe(mob.pos.x, mob.pos.z) or abs(float(mob.pos.y) - py) > 2.8:
                 continue
             if math.hypot(float(mob.pos.x) - px, float(mob.pos.z) - pz) <= sdef.radius:
-                _apply_hit(mob, sdef.damage_mult, sdef.knockback, px, pz, is_crit=True)
-                if mob in sim.monsters:
+                applied = _apply_hit(mob, sdef.damage_mult, sdef.knockback, px, pz, is_crit=True)
+                if applied > 0.0 and mob in sim.monsters:
                     boss_flag = _is_mob_boss(mob)
                     status_engine.apply_status(
                         mob, "chill", 4.0, is_boss=boss_flag, max_hp=float(mob.max_hp), source=skill_id,
@@ -861,31 +1024,66 @@ def execute_skill(
         return True
 
     if skill_id == "meteor_strike":
-        cx, cz = float(p.pos.x) + fx * 4.5, float(p.pos.z) + fz * 4.5
-        best_d = 10.0
-        for mob in sim.monsters:
-            if not _is_finite_vec3(mob.pos) or _in_safe(mob.pos.x, mob.pos.z):
-                continue
-            d = math.hypot(mob.pos.x - p.pos.x, mob.pos.z - p.pos.z)
-            if d <= best_d:
-                best_d = d
-                cx, cz = float(mob.pos.x), float(mob.pos.z)
+        cx, cz = aoe_center if aoe_center is not None else (float(p.pos.x) + fx * 4.5, float(p.pos.z) + fz * 4.5)
         py = float(p.pos.y)
-        for mob in list(sim.monsters):
-            if not _is_finite_vec3(mob.pos) or abs(float(mob.pos.y) - py) > 3.5:
-                continue
-            if math.hypot(float(mob.pos.x) - cx, float(mob.pos.z) - cz) <= sdef.radius:
-                _apply_hit(mob, sdef.damage_mult, sdef.knockback, cx, cz, is_crit=True, extra_lift=1.5)
-                if mob in sim.monsters:
-                    status_engine.apply_status(
-                        mob,
-                        "burn",
-                        sdef.status_duration or 5.0,
-                        power=6.0,
-                        is_boss=_is_mob_boss(mob),
-                        max_hp=float(mob.max_hp),
-                        source=skill_id,
-                    )
+        meteor_crit = False
+        meteor_crit_mul = 1.0
+        if _finite_or(getattr(sim, "_guaranteed_crit_timer", 0.0), 0.0) > 0.0:
+            sim._guaranteed_crit_timer = 0.0
+            bonuses = equip_bonuses_fn(sim) if callable(equip_bonuses_fn) else {}
+            cm_bonus = _finite_or(bonuses.get("crit_mult", 0.0), 0.0) if isinstance(bonuses, dict) else 0.0
+            meteor_crit_mul = BASE_CRIT_MULT + max(0.0, cm_bonus)
+            meteor_crit = True
+        emit_fn = getattr(sim, "emit_physics_cue", None)
+        if callable(emit_fn):
+            emit_fn(
+                PhysicsCue(
+                    kind="telegraph",
+                    pos=Vec3(cx, py + 0.1, cz),
+                    normal=Vec3(0.0, 1.0, 0.0),
+                    intensity=1.0,
+                    material="fire",
+                    color_hex="#EA580C",
+                    radius=float(sdef.radius),
+                )
+            )
+        zones = getattr(sim, "_hazard_zones", None)
+        if isinstance(zones, list):
+            zones.append(
+                {
+                    "kind": "meteor_strike",
+                    "x": cx,
+                    "y": py,
+                    "z": cz,
+                    "radius": float(sdef.radius),
+                    "remaining": 0.6,
+                    "damage_mult": float(sdef.damage_mult),
+                    "knockback": float(sdef.knockback),
+                    "status_duration": float(sdef.status_duration or 5.0),
+                    "weapon_atk": int(weapon_atk),
+                    "atk_buff": float(atk_buff),
+                    "lifesteal": float(lifesteal),
+                    "is_crit": meteor_crit,
+                    "crit_mul": float(meteor_crit_mul),
+                    "source": skill_id,
+                }
+            )
+        else:
+            for mob in list(sim.monsters):
+                if not _is_finite_vec3(mob.pos) or _in_safe(mob.pos.x, mob.pos.z) or abs(float(mob.pos.y) - py) > 3.5:
+                    continue
+                if math.hypot(float(mob.pos.x) - cx, float(mob.pos.z) - cz) <= sdef.radius:
+                    applied = _apply_hit(mob, sdef.damage_mult, sdef.knockback, cx, cz, is_crit=True, extra_lift=1.5)
+                    if applied > 0.0 and mob in sim.monsters:
+                        status_engine.apply_status(
+                            mob,
+                            "burn",
+                            sdef.status_duration or 5.0,
+                            power=6.0,
+                            is_boss=_is_mob_boss(mob),
+                            max_hp=float(mob.max_hp),
+                            source=skill_id,
+                        )
         return True
 
     return True

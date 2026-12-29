@@ -27,7 +27,7 @@ voxel-frontier = "voxel_frontier.app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-voxel_frontier = ["data/i18n/*.json"]
+voxel_frontier = ["data/i18n/*.json", "data/models/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -46,6 +46,10 @@ from PIL import Image
 VALID_ROLES: tuple[str, ...] = ("player", "monster", "npc")
 ID_PATTERN = re.compile(r"\A[a-z0-9_]{1,48}\Z")
 MAX_INPUT_BYTES: int = 512 * 1024 * 1024  # 512 MB cap
+MAX_BUFFERLESS_ACCESSOR_BYTES: int = 64 * 1024 * 1024  # 64 MB cap for bufferView-less accessors
+MAX_BUFFERLESS_ACCESSOR_COUNT: int = 4_000_000
+MAX_NODE_DEPTH: int = 256
+MIN_MESH_HEIGHT: float = 1e-4
 MAX_OUTPUT_TRIS: int = 4000
 DEFAULT_TARGET_TRIS: int = 1800
 DEFAULT_TEX_SIZE: int = 128
@@ -367,15 +371,57 @@ def _mat4_normal_mat3(m: Mat4) -> list[float]:
     ]
 
 
+def _is_strict_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def _require_strict_int(val: Any, label: str) -> int:
+    if not _is_strict_int(val):
+        raise ValueError(f"{label} must be an integer, got {val!r}")
+    return val
+
+
+def _validate_finite_seq(seq: Any, expected_len: int, label: str) -> list[float]:
+    if not isinstance(seq, (list, tuple)) or len(seq) != expected_len:
+        raise ValueError(f"{label} must be a sequence of {expected_len} numbers")
+    out: list[float] = []
+    for v in seq:
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError(f"{label} contains non-numeric value {v!r}")
+        try:
+            fv = float(v)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"{label} contains invalid float {v!r}") from exc
+        if not math.isfinite(fv):
+            raise ValueError(f"{label} contains non-finite float {v!r}")
+        out.append(fv)
+    return out
+
+
+def _validate_finite_floats(arr: array.array, label: str) -> None:
+    """Raise ValueError if any element in a float array is NaN or Inf."""
+    if len(arr) > 0 and not all(map(math.isfinite, arr)):
+        raise ValueError(f"Non-finite float (NaN/Inf) found in {label}")
+
+
+def _validate_indices_bounds(indices: array.array, v_count: int, label: str = "indices") -> None:
+    """Raise ValueError if any triangle/primitive index is outside [0, v_count)."""
+    if len(indices) == 0:
+        return
+    if v_count <= 0:
+        raise ValueError(f"{label} references vertices but vertex count is {v_count}")
+    max_idx = max(indices)
+    if max_idx >= v_count:
+        raise ValueError(f"{label} index {max_idx} out of bounds for vertex count {v_count}")
+
+
 def _node_local_matrix(node: dict[str, Any]) -> Mat4:
     if "matrix" in node:
-        raw_m = node["matrix"]
-        if len(raw_m) != 16:
-            raise ValueError("Node matrix must have 16 floats")
-        return _mat4_from_col_major([float(v) for v in raw_m])
-    t = node.get("translation", (0.0, 0.0, 0.0))
-    r = node.get("rotation", (0.0, 0.0, 0.0, 1.0))
-    s = node.get("scale", (1.0, 1.0, 1.0))
+        raw_m = _validate_finite_seq(node["matrix"], 16, "node.matrix")
+        return _mat4_from_col_major(raw_m)
+    t = _validate_finite_seq(node.get("translation", (0.0, 0.0, 0.0)), 3, "node.translation")
+    r = _validate_finite_seq(node.get("rotation", (0.0, 0.0, 0.0, 1.0)), 4, "node.rotation")
+    s = _validate_finite_seq(node.get("scale", (1.0, 1.0, 1.0)), 3, "node.scale")
     return _mat4_from_trs(t, r, s)
 
 
@@ -410,8 +456,8 @@ def _resolve_buffers(gltf: dict[str, Any], bin_chunk: bytes) -> list[bytes]:
         if not isinstance(bspec, dict):
             raise ValueError(f"buffer[{idx}] must be an object")
         byte_length = bspec.get("byteLength")
-        if not isinstance(byte_length, int) or byte_length < 0:
-            raise ValueError(f"buffer[{idx}] has invalid byteLength")
+        if not _is_strict_int(byte_length) or byte_length < 0:
+            raise ValueError(f"buffer[{idx}] has invalid byteLength {byte_length!r}")
         uri = bspec.get("uri")
         if uri is None:
             if idx != 0:
@@ -430,7 +476,7 @@ def _resolve_buffers(gltf: dict[str, Any], bin_chunk: bytes) -> list[bytes]:
 
 
 def _validate_gltf_ranges(gltf: dict[str, Any], buffers: list[bytes]) -> None:
-    """Validate every bufferView and accessor byte range against BIN/buffer lengths."""
+    """Validate every bufferView, accessor, and image bufferView reference."""
     bvs = gltf.get("bufferViews", [])
     if not isinstance(bvs, list):
         raise ValueError("glTF 'bufferViews' must be a list")
@@ -439,27 +485,28 @@ def _validate_gltf_ranges(gltf: dict[str, Any], buffers: list[bytes]) -> None:
         if not isinstance(bv, dict):
             raise ValueError(f"bufferView[{idx}] must be an object")
         b_idx = bv.get("buffer")
-        if not isinstance(b_idx, int) or b_idx < 0 or b_idx >= len(buffers):
-            raise ValueError(f"bufferView[{idx}] references invalid buffer {b_idx}")
+        if not _is_strict_int(b_idx) or b_idx < 0 or b_idx >= len(buffers):
+            raise ValueError(f"bufferView[{idx}] references invalid buffer {b_idx!r}")
         b_off = bv.get("byteOffset", 0)
         b_len = bv.get("byteLength")
-        if not isinstance(b_off, int) or b_off < 0:
-            raise ValueError(f"bufferView[{idx}] invalid byteOffset {b_off}")
-        if not isinstance(b_len, int) or b_len < 0:
-            raise ValueError(f"bufferView[{idx}] invalid byteLength {b_len}")
+        if not _is_strict_int(b_off) or b_off < 0:
+            raise ValueError(f"bufferView[{idx}] invalid byteOffset {b_off!r}")
+        if not _is_strict_int(b_len) or b_len < 0:
+            raise ValueError(f"bufferView[{idx}] invalid byteLength {b_len!r}")
         if b_off + b_len > len(buffers[b_idx]):
             raise ValueError(
                 f"bufferView[{idx}] range [{b_off}, {b_off + b_len}) exceeds buffer[{b_idx}] ({len(buffers[b_idx])})"
             )
         stride = bv.get("byteStride")
         if stride is not None:
-            if not isinstance(stride, int) or stride < 4 or stride > 252 or stride % 4 != 0:
-                raise ValueError(f"bufferView[{idx}] invalid byteStride {stride}")
+            if not _is_strict_int(stride) or stride < 4 or stride > 252 or stride % 4 != 0:
+                raise ValueError(f"bufferView[{idx}] invalid byteStride {stride!r}")
 
     accs = gltf.get("accessors", [])
     if not isinstance(accs, list):
         raise ValueError("glTF 'accessors' must be a list")
 
+    total_bufferless_bytes = 0
     for idx, acc in enumerate(accs):
         if not isinstance(acc, dict):
             raise ValueError(f"accessor[{idx}] must be an object")
@@ -467,23 +514,40 @@ def _validate_gltf_ranges(gltf: dict[str, Any], buffers: list[bytes]) -> None:
         atype = acc.get("type")
         count = acc.get("count")
         a_off = acc.get("byteOffset", 0)
-        if ctype not in _COMP_INFO:
-            raise ValueError(f"accessor[{idx}] unsupported componentType {ctype}")
-        if atype not in _TYPE_COUNTS:
-            raise ValueError(f"accessor[{idx}] unsupported type {atype}")
-        if not isinstance(count, int) or count < 0:
-            raise ValueError(f"accessor[{idx}] invalid count {count}")
-        if not isinstance(a_off, int) or a_off < 0:
-            raise ValueError(f"accessor[{idx}] invalid byteOffset {a_off}")
+        if not _is_strict_int(ctype) or ctype not in _COMP_INFO:
+            raise ValueError(f"accessor[{idx}] unsupported componentType {ctype!r}")
+        if not isinstance(atype, str) or atype not in _TYPE_COUNTS:
+            raise ValueError(f"accessor[{idx}] unsupported type {atype!r}")
+        if not _is_strict_int(count) or count < 0:
+            raise ValueError(f"accessor[{idx}] invalid count {count!r}")
+        if not _is_strict_int(a_off) or a_off < 0:
+            raise ValueError(f"accessor[{idx}] invalid byteOffset {a_off!r}")
+
+        _, comp_size, _ = _COMP_INFO[ctype]
+        num_comps = _TYPE_COUNTS[atype]
+        elem_bytes = comp_size * num_comps
 
         bv_idx = acc.get("bufferView")
-        if bv_idx is not None:
-            if not isinstance(bv_idx, int) or bv_idx < 0 or bv_idx >= len(bvs):
-                raise ValueError(f"accessor[{idx}] invalid bufferView {bv_idx}")
+        if bv_idx is None:
+            alloc_bytes = count * elem_bytes
+            decoded_bytes = count * num_comps * 4
+            if (
+                count > MAX_BUFFERLESS_ACCESSOR_COUNT
+                or alloc_bytes > MAX_BUFFERLESS_ACCESSOR_BYTES
+                or decoded_bytes > MAX_BUFFERLESS_ACCESSOR_BYTES
+            ):
+                raise ValueError(
+                    f"accessor[{idx}] bufferless allocation exceeds cap (count={count}, bytes={alloc_bytes})"
+                )
+            total_bufferless_bytes += max(alloc_bytes, decoded_bytes)
+            if total_bufferless_bytes > MAX_BUFFERLESS_ACCESSOR_BYTES:
+                raise ValueError(
+                    f"Cumulative bufferless accessor allocation exceeds {MAX_BUFFERLESS_ACCESSOR_BYTES} bytes"
+                )
+        else:
+            if not _is_strict_int(bv_idx) or bv_idx < 0 or bv_idx >= len(bvs):
+                raise ValueError(f"accessor[{idx}] invalid bufferView {bv_idx!r}")
             bv = bvs[bv_idx]
-            _, comp_size, _ = _COMP_INFO[ctype]
-            num_comps = _TYPE_COUNTS[atype]
-            elem_bytes = comp_size * num_comps
             stride = bv.get("byteStride") or elem_bytes
             if stride < elem_bytes:
                 raise ValueError(
@@ -495,6 +559,17 @@ def _validate_gltf_ranges(gltf: dict[str, Any], buffers: list[bytes]) -> None:
                     raise ValueError(
                         f"accessor[{idx}] end offset ({end_off}) exceeds bufferView[{bv_idx}] byteLength ({bv['byteLength']})"
                     )
+
+    images = gltf.get("images", [])
+    if not isinstance(images, list):
+        raise ValueError("glTF 'images' must be a list")
+    for idx, img_spec in enumerate(images):
+        if not isinstance(img_spec, dict):
+            raise ValueError(f"image[{idx}] must be an object")
+        if "bufferView" in img_spec and img_spec["bufferView"] is not None:
+            img_bv = img_spec["bufferView"]
+            if not _is_strict_int(img_bv) or img_bv < 0 or img_bv >= len(bvs):
+                raise ValueError(f"image[{idx}] invalid bufferView {img_bv!r}")
 
 
 def parse_glb(
@@ -623,23 +698,46 @@ def _read_accessor_floats(
     gltf: dict[str, Any], buffers: list[bytes], acc_idx: int
 ) -> tuple[array.array, int]:
     """Read an accessor into a flat ``array('f')`` and return ``(values, num_components)``."""
-    acc = gltf["accessors"][acc_idx]
-    ctype = acc["componentType"]
-    num_comps = _TYPE_COUNTS[acc["type"]]
-    count = acc["count"]
+    accs = gltf.get("accessors", [])
+    if not _is_strict_int(acc_idx) or acc_idx < 0 or acc_idx >= len(accs):
+        raise ValueError(f"Invalid accessor index {acc_idx!r}")
+    acc = accs[acc_idx]
+    ctype = acc.get("componentType")
+    if not _is_strict_int(ctype) or ctype not in _COMP_INFO:
+        raise ValueError(f"accessor[{acc_idx}] unsupported componentType {ctype!r}")
+    atype = acc.get("type")
+    if not isinstance(atype, str) or atype not in _TYPE_COUNTS:
+        raise ValueError(f"accessor[{acc_idx}] unsupported type {atype!r}")
+    num_comps = _TYPE_COUNTS[atype]
+    count = _require_strict_int(acc.get("count"), f"accessor[{acc_idx}].count")
+    if count < 0:
+        raise ValueError(f"accessor[{acc_idx}] negative count {count}")
     normalized = bool(acc.get("normalized", False))
 
     if count == 0:
         return array.array("f"), num_comps
 
-    bv_idx = acc.get("bufferView")
-    if bv_idx is None:
-        return array.array("f", [0.0]) * (count * num_comps), num_comps
-
-    bv = gltf["bufferViews"][bv_idx]
-    buf = buffers[bv["buffer"]]
     code, comp_size, norm_div = _COMP_INFO[ctype]
     elem_bytes = comp_size * num_comps
+    bv_idx = acc.get("bufferView")
+    if bv_idx is None:
+        alloc_bytes = count * elem_bytes
+        decoded_bytes = count * num_comps * 4
+        if (
+            count > MAX_BUFFERLESS_ACCESSOR_COUNT
+            or alloc_bytes > MAX_BUFFERLESS_ACCESSOR_BYTES
+            or decoded_bytes > MAX_BUFFERLESS_ACCESSOR_BYTES
+        ):
+            raise ValueError(
+                f"accessor[{acc_idx}] bufferless allocation exceeds cap (count={count}, bytes={alloc_bytes})"
+            )
+        return array.array("f", [0.0]) * (count * num_comps), num_comps
+
+    bvs = gltf.get("bufferViews", [])
+    if not _is_strict_int(bv_idx) or bv_idx < 0 or bv_idx >= len(bvs):
+        raise ValueError(f"accessor[{acc_idx}] invalid bufferView {bv_idx!r}")
+    bv = bvs[bv_idx]
+    buf = buffers[bv["buffer"]]
     stride = bv.get("byteStride") or elem_bytes
     base_off = bv.get("byteOffset", 0) + acc.get("byteOffset", 0)
 
@@ -682,21 +780,44 @@ def _read_accessor_ints(
     gltf: dict[str, Any], buffers: list[bytes], acc_idx: int
 ) -> tuple[array.array, int]:
     """Read an integer accessor (indices / JOINTS_0) into a flat ``array('I')``."""
-    acc = gltf["accessors"][acc_idx]
-    ctype = acc["componentType"]
-    num_comps = _TYPE_COUNTS[acc["type"]]
-    count = acc["count"]
+    accs = gltf.get("accessors", [])
+    if not _is_strict_int(acc_idx) or acc_idx < 0 or acc_idx >= len(accs):
+        raise ValueError(f"Invalid accessor index {acc_idx!r}")
+    acc = accs[acc_idx]
+    ctype = acc.get("componentType")
+    if not _is_strict_int(ctype) or ctype not in _COMP_INFO:
+        raise ValueError(f"accessor[{acc_idx}] unsupported componentType {ctype!r}")
+    atype = acc.get("type")
+    if not isinstance(atype, str) or atype not in _TYPE_COUNTS:
+        raise ValueError(f"accessor[{acc_idx}] unsupported type {atype!r}")
+    num_comps = _TYPE_COUNTS[atype]
+    count = _require_strict_int(acc.get("count"), f"accessor[{acc_idx}].count")
+    if count < 0:
+        raise ValueError(f"accessor[{acc_idx}] negative count {count}")
     if count == 0:
         return array.array("I"), num_comps
 
-    bv_idx = acc.get("bufferView")
-    if bv_idx is None:
-        return array.array("I", [0]) * (count * num_comps), num_comps
-
-    bv = gltf["bufferViews"][bv_idx]
-    buf = buffers[bv["buffer"]]
     code, comp_size, _ = _COMP_INFO[ctype]
     elem_bytes = comp_size * num_comps
+    bv_idx = acc.get("bufferView")
+    if bv_idx is None:
+        alloc_bytes = count * elem_bytes
+        decoded_bytes = count * num_comps * 4
+        if (
+            count > MAX_BUFFERLESS_ACCESSOR_COUNT
+            or alloc_bytes > MAX_BUFFERLESS_ACCESSOR_BYTES
+            or decoded_bytes > MAX_BUFFERLESS_ACCESSOR_BYTES
+        ):
+            raise ValueError(
+                f"accessor[{acc_idx}] bufferless allocation exceeds cap (count={count}, bytes={alloc_bytes})"
+            )
+        return array.array("I", [0]) * (count * num_comps), num_comps
+
+    bvs = gltf.get("bufferViews", [])
+    if not _is_strict_int(bv_idx) or bv_idx < 0 or bv_idx >= len(bvs):
+        raise ValueError(f"accessor[{acc_idx}] invalid bufferView {bv_idx!r}")
+    bv = bvs[bv_idx]
+    buf = buffers[bv["buffer"]]
     stride = bv.get("byteStride") or elem_bytes
     base_off = bv.get("byteOffset", 0) + acc.get("byteOffset", 0)
 
@@ -707,12 +828,23 @@ def _read_accessor_ints(
             return arr, num_comps
         raw_arr = array.array(code)
         raw_arr.frombytes(memoryview(buf)[base_off : base_off + count * elem_bytes])
-        return array.array("I", (max(0, int(v)) for v in raw_arr)), num_comps
+        if ctype == 5126:
+            _validate_finite_floats(raw_arr, f"accessor[{acc_idx}]")
+        if raw_arr and min(raw_arr) < 0:
+            raise ValueError(f"accessor[{acc_idx}] contains negative integer index")
+        return array.array("I", (int(v) for v in raw_arr)), num_comps
 
     unpack_from = struct.Struct("<" + code * num_comps).unpack_from
     out = array.array("I")
     for off in range(base_off, base_off + count * stride, stride):
-        out.extend(max(0, int(v)) for v in unpack_from(buf, off))
+        vals = unpack_from(buf, off)
+        for v in vals:
+            if ctype == 5126 and not math.isfinite(float(v)):
+                raise ValueError(f"accessor[{acc_idx}] contains non-finite float")
+            iv = int(v)
+            if iv < 0:
+                raise ValueError(f"accessor[{acc_idx}] contains negative integer index")
+            out.append(iv)
     return out, num_comps
 
 
@@ -729,29 +861,47 @@ def _extract_material_image(
 ) -> Image.Image:
     """Resolve a glTF material's baseColorTexture (or baseColorFactor) into an RGBA PIL Image."""
     mats = gltf.get("materials", [])
-    if mat_idx is None or mat_idx < 0 or mat_idx >= len(mats):
+    if (
+        mat_idx is None
+        or not isinstance(mats, list)
+        or not _is_strict_int(mat_idx)
+        or mat_idx < 0
+        or mat_idx >= len(mats)
+    ):
         return Image.new("RGBA", (fallback_size, fallback_size), (200, 200, 200, 255))
 
     mat = mats[mat_idx]
+    if not isinstance(mat, dict):
+        raise ValueError(f"material[{mat_idx}] must be an object")
     pbr = mat.get("pbrMetallicRoughness", {})
-    factor = pbr.get("baseColorFactor", [1.0, 1.0, 1.0, 1.0])
-    fr = max(0.0, min(1.0, float(factor[0]))) if len(factor) > 0 else 1.0
-    fg = max(0.0, min(1.0, float(factor[1]))) if len(factor) > 1 else 1.0
-    fb = max(0.0, min(1.0, float(factor[2]))) if len(factor) > 2 else 1.0
-    fa = max(0.0, min(1.0, float(factor[3]))) if len(factor) > 3 else 1.0
+    if not isinstance(pbr, dict):
+        pbr = {}
+    raw_factor = pbr.get("baseColorFactor", [1.0, 1.0, 1.0, 1.0])
+    factor = _validate_finite_seq(raw_factor, 4, f"material[{mat_idx}].baseColorFactor") if isinstance(raw_factor, (list, tuple)) and len(raw_factor) == 4 else [1.0, 1.0, 1.0, 1.0]
+    fr = max(0.0, min(1.0, factor[0]))
+    fg = max(0.0, min(1.0, factor[1]))
+    fb = max(0.0, min(1.0, factor[2]))
+    fa = max(0.0, min(1.0, factor[3]))
 
     bct = pbr.get("baseColorTexture")
-    if isinstance(bct, dict) and isinstance(bct.get("index"), int):
+    if isinstance(bct, dict) and _is_strict_int(bct.get("index")):
         textures = gltf.get("textures", [])
         t_idx = bct["index"]
-        if 0 <= t_idx < len(textures):
-            src_idx = textures[t_idx].get("source")
+        if isinstance(textures, list) and 0 <= t_idx < len(textures):
+            tex_obj = textures[t_idx]
+            src_idx = tex_obj.get("source") if isinstance(tex_obj, dict) else None
             images = gltf.get("images", [])
-            if isinstance(src_idx, int) and 0 <= src_idx < len(images):
+            if _is_strict_int(src_idx) and isinstance(images, list) and 0 <= src_idx < len(images):
                 img_spec = images[src_idx]
+                if not isinstance(img_spec, dict):
+                    raise ValueError(f"image[{src_idx}] must be an object")
                 raw_img: bytes | None = None
-                if "bufferView" in img_spec:
-                    bv = gltf["bufferViews"][img_spec["bufferView"]]
+                if "bufferView" in img_spec and img_spec["bufferView"] is not None:
+                    img_bv_idx = img_spec["bufferView"]
+                    bvs = gltf.get("bufferViews", [])
+                    if not _is_strict_int(img_bv_idx) or not isinstance(bvs, list) or img_bv_idx < 0 or img_bv_idx >= len(bvs):
+                        raise ValueError(f"image[{src_idx}] invalid bufferView {img_bv_idx!r}")
+                    bv = bvs[img_bv_idx]
                     b_off = bv.get("byteOffset", 0)
                     b_len = bv["byteLength"]
                     raw_img = buffers[bv["buffer"]][b_off : b_off + b_len]
@@ -835,50 +985,88 @@ def _bake_albedo_atlas(
 
 
 def _compute_world_matrices(gltf: dict[str, Any]) -> tuple[list[Mat4], list[int | None], list[int]]:
-    """Compute world transform matrices for all nodes, parent index list, and scene roots."""
+    """Compute world transform matrices for all nodes via iterative DFS (depth <= 256, cycle-safe)."""
     nodes = gltf.get("nodes", [])
+    if not isinstance(nodes, list):
+        raise ValueError("glTF 'nodes' must be a list")
     n_nodes = len(nodes)
     parents: list[int | None] = [None] * n_nodes
     for idx, node in enumerate(nodes):
-        for child in node.get("children", ()):
-            if not isinstance(child, int) or child < 0 or child >= n_nodes:
-                raise ValueError(f"Node {idx} has invalid child index {child}")
+        if not isinstance(node, dict):
+            raise ValueError(f"node[{idx}] must be an object")
+        children = node.get("children", ())
+        if not isinstance(children, (list, tuple)):
+            raise ValueError(f"node[{idx}].children must be a list")
+        for child in children:
+            if not _is_strict_int(child) or child < 0 or child >= n_nodes:
+                raise ValueError(f"Node {idx} has invalid child index {child!r}")
             if parents[child] is not None:
                 raise ValueError(f"Node {child} has multiple parents (not a tree)")
             parents[child] = idx
 
     scenes = gltf.get("scenes", [])
+    if not isinstance(scenes, list):
+        raise ValueError("glTF 'scenes' must be a list")
     scene_idx = gltf.get("scene", 0)
-    if scenes and 0 <= scene_idx < len(scenes):
-        roots = [int(r) for r in scenes[scene_idx].get("nodes", [])]
+    if scene_idx is not None and not _is_strict_int(scene_idx):
+        raise ValueError(f"glTF 'scene' must be an integer, got {scene_idx!r}")
+    if scenes and scene_idx is not None and 0 <= scene_idx < len(scenes):
+        scene_obj = scenes[scene_idx]
+        if not isinstance(scene_obj, dict):
+            raise ValueError(f"scene[{scene_idx}] must be an object")
+        raw_roots = scene_obj.get("nodes", [])
+        if not isinstance(raw_roots, list):
+            raise ValueError(f"scene[{scene_idx}].nodes must be a list")
+        roots: list[int] = []
+        for r in raw_roots:
+            if not _is_strict_int(r) or r < 0 or r >= n_nodes:
+                raise ValueError(f"scene[{scene_idx}] has invalid root node index {r!r}")
+            roots.append(r)
     else:
         roots = [i for i in range(n_nodes) if parents[i] is None]
 
     world_mats: list[Mat4] = [_mat4_identity() for _ in range(n_nodes)]
-    visited: set[int] = set()
-    in_stack: set[int] = set()
-
-    def _dfs(nid: int, parent_mat: Mat4) -> None:
-        if nid in in_stack:
-            raise ValueError(f"Cycle detected in glTF node hierarchy at node {nid}")
-        if nid in visited:
-            return
-        in_stack.add(nid)
-        local_m = _node_local_matrix(nodes[nid])
-        wm = _mat4_mul(parent_mat, local_m)
-        world_mats[nid] = wm
-        for ch in nodes[nid].get("children", ()):
-            _dfs(ch, wm)
-        in_stack.remove(nid)
-        visited.add(nid)
-
+    # 0 = unvisited, 1 = visiting (on active DFS path), 2 = visited
+    state: list[int] = [0] * n_nodes
     ident = _mat4_identity()
+
+    def _walk_iterative(start_nid: int) -> None:
+        stack: list[tuple[int, Mat4, int, bool]] = [(start_nid, ident, 0, False)]
+        while stack:
+            nid, parent_mat, depth, exiting = stack.pop()
+            if exiting:
+                state[nid] = 2
+                continue
+            if state[nid] == 1:
+                raise ValueError(f"Cycle detected in glTF node hierarchy at node {nid}")
+            if state[nid] == 2:
+                continue
+            if depth > MAX_NODE_DEPTH:
+                raise ValueError(
+                    f"glTF node hierarchy depth ({depth}) exceeds maximum ({MAX_NODE_DEPTH})"
+                )
+            state[nid] = 1
+            local_m = _node_local_matrix(nodes[nid])
+            wm = _mat4_mul(parent_mat, local_m)
+            world_mats[nid] = wm
+            stack.append((nid, parent_mat, depth, True))
+            children = nodes[nid].get("children", ())
+            if children:
+                for ch in reversed(children):
+                    if state[ch] == 1:
+                        raise ValueError(f"Cycle detected in glTF node hierarchy at node {ch}")
+                    stack.append((ch, wm, depth + 1, False))
+
     for r in roots:
-        _dfs(r, ident)
-    # Also compute matrices for any unreferenced orphan nodes (e.g. detached joints)
+        _walk_iterative(r)
+    # Also compute matrices for any unreferenced orphan root nodes (e.g. detached joints)
     for i in range(n_nodes):
-        if i not in visited and parents[i] is None:
-            _dfs(i, ident)
+        if state[i] == 0 and parents[i] is None:
+            _walk_iterative(i)
+    # Catch detached pure cycles where every node has an incoming parent edge
+    for i in range(n_nodes):
+        if state[i] == 0:
+            _walk_iterative(i)
 
     return world_mats, parents, roots
 
@@ -1043,6 +1231,14 @@ def _decimate_adaptive_grid(
     array.array,
 ]:
     """Adaptive 3D spatial-grid vertex clustering preserving skin weights (top-4 re-normalized)."""
+    n_verts = len(pos) // 3
+    _validate_finite_floats(pos, "decimate.POSITION")
+    _validate_finite_floats(nrm, "decimate.NORMAL")
+    _validate_finite_floats(uv, "decimate.TEXCOORD_0")
+    if weights is not None:
+        _validate_finite_floats(weights, "decimate.WEIGHTS_0")
+    _validate_indices_bounds(indices, n_verts, "decimate.indices")
+
     source_tris = len(indices) // 3
     goal_tris = min(target_tris, MAX_OUTPUT_TRIS)
 
@@ -1055,7 +1251,6 @@ def _decimate_adaptive_grid(
                 clean_idx.extend((a, b, c))
         return pos, nrm, uv, joints, weights, clean_idx
 
-    n_verts = len(pos) // 3
     xs = pos[0::3]
     ys = pos[1::3]
     zs = pos[2::3]
@@ -1397,6 +1592,37 @@ def _run_blender_decimate(
         return out_path.read_bytes()
 
 
+def _validate_animations_finite(gltf: dict[str, Any], buffers: list[bytes]) -> None:
+    """Validate that every animation sampler input/output float array is strictly finite."""
+    anims = gltf.get("animations", [])
+    if not isinstance(anims, list):
+        raise ValueError("glTF 'animations' must be a list")
+    accs = gltf.get("accessors", [])
+    for a_idx, anim in enumerate(anims):
+        if not isinstance(anim, dict):
+            raise ValueError(f"animation[{a_idx}] must be an object")
+        samplers = anim.get("samplers", [])
+        if not isinstance(samplers, list):
+            raise ValueError(f"animation[{a_idx}].samplers must be a list")
+        for s_idx, smp in enumerate(samplers):
+            if not isinstance(smp, dict):
+                raise ValueError(f"animation[{a_idx}].sampler[{s_idx}] must be an object")
+            in_acc = smp.get("input")
+            out_acc = smp.get("output")
+            if not _is_strict_int(in_acc) or not (0 <= in_acc < len(accs)):
+                raise ValueError(
+                    f"animation[{a_idx}].sampler[{s_idx}] invalid input accessor {in_acc!r}"
+                )
+            if not _is_strict_int(out_acc) or not (0 <= out_acc < len(accs)):
+                raise ValueError(
+                    f"animation[{a_idx}].sampler[{s_idx}] invalid output accessor {out_acc!r}"
+                )
+            t_arr, _ = _read_accessor_floats(gltf, buffers, in_acc)
+            v_arr, _ = _read_accessor_floats(gltf, buffers, out_acc)
+            _validate_finite_floats(t_arr, f"animation[{a_idx}].sampler[{s_idx}].input")
+            _validate_finite_floats(v_arr, f"animation[{a_idx}].sampler[{s_idx}].output")
+
+
 def _extract_bind_pose_geometry(
     gltf: dict[str, Any],
     buffers: list[bytes],
@@ -1421,19 +1647,29 @@ def _extract_bind_pose_geometry(
     nodes = gltf.get("nodes", [])
     meshes = gltf.get("meshes", [])
     skins = gltf.get("skins", [])
-    if not meshes:
+    accs = gltf.get("accessors", [])
+    if not isinstance(nodes, list):
+        raise ValueError("glTF 'nodes' must be a list")
+    if not isinstance(meshes, list) or not meshes:
         raise ValueError("GLB contains no meshes")
+    if not isinstance(skins, list):
+        raise ValueError("glTF 'skins' must be a list")
 
     # Collect (node_idx_or_None, mesh_idx, skin_idx_or_None)
     mesh_instances: list[tuple[int | None, int, int | None]] = []
     for n_idx, node in enumerate(nodes):
-        if "mesh" in node:
-            m_idx = int(node["mesh"])
-            if 0 <= m_idx < len(meshes):
-                s_idx = node.get("skin")
-                if s_idx is not None:
-                    s_idx = int(s_idx)
-                mesh_instances.append((n_idx, m_idx, s_idx))
+        if not isinstance(node, dict):
+            raise ValueError(f"node[{n_idx}] must be an object")
+        if "mesh" in node and node["mesh"] is not None:
+            m_idx = _require_strict_int(node["mesh"], f"node[{n_idx}].mesh")
+            if m_idx < 0 or m_idx >= len(meshes):
+                raise ValueError(f"node[{n_idx}] references invalid mesh {m_idx}")
+            s_idx = node.get("skin")
+            if s_idx is not None:
+                s_idx = _require_strict_int(s_idx, f"node[{n_idx}].skin")
+                if s_idx < 0 or s_idx >= len(skins):
+                    raise ValueError(f"node[{n_idx}] references invalid skin {s_idx}")
+            mesh_instances.append((n_idx, m_idx, s_idx))
     if not mesh_instances:
         for m_idx in range(len(meshes)):
             mesh_instances.append((None, m_idx, None))
@@ -1447,10 +1683,18 @@ def _extract_bind_pose_geometry(
     for _, _, s_idx in mesh_instances:
         if s_idx is None or s_idx in skin_joint_remaps:
             continue
-        if s_idx < 0 or s_idx >= len(skins):
-            continue
         skin = skins[s_idx]
-        s_joints = [int(j) for j in skin.get("joints", [])]
+        if not isinstance(skin, dict):
+            raise ValueError(f"skin[{s_idx}] must be an object")
+        raw_s_joints = skin.get("joints", [])
+        if not isinstance(raw_s_joints, list):
+            raise ValueError(f"skin[{s_idx}].joints must be a list")
+        s_joints: list[int] = []
+        for j in raw_s_joints:
+            j_idx = _require_strict_int(j, f"skin[{s_idx}].joints[]")
+            if j_idx < 0 or j_idx >= len(nodes):
+                raise ValueError(f"skin[{s_idx}] references invalid joint node {j_idx}")
+            s_joints.append(j_idx)
         remap: list[int] = []
         for j_node in s_joints:
             if j_node not in joint_node_to_unified:
@@ -1463,9 +1707,11 @@ def _extract_bind_pose_geometry(
         ibms: list[Mat4] = []
         ibm_acc = skin.get("inverseBindMatrices")
         if ibm_acc is not None:
-            ibm_floats, nc = _read_accessor_floats(gltf, buffers, int(ibm_acc))
+            ibm_acc_idx = _require_strict_int(ibm_acc, f"skin[{s_idx}].inverseBindMatrices")
+            ibm_floats, nc = _read_accessor_floats(gltf, buffers, ibm_acc_idx)
             if nc != 16:
                 raise ValueError("inverseBindMatrices accessor must be MAT4")
+            _validate_finite_floats(ibm_floats, f"skin[{s_idx}].inverseBindMatrices")
             for ji in range(len(s_joints)):
                 base = ji * 16
                 if base + 16 <= len(ibm_floats):
@@ -1486,26 +1732,35 @@ def _extract_bind_pose_geometry(
     # First pass: collect material triangle counts for atlas planning
     mat_tri_counts: dict[int | None, int] = {}
     for _, m_idx, _ in mesh_instances:
-        for prim in meshes[m_idx].get("primitives", []):
-            mode = int(prim.get("mode", 4))
+        mesh_obj = meshes[m_idx]
+        if not isinstance(mesh_obj, dict):
+            raise ValueError(f"mesh[{m_idx}] must be an object")
+        for prim in mesh_obj.get("primitives", []):
+            if not isinstance(prim, dict):
+                raise ValueError(f"mesh[{m_idx}] primitive must be an object")
+            mode = _require_strict_int(prim.get("mode", 4), "primitive.mode")
             if mode not in (4, 5, 6):
                 continue
             attrs = prim.get("attributes", {})
-            if "POSITION" not in attrs:
+            if not isinstance(attrs, dict) or "POSITION" not in attrs:
                 continue
-            pos_count = gltf["accessors"][attrs["POSITION"]]["count"]
-            if "indices" in prim:
-                idx_count = gltf["accessors"][prim["indices"]]["count"]
+            pos_acc_idx = _require_strict_int(attrs["POSITION"], "primitive.attributes.POSITION")
+            if pos_acc_idx < 0 or pos_acc_idx >= len(accs):
+                raise ValueError(f"Invalid POSITION accessor index {pos_acc_idx}")
+            pos_count = accs[pos_acc_idx]["count"]
+            if "indices" in prim and prim["indices"] is not None:
+                idx_acc_idx = _require_strict_int(prim["indices"], "primitive.indices")
+                if idx_acc_idx < 0 or idx_acc_idx >= len(accs):
+                    raise ValueError(f"Invalid indices accessor index {idx_acc_idx}")
+                idx_count = accs[idx_acc_idx]["count"]
             else:
                 idx_count = pos_count
             tris = idx_count // 3 if mode == 4 else max(0, idx_count - 2)
             mat_id = prim.get("material")
+            if mat_id is not None:
+                mat_id = _require_strict_int(mat_id, "primitive.material")
             mat_tri_counts[mat_id] = mat_tri_counts.get(mat_id, 0) + tris
 
-    # Wait: return raw material IDs in mat_slots? No, we bake atlas right after or pass uv_map in.
-    # Let's map mat_id -> integer tag here and let caller remap UVs using mat_ids_per_prim?
-    # Better: bake atlas before extracting or store mat_id per vertex!
-    # Storing mat_id_index (mapping None -> 0, mat_idx -> mat_idx + 1) lets us do everything cleanly.
     all_pos = array.array("f")
     all_nrm = array.array("f")
     all_uv = array.array("f")
@@ -1527,22 +1782,26 @@ def _extract_bind_pose_geometry(
         node_nmat = _mat4_normal_mat3(node_mat)
 
         for prim in meshes[m_idx].get("primitives", []):
-            mode = int(prim.get("mode", 4))
+            mode = _require_strict_int(prim.get("mode", 4), "primitive.mode")
             if mode not in (4, 5, 6):
                 continue
             attrs = prim.get("attributes", {})
             if "POSITION" not in attrs:
                 continue
 
-            p_arr, p_nc = _read_accessor_floats(gltf, buffers, int(attrs["POSITION"]))
+            pos_acc_idx = _require_strict_int(attrs["POSITION"], "primitive.attributes.POSITION")
+            p_arr, p_nc = _read_accessor_floats(gltf, buffers, pos_acc_idx)
             if p_nc != 3:
                 raise ValueError("POSITION accessor must be VEC3")
+            _validate_finite_floats(p_arr, "POSITION")
             v_count = len(p_arr) // 3
             if v_count == 0:
                 continue
 
-            if "NORMAL" in attrs:
-                n_arr, n_nc = _read_accessor_floats(gltf, buffers, int(attrs["NORMAL"]))
+            if "NORMAL" in attrs and attrs["NORMAL"] is not None:
+                nrm_acc_idx = _require_strict_int(attrs["NORMAL"], "primitive.attributes.NORMAL")
+                n_arr, n_nc = _read_accessor_floats(gltf, buffers, nrm_acc_idx)
+                _validate_finite_floats(n_arr, "NORMAL")
                 if n_nc != 3 or len(n_arr) != v_count * 3:
                     had_normals_all = False
                     n_arr = array.array("f", [0.0, 1.0, 0.0]) * v_count
@@ -1550,27 +1809,41 @@ def _extract_bind_pose_geometry(
                 had_normals_all = False
                 n_arr = array.array("f", [0.0, 1.0, 0.0]) * v_count
 
-            if "TEXCOORD_0" in attrs:
-                uv_arr, uv_nc = _read_accessor_floats(gltf, buffers, int(attrs["TEXCOORD_0"]))
+            if "TEXCOORD_0" in attrs and attrs["TEXCOORD_0"] is not None:
+                uv_acc_idx = _require_strict_int(attrs["TEXCOORD_0"], "primitive.attributes.TEXCOORD_0")
+                uv_arr, uv_nc = _read_accessor_floats(gltf, buffers, uv_acc_idx)
+                _validate_finite_floats(uv_arr, "TEXCOORD_0")
                 if uv_nc != 2 or len(uv_arr) != v_count * 2:
                     uv_arr = array.array("f", [0.5, 0.5]) * v_count
             else:
                 uv_arr = array.array("f", [0.5, 0.5]) * v_count
 
+            j_raw = array.array("I")
+            w_raw = array.array("f")
+            if "JOINTS_0" in attrs and attrs["JOINTS_0"] is not None:
+                j_acc_idx = _require_strict_int(attrs["JOINTS_0"], "primitive.attributes.JOINTS_0")
+                j_raw, j_nc = _read_accessor_ints(gltf, buffers, j_acc_idx)
+                if j_nc != 4 or len(j_raw) != v_count * 4:
+                    raise ValueError(
+                        f"JOINTS_0 accessor length ({len(j_raw)}, comps={j_nc}) does not match POSITION vertex count ({v_count})"
+                    )
+            if "WEIGHTS_0" in attrs and attrs["WEIGHTS_0"] is not None:
+                w_acc_idx = _require_strict_int(attrs["WEIGHTS_0"], "primitive.attributes.WEIGHTS_0")
+                w_raw, w_nc = _read_accessor_floats(gltf, buffers, w_acc_idx)
+                if w_nc != 4 or len(w_raw) != v_count * 4:
+                    raise ValueError(
+                        f"WEIGHTS_0 accessor length ({len(w_raw)}, comps={w_nc}) does not match POSITION vertex count ({v_count})"
+                    )
+                _validate_finite_floats(w_raw, "WEIGHTS_0")
+
             prim_skinned = (
                 s_idx is not None
                 and s_idx in skin_joint_remaps
                 and "JOINTS_0" in attrs
+                and attrs["JOINTS_0"] is not None
                 and "WEIGHTS_0" in attrs
+                and attrs["WEIGHTS_0"] is not None
             )
-            if prim_skinned:
-                j_raw, j_nc = _read_accessor_ints(gltf, buffers, int(attrs["JOINTS_0"]))
-                w_raw, w_nc = _read_accessor_floats(gltf, buffers, int(attrs["WEIGHTS_0"]))
-                if j_nc != 4 or w_nc != 4 or len(j_raw) != v_count * 4:
-                    prim_skinned = False
-            else:
-                j_raw = array.array("I")
-                w_raw = array.array("f")
 
             # Transform vertices to bind-pose world space
             if prim_skinned and s_idx is not None:
@@ -1711,14 +1984,21 @@ def _extract_bind_pose_geometry(
 
             all_uv.extend(uv_arr)
             mat_id = prim.get("material")
-            mat_tag = 0 if mat_id is None else (int(mat_id) + 1)
+            if mat_id is not None:
+                mat_id = _require_strict_int(mat_id, "primitive.material")
+            mat_tag = 0 if mat_id is None else (mat_id + 1)
             all_mat_tags.extend([mat_tag] * v_count)
 
-            if "indices" in prim:
-                raw_idx, _ = _read_accessor_ints(gltf, buffers, int(prim["indices"]))
+            if "indices" in prim and prim["indices"] is not None:
+                idx_acc_idx = _require_strict_int(prim["indices"], "primitive.indices")
+                raw_idx, idx_nc = _read_accessor_ints(gltf, buffers, idx_acc_idx)
+                if idx_nc != 1:
+                    raise ValueError("Primitive indices accessor must be SCALAR")
+                _validate_indices_bounds(raw_idx, v_count, "primitive indices")
             else:
                 raw_idx = array.array("I")
             tri_idx = _triangulate_indices(raw_idx, mode, v_count)
+            _validate_indices_bounds(tri_idx, v_count, "triangle indices")
             source_tris += len(tri_idx) // 3
             if vert_offset == 0:
                 all_indices.extend(tri_idx)
@@ -1728,6 +2008,13 @@ def _extract_bind_pose_geometry(
 
     if source_tris == 0 or len(all_pos) == 0:
         raise ValueError("GLB contains no valid triangle geometry")
+
+    _validate_finite_floats(all_pos, "bind-pose POSITION")
+    _validate_finite_floats(all_nrm, "bind-pose NORMAL")
+    _validate_finite_floats(all_uv, "bind-pose TEXCOORD_0")
+    if all_weights is not None:
+        _validate_finite_floats(all_weights, "bind-pose WEIGHTS_0")
+    _validate_indices_bounds(all_indices, len(all_pos) // 3, "bind-pose indices")
 
     return (
         all_pos,
@@ -1814,10 +2101,9 @@ def _load_registry(models_dir: Path) -> dict[str, Any]:
     data = json.loads(reg_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError("registry.json root must be a JSON object")
-    if data.get("schema_version") != REGISTRY_SCHEMA_VERSION:
-        raise ValueError(
-            f"Unsupported registry.json schema_version: {data.get('schema_version')}"
-        )
+    sv = data.get("schema_version")
+    if isinstance(sv, bool) or sv != REGISTRY_SCHEMA_VERSION:
+        raise ValueError(f"Unsupported registry.json schema_version: {sv!r}")
     models = data.get("models")
     if not isinstance(models, dict):
         raise ValueError("registry.json 'models' must be a JSON object")
@@ -1841,18 +2127,20 @@ def convert_glb(
     validate_role_and_id(role, target_id)
     if backend not in ("auto", "pure", "blender"):
         raise ValueError(f"Invalid backend {backend!r}; expected 'auto', 'pure', or 'blender'")
-    if target_tris < 12 or target_tris > MAX_OUTPUT_TRIS:
-        raise ValueError(f"target_tris must be in [12, {MAX_OUTPUT_TRIS}], got {target_tris}")
-    if tex_size < 16 or tex_size > 1024 or (tex_size & (tex_size - 1)) != 0:
-        raise ValueError(f"tex_size must be a power of 2 in [16, 1024], got {tex_size}")
-    if not math.isfinite(facing_yaw):
+    if not _is_strict_int(target_tris) or target_tris < 12 or target_tris > MAX_OUTPUT_TRIS:
+        raise ValueError(f"target_tris must be in [12, {MAX_OUTPUT_TRIS}], got {target_tris!r}")
+    if not _is_strict_int(tex_size) or tex_size < 16 or tex_size > 1024 or (tex_size & (tex_size - 1)) != 0:
+        raise ValueError(f"tex_size must be a power of 2 in [16, 1024], got {tex_size!r}")
+    if isinstance(facing_yaw, bool) or not isinstance(facing_yaw, (int, float)) or not math.isfinite(float(facing_yaw)):
         raise ValueError("facing_yaw must be finite")
+    facing_yaw = float(facing_yaw)
 
-    resolved_height = (
-        float(target_height)
-        if target_height is not None
-        else resolve_default_target_height(role, target_id)
-    )
+    if target_height is not None:
+        if isinstance(target_height, bool) or not isinstance(target_height, (int, float)):
+            raise ValueError(f"Invalid target_height {target_height!r}")
+        resolved_height = float(target_height)
+    else:
+        resolved_height = resolve_default_target_height(role, target_id)
     if not math.isfinite(resolved_height) or resolved_height <= 0.05 or resolved_height > 50.0:
         raise ValueError(f"Invalid target_height {resolved_height}")
 
@@ -1861,13 +2149,13 @@ def convert_glb(
     _reject_symlink(in_path)
     _reject_symlink(out_models_dir)
 
-    # Stage 1: Parse & validate original GLB (also captures original source_tris)
+    # Stage 1: Parse & validate original GLB once (captures original source_tris & validates all floats/indices/animations)
     orig_gltf, orig_bin = parse_glb(in_path)
     orig_buffers = _resolve_buffers(orig_gltf, orig_bin)
-    orig_world_mats, _, _ = _compute_world_matrices(orig_gltf)
-    _, _, _, _, _, _, _, _, _, orig_source_tris, _ = _extract_bind_pose_geometry(
-        orig_gltf, orig_buffers, orig_world_mats
-    )
+    orig_world_mats, orig_parents, _ = _compute_world_matrices(orig_gltf)
+    orig_extracted = _extract_bind_pose_geometry(orig_gltf, orig_buffers, orig_world_mats)
+    _validate_animations_finite(orig_gltf, orig_buffers)
+    orig_source_tris = orig_extracted[9]
 
     # Optional Blender acceleration
     used_backend = "pure"
@@ -1890,8 +2178,16 @@ def convert_glb(
         except Exception:
             used_backend = "pure"
 
-    buffers = _resolve_buffers(active_gltf, active_bin)
-    world_mats, parents, _ = _compute_world_matrices(active_gltf)
+    if used_backend == "blender":
+        buffers = _resolve_buffers(active_gltf, active_bin)
+        world_mats, parents, _ = _compute_world_matrices(active_gltf)
+        extracted = _extract_bind_pose_geometry(active_gltf, buffers, world_mats)
+        _validate_animations_finite(active_gltf, buffers)
+    else:
+        buffers = orig_buffers
+        world_mats = orig_world_mats
+        parents = orig_parents
+        extracted = orig_extracted
 
     (
         pos,
@@ -1905,7 +2201,7 @@ def convert_glb(
         mat_tri_counts,
         _,
         had_normals,
-    ) = _extract_bind_pose_geometry(active_gltf, buffers, world_mats)
+    ) = extracted
 
     # Stage 4 (prepare): Bake 128x128 RGBA texture atlas & remap UVs before clustering
     albedo_img, uv_map = _bake_albedo_atlas(active_gltf, buffers, mat_tri_counts, tex_size)
@@ -1939,7 +2235,9 @@ def convert_glb(
     min_y, max_y = min(ys), max(ys)
     min_z, max_z = min(zs), max(zs)
     raw_h = max_y - min_y
-    scale1 = resolved_height / max(1e-4, raw_h)
+    if not math.isfinite(raw_h) or raw_h < MIN_MESH_HEIGHT:
+        raise ValueError(f"degenerate mesh height < 1e-4 (raw_h={raw_h})")
+    scale1 = resolved_height / raw_h
     cx1 = 0.5 * (min_x + max_x)
     cz1 = 0.5 * (min_z + max_z)
 
@@ -1968,7 +2266,9 @@ def convert_glb(
     min_y2, max_y2 = min(ys2), max(ys2)
     min_z2, max_z2 = min(zs2), max(zs2)
     h2 = max_y2 - min_y2
-    scale2 = resolved_height / max(1e-4, h2)
+    if not math.isfinite(h2) or h2 < MIN_MESH_HEIGHT:
+        raise ValueError(f"degenerate mesh height < 1e-4 after decimation (h2={h2})")
+    scale2 = resolved_height / h2
     cx2 = 0.5 * (min_x2 + max_x2)
     cz2 = 0.5 * (min_z2 + max_z2)
 
@@ -1981,6 +2281,8 @@ def convert_glb(
         scale=scale2,
         facing_yaw_deg=0.0,
     )
+    _validate_finite_floats(pos, "normalized POSITION")
+    _validate_finite_floats(nrm, "normalized NORMAL")
 
     # Combine similarity transform S_total = S2 @ S1 for skeleton root & inverseBindMatrices
     s_total = scale2 * scale1
@@ -2057,7 +2359,7 @@ def convert_glb(
         for anim in orig_anims:
             for ch in anim.get("channels", []):
                 tn = ch.get("target", {}).get("node")
-                if isinstance(tn, int) and 0 <= tn < len(orig_nodes):
+                if _is_strict_int(tn) and 0 <= tn < len(orig_nodes):
                     keep_set.add(tn)
 
         # Add all ancestors of kept nodes
@@ -2151,18 +2453,22 @@ def convert_glb(
                 t_path = target.get("path")
                 s_idx = ch.get("sampler")
                 if (
-                    not isinstance(t_node, int)
+                    not _is_strict_int(t_node)
                     or t_node not in old_to_new
                     or t_path not in ("translation", "rotation", "scale")
-                    or not isinstance(s_idx, int)
+                    or not _is_strict_int(s_idx)
                     or not (0 <= s_idx < len(orig_samplers))
                 ):
                     continue
                 if s_idx not in sampler_map:
                     smp = orig_samplers[s_idx]
                     interp = str(smp.get("interpolation", "LINEAR"))
-                    t_arr, _ = _read_accessor_floats(active_gltf, buffers, int(smp["input"]))
-                    v_arr, v_nc = _read_accessor_floats(active_gltf, buffers, int(smp["output"]))
+                    in_idx = _require_strict_int(smp.get("input"), "animation.sampler.input")
+                    out_idx = _require_strict_int(smp.get("output"), "animation.sampler.output")
+                    t_arr, _ = _read_accessor_floats(active_gltf, buffers, in_idx)
+                    v_arr, v_nc = _read_accessor_floats(active_gltf, buffers, out_idx)
+                    _validate_finite_floats(t_arr, "animation.sampler.input")
+                    _validate_finite_floats(v_arr, "animation.sampler.output")
                     t_arr, v_arr = _thin_animation_sampler(t_arr, v_arr, v_nc, interp)
                     out_type = "VEC4" if t_path == "rotation" else "VEC3"
                     if v_nc != _TYPE_COUNTS[out_type]:
@@ -2269,23 +2575,7 @@ def convert_glb(
     out_ys = pos[1::3]
     final_height = round(float(max(out_ys) - min(out_ys)), 5)
 
-    # Stage 5: Write artifacts, manifest.json, and atomically update registry.json
-    out_models_dir.mkdir(parents=True, exist_ok=True)
-    target_dir = out_models_dir / role / target_id
-    _check_containment(out_models_dir, target_dir)
-    target_dir.mkdir(parents=True, exist_ok=True)
-
-    glb_path = target_dir / "model.glb"
-    albedo_path = target_dir / "albedo_128.png"
-    manifest_path = target_dir / "manifest.json"
-    registry_path = out_models_dir / "registry.json"
-
-    for p in (glb_path, albedo_path, manifest_path, registry_path):
-        _check_containment(out_models_dir, p)
-
-    _atomic_write_bytes(glb_path, out_glb_bytes)
-    _atomic_write_bytes(albedo_path, albedo_png_bytes)
-
+    # Stage 5: Stage artifacts & run verification inside temporary staging dir BEFORE committing
     manifest: dict[str, Any] = {
         "schema_version": REGISTRY_SCHEMA_VERSION,
         "role": role,
@@ -2301,11 +2591,8 @@ def convert_glb(
         "backend": used_backend,
         "sha256": sha256_hex,
     }
-    _atomic_write_json(manifest_path, manifest)
-
-    registry = _load_registry(out_models_dir)
     reg_key = f"{role}:{target_id}"
-    registry["models"][reg_key] = {
+    reg_entry: dict[str, Any] = {
         "role": role,
         "id": target_id,
         "glb": f"{role}/{target_id}/model.glb",
@@ -2317,16 +2604,97 @@ def convert_glb(
         "joints": int(len(unified_joint_nodes)),
         "clips": list(clip_names),
     }
-    _atomic_write_json(registry_path, registry)
 
-    if verify:
-        verify_registered_model(
-            role,
-            target_id,
-            models_dir=out_models_dir,
-            expected_height=resolved_height,
-            expected_tex_size=tex_size,
-        )
+    # Pre-validate destination containment & existing registry before touching destination disk
+    if out_models_dir.exists():
+        _check_containment(out_models_dir, out_models_dir / role / target_id)
+        for rel_p in (
+            out_models_dir / role / target_id / "model.glb",
+            out_models_dir / role / target_id / "albedo_128.png",
+            out_models_dir / role / target_id / "manifest.json",
+            out_models_dir / "registry.json",
+        ):
+            _check_containment(out_models_dir, rel_p)
+        registry = _load_registry(out_models_dir)
+    else:
+        registry = {"schema_version": REGISTRY_SCHEMA_VERSION, "models": {}}
+
+    with tempfile.TemporaryDirectory(prefix="vf_glb_stage_") as stage_tmp:
+        stage_dir = Path(stage_tmp)
+        stage_target = stage_dir / role / target_id
+        stage_target.mkdir(parents=True, exist_ok=True)
+        _atomic_write_bytes(stage_target / "model.glb", out_glb_bytes)
+        _atomic_write_bytes(stage_target / "albedo_128.png", albedo_png_bytes)
+        _atomic_write_json(stage_target / "manifest.json", manifest)
+        stage_registry = {
+            "schema_version": REGISTRY_SCHEMA_VERSION,
+            "models": {reg_key: dict(reg_entry)},
+        }
+        _atomic_write_json(stage_dir / "registry.json", stage_registry)
+
+        if verify:
+            verify_registered_model(
+                role,
+                target_id,
+                models_dir=stage_dir,
+                expected_height=resolved_height,
+                expected_tex_size=tex_size,
+            )
+
+    # Verification passed: atomically commit staged artifacts and registry.json
+    out_models_dir.mkdir(parents=True, exist_ok=True)
+    role_dir = out_models_dir / role
+    target_dir = role_dir / target_id
+    registry_path = out_models_dir / "registry.json"
+    for p in (
+        role_dir,
+        target_dir,
+        target_dir / "model.glb",
+        target_dir / "albedo_128.png",
+        target_dir / "manifest.json",
+        registry_path,
+    ):
+        _check_containment(out_models_dir, p)
+
+    role_dir.mkdir(parents=True, exist_ok=True)
+    commit_stage_dir = Path(tempfile.mkdtemp(prefix=f".{target_id}.stage.", dir=str(role_dir)))
+    backup_dir: Path | None = None
+    swapped = False
+    try:
+        _atomic_write_bytes(commit_stage_dir / "model.glb", out_glb_bytes)
+        _atomic_write_bytes(commit_stage_dir / "albedo_128.png", albedo_png_bytes)
+        _atomic_write_json(commit_stage_dir / "manifest.json", manifest)
+
+        if target_dir.exists():
+            backup_dir = Path(tempfile.mkdtemp(prefix=f".{target_id}.bak.", dir=str(role_dir)))
+            backup_dir.rmdir()
+            os.replace(target_dir, backup_dir)
+        os.replace(commit_stage_dir, target_dir)
+        swapped = True
+
+        registry["models"][reg_key] = reg_entry
+        _atomic_write_json(registry_path, registry)
+    except Exception:
+        if swapped:
+            if target_dir.exists() and not target_dir.is_symlink():
+                shutil.rmtree(target_dir, ignore_errors=True)
+            if backup_dir is not None and backup_dir.exists():
+                try:
+                    os.replace(backup_dir, target_dir)
+                except OSError:
+                    pass
+        else:
+            if backup_dir is not None and backup_dir.exists() and not target_dir.exists():
+                try:
+                    os.replace(backup_dir, target_dir)
+                except OSError:
+                    pass
+        if commit_stage_dir.exists() and not commit_stage_dir.is_symlink():
+            shutil.rmtree(commit_stage_dir, ignore_errors=True)
+        raise
+    else:
+        if backup_dir is not None and backup_dir.exists() and not backup_dir.is_symlink():
+            shutil.rmtree(backup_dir, ignore_errors=True)
 
     return manifest
 
@@ -2340,7 +2708,7 @@ def verify_registered_model(
     expected_tex_size: int | None = None,
     height_tol: float = 0.05,
 ) -> dict[str, Any]:
-    """Re-parse and verify a registered model's GLB, PNG, SHA-256, tris, and normalized AABB."""
+    """Re-parse and verify a registered model's GLB, PNG, SHA-256, tris, finiteness, and normalized AABB."""
     validate_role_and_id(role, target_id)
     base_dir = Path(models_dir) if models_dir is not None else DEFAULT_MODELS_DIR
     _reject_symlink(base_dir)
@@ -2359,30 +2727,49 @@ def verify_registered_model(
             raise FileNotFoundError(f"Missing registered artifact: {p}")
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError(f"Manifest for {reg_key} must be a JSON object")
     glb_bytes = glb_path.read_bytes()
     actual_sha = hashlib.sha256(glb_bytes).hexdigest()
     if actual_sha != entry.get("sha256") or actual_sha != manifest.get("sha256"):
         raise ValueError(f"SHA-256 mismatch for {reg_key}: actual={actual_sha}")
 
-    # Re-parse GLB & measure bind-pose AABB
+    # Re-parse GLB, validate all floats/indices/animations, & measure bind-pose AABB
     parsed_gltf, parsed_bin = parse_glb(glb_bytes)
     parsed_bufs = _resolve_buffers(parsed_gltf, parsed_bin)
     min_x, min_y, min_z, max_x, max_y, max_z, tri_count = _measure_glb_aabb(
         parsed_gltf, parsed_bufs
     )
+    _validate_animations_finite(parsed_gltf, parsed_bufs)
+
     if tri_count < 1 or tri_count > MAX_OUTPUT_TRIS:
         raise ValueError(f"Output triangle count {tri_count} out of bounds [1, {MAX_OUTPUT_TRIS}]")
-    if tri_count != int(entry["output_tris"]) or tri_count != int(manifest["output_tris"]):
+    entry_tris = _require_strict_int(entry.get("output_tris"), "registry.output_tris")
+    manifest_tris = _require_strict_int(manifest.get("output_tris"), "manifest.output_tris")
+    if tri_count != entry_tris or tri_count != manifest_tris:
         raise ValueError(
-            f"Triangle count mismatch: glb={tri_count}, registry={entry['output_tris']}, manifest={manifest['output_tris']}"
+            f"Triangle count mismatch: glb={tri_count}, registry={entry_tris}, manifest={manifest_tris}"
         )
 
     measured_height = max_y - min_y
+    if not (
+        math.isfinite(min_x)
+        and math.isfinite(min_y)
+        and math.isfinite(min_z)
+        and math.isfinite(max_x)
+        and math.isfinite(max_y)
+        and math.isfinite(max_z)
+        and math.isfinite(measured_height)
+    ) or measured_height < MIN_MESH_HEIGHT:
+        raise ValueError(f"Degenerate or non-finite verified mesh bounds (height={measured_height})")
+
     target_h = (
         float(expected_height)
         if expected_height is not None
         else float(manifest.get("target_height", entry["height"]))
     )
+    if not math.isfinite(target_h) or target_h <= 0.0:
+        raise ValueError(f"Invalid target_height {target_h}")
     tol = max(height_tol, target_h * 0.05)
     if abs(min_y) > tol:
         raise ValueError(f"Model feet not grounded at Y=0: min_y={min_y:.4f}")
@@ -2393,9 +2780,9 @@ def verify_registered_model(
 
     # Verify albedo PNG dimensions and RGBA mode
     want_tex = (
-        int(expected_tex_size)
+        _require_strict_int(expected_tex_size, "expected_tex_size")
         if expected_tex_size is not None
-        else int(manifest.get("tex_size", DEFAULT_TEX_SIZE))
+        else _require_strict_int(manifest.get("tex_size", DEFAULT_TEX_SIZE), "manifest.tex_size")
     )
     with Image.open(albedo_path) as img:
         if img.mode != "RGBA":
@@ -2406,8 +2793,9 @@ def verify_registered_model(
     # Verify joints & clips counts match
     parsed_skins = parsed_gltf.get("skins", [])
     parsed_joints = len(parsed_skins[0].get("joints", [])) if parsed_skins else 0
-    if parsed_joints != int(entry["joints"]):
-        raise ValueError(f"Joint count mismatch: glb={parsed_joints}, registry={entry['joints']}")
+    entry_joints = _require_strict_int(entry.get("joints"), "registry.joints")
+    if parsed_joints != entry_joints:
+        raise ValueError(f"Joint count mismatch: glb={parsed_joints}, registry={entry_joints}")
 
     parsed_clips = [str(a.get("name", "")) for a in parsed_gltf.get("animations", [])]
     if parsed_clips != list(entry["clips"]):

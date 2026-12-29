@@ -7,7 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-> **`v0.8.0` 컨텐츠 5배 확장 · 3단계 몬스터 리쉬 AI · Opt-in `.glb` 인프라 & `128×128` 텍스처 통일 · UI/HUD 전면 개편 (Phases 1~4 구현 완료, `ADR-015`~`ADR-018`; 독립 D3D 감사 승인 전 버전 `0.7.1` 유지)**
+> **`v0.8.0` 컨텐츠 5배 확장 · 3단계 몬스터 리쉬 AI · Opt-in `.glb` 인프라 & `128×128` 텍스처 통일 · UI/HUD 전면 개편 + Turn 12 감사 보완 (Phases 1~4 구현 및 Turn 12 `2 Critical + 17 Major + 11 Minor` 전량 수정, `ADR-015`~`ADR-018`; Turn 13 재감사 `PASS` 승인 전 버전 `0.7.1` 유지)**
+
+### Turn 12 전수 실실행 종합 감사 보완 (`docs/audit/audit_report_12.md`, `eb219cd` — `2 Critical + 17 Major + 11 Minor + XPF-F008` 전량 수정)
+- **`DBG-F036` (`Critical`, `harvest_yield_bonus` 배치 블록 무한 복제 & 34개 차익거래 차단)**: `game/simulation.py:_mine_block()`에서 채굴 직전 `world.deltas` 배치 셀 여부를 확인해 플레이어 배치 블록의 `harvest_yield_bonus`를 0으로 차단하고, `game/economy.py:HARVEST_YIELD_ELIGIBLE_BLOCKS`(천연 비설치 광석·약초·덤불/꽃 `22`종) 화이트리스트와 `hyb=0.0`/`1.0` 양 구간 `Fraction` Bellman-Ford `verify_zero_arbitrage()`(차익 `0`건, 중앙 마진 `1.2797`)를 강제했습니다.
+- **`DBG-F037` (`Critical`, `large_chest` 저장/재로드 데이터 손실 수정)**: `game/persistence.py:restore_snapshot()`의 `valid_chest_ids`에 `_CHEST_STRUCTURE_TYPES = frozenset({"chest", "large_chest"})`를 적용해 `large_chest` 36칸 전체가 `SaveStore` 디스크 왕복 후에도 100% 보존되도록 수정했습니다.
+- **`IMP-F024`~`F026` (`Major`, 도달성 380/380 · 특수 화살/폭탄 9종 · 원거리 투사체 시너지)**:
+  - `data/catalog/recipes.py`에 죽은 아이템 `13`종 레시피(연금대 `7` + 룬 제단 `6`, 총 **`298` 레시피** / 비보호 `295`)를 추가하고 `economy.py` `BASE_SELL_PRICES`에서 분리해 `380/380` 전 아이템 도달성 및 엄격 DAG·제로-차익거래를 달성했습니다(`IMP-F024`).
+  - `game/bosses.py`·`game/lifestyle.py`·`game/simulation.py`에 특수 화살 `6`종(활 사격 시 자동 우선 소비 + 추가 피해/상태이상/`silver_arrow` +25%)과 투척 폭탄 `3`종(`frost_bomb`/`fire_bomb`/`shock_orb`, 광역 피해·상태이상·안전지대 차단)을 연결했습니다(`IMP-F025`).
+  - `game/entities.py` `ProjectileEntity`에 `piercing`/`hit_ids`/`is_crit`/`bonus_damage`/`on_hit_status`/`source_is_turret` 필드를 추가하고 `combat.py`/`bosses.py`에서 `hunters_mark`(+30%)·`berserk_roar`(+12% 실피해 흡혈)·`arrow_volley` 관통·`shadow_step` 확정 치명타를 투사체 경로에 통합했습니다(`IMP-F026`).
+- **`DBG-F038`~`F044` (`Major`, 전투·안전지대·보스 영속화·메셔·작물)**:
+  - `damage_monster()`가 실제 적용된 피해(`float`)를 반환하도록 변경해 근접·7개 공격 스킬·지팡이 스플래시의 안전지대 경계 너머 디버프 주입 및 무제한 무료 흡혈을 차단하고 `venom_rain`/`meteor_strike`/`piercing_lunge`/`shadow_step`의 안전지대 진입을 막았습니다(`DBG-F038`).
+  - `simulation.step()` 치사 DoT 직후 `_handle_player_death()` 즉시 실행 및 `execute_skill`/`use_consumable`/`perform_attack`/모닥불 치유의 `PLAYING and hp > 0.0` 가드를 추가했습니다(`DBG-F039`).
+  - `combat.py:grappling_hook`에 `raycast_voxel` 시선(LOS)·안전지대 선분 교차·`0.35m` 스웹트 AABB·바닥 고체 검사를 추가해 석벽 관통 및 공허 위 텔레포트를 차단했습니다(`DBG-F040`).
+  - 원거리 적/보스 `8/8`종의 `EnemyDef.on_hit_status`를 투사체로 전파해 비-안전지대 플레이어 피격 시 정상 발동하도록 수정했습니다(`DBG-F041`).
+  - `boss_phase` 상한을 `3`으로 확장하고 `WorldSnapshot` `v4`에 `active_bosses`(최대 `8`체, `active_boss` 하위 호환 유지)·`active_boss_escorts`(최대 `24`체)를 저장·복원하도록 보강했습니다(`DBG-F042`, `DBG-F051`).
+  - `world/mesher.py:_append_herb_cross` Quads 0 & 1의 Panda3D `y-up-left` 반전 법선을 교정해 전 40블록·49청크 `bad_winding == 0`을 복원했고(`DBG-F043`), `simulation.py` 미성숙 작물 채굴 시 `CROPS[crop.crop_id].seed_item`을 반환하도록 수정했습니다(`DBG-F044`).
+- **`DBG-F045`~`F046` (`Major`, 가방/상점 필터 통합 & 검색창 입력 격리)**: `inventory.classify_item_category()`로 `380/380` 전 아이템을 `gear`(120)/`resource`(146)/`consumable`(114)으로 통일해 가방(`86`종) 및 상점 포션(`32`종) 누락과 `kind="consumable"` 정렬 버킷을 교정했고(`DBG-F045`), `hud._craft_search_field.active == True` 동안 `app._on_input()` 전역 단축키를 억제(`Enter` 제출/`Esc` 닫기)했습니다(`DBG-F046`).
+- **`DBG-F047`~`F049`, `SEC-F009`~`F011`, `DBG-F053` (`Major`/`Minor`, Opt-in GLB Panda3D 실호환 · Fail-Closed 보안 · OOM/스테이징)**:
+  - `GlbRigHandle.set_local_offset()`(`setPos` 우선)·`set_tint()`(`setColorScale` 우선, 텍스처 GLB 중립 `(1,1,1,1)` 틴트)를 추가하고 `entity_renderer.py`를 전환해 실제 Panda3D `NodePath`/`Actor` 크래시와 무작동을 해소했으며, `(resolved_path, mtime_ns, size)` SHA·템플릿 캐시 및 `actor is not root` 이중 `removeNode()` 방지를 적용했습니다(`DBG-F047`, `DBG-F053`).
+  - `model_loader.py`에서 64-hex `sha256` 필수 Fail-Closed(`SEC-F009`), `height` 유한/`(0, 100]`/`OverflowError`/`bool` 차단(`SEC-F011`), `schema_version` 비-`bool` 검증을 `validate_model_registry()`와 `try_build_glb_rig()` 양쪽에 적용했습니다.
+  - `tools/import_glb.py`에서 퇴화 메쉬(`raw_h < 1e-4`, `h2 < 1e-4`) 거부 및 임시 스테이징 `--verify` 원자적 교체/롤백(`DBG-F048`), 전 버퍼/애니메이션 `math.isfinite` 및 `0 <= idx < v_count`(`DBG-F049`), bufferless `accessor.count` 상한(`<= 4_000_000`, `<= 64 MB`)·`bool`-as-`int` 거부·`images[*].bufferView`/`WEIGHTS_0` 경계 검사·반복 스택 DFS(`depth <= 256` + 순환 탐지)(`SEC-F010`), `pure` 백엔드 중복 지오메트리 추출 제거를 적용했습니다(`registry.json` 빈 `{}` 유지).
+- **`IMP-F027`~`F030`, `DBG-F050`~`F052`, `SEC-F012`~`F013` (`Minor` 11건) & `XPF-F008`**:
+  - `ko.json` `1,280`키(`+20`: `status.*` `9`키, `label.shop_empty_filter`, `label.tt_*` `10`키) 및 `X`/`K` 조작키 안내 갱신, `INVENTORY` 중 `K` 전환, 툴팁 `10`종 확장 스탯 + 전 `7`슬롯 `[정보]` 버튼, `STATUS_NEG_BG`/`STATUS_POS_BG` 배경 적용, `pyproject.toml` `"data/models/*.json"` 추가, 루트 D3D 문서 10종 동기화(`IMP-F027`~`F030`).
+  - `poison` DoT `3.5` SSoT 통일, `crystal_fishing_rod` 사거리 `7.5`/보너스 `0.25` 및 대시 스태미나 클램프, `venom_rain` `4.0s` 독 장판·`meteor_strike` `0.6s` 예고 장판(`IMP-F028`); 수중 캠프/안전마진 위배 스폰 차단·언로드 DoT 전 원거리 디스폰·`MAX_ACTIVE_MOBS=36` 레어 미끼 캡·안전지대 경계 `stuck_timer`·탑승 대시 하차(`DBG-F050`); 장비 해제 시 `shield` 클램프·포탑 투사체 명중 상태이상·`upgrade_gear("body")` 별칭(`DBG-F051`); HUD/여관 `effective_max_stamina()`·오버레이 `[X]` 클릭 가드·`app.craft_recipe()`/`upgrade_gear()` `INVENTORY`+생존 가드(`DBG-F052`).
+  - `StatusEffectInstance` `OverflowError`/상한 및 `persistence.py` `SKILLS`/`ENEMIES` 화이트리스트·`equipped_skills` 중복 제거·복원 `shield` `50%` 클램프(`SEC-F012`), `hud.py` 전 수치 경로 `±1e308`/`NaN`/`10**5000` 정제(`SEC-F013`), 그리고 전 항목 회귀 스위트 `tests/test_turn12_audit_regressions.py` 추가(`XPF-F008`).
 
 ### Phase 1 — 내부 시스템 · 채집 기반 · 상태이상 · 7슬롯 장비 · 스키마 `v4` · 3단계 리쉬 AI (`ADR-015`, `ADR-016`)
 - **모듈형 카탈로그 패키지 (`src/voxel_frontier/data/catalog/`)**: 단일 `catalog.py`를 `12`개 도메인 모듈(`__init__`, `i18n`, `blocks`, `status_effects`, `items_gathering`, `items_consumables`, `items_equipment`, `items_structures`, `recipes`, `enemies`, `skills`, `milestones`)로 분할하고 기존 공개 심볼을 100% 재수출했습니다.
@@ -18,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **전 몬스터 3단계 리쉬 · 원점복귀 · 원거리 디스폰 · `MAX_ACTIVE_MOBS=36`**: `MonsterEntity`에 `home_pos`/`ai_state`(`idle`/`chase`/`returning`)/`tier`/`escort_leader_id`/`camp_id`를 추가해 부하 `18m` 어그로 동기화, 보스 귀환 `12%/s` HP 회복, `6s` 끼임 로드 지상 복귀(미로드 `ensure_chunk` 금지), 원거리 디스폰(`64/96/120m`) + 경량 `elite_camps`(상한 `256`, `<=52m` 재방문 복원), 전역 `MAX_ACTIVE_MOBS=36`(`24+12`) 자동 정리를 구현했습니다.
 
 ### Phase 2 — 5배 컨텐츠 확장 · 15스킬 · 40몬스터(중간보스 8 + 레어보스 5) · 380아이템 제로-차익거래 (`ADR-015`, `ADR-016`)
-- **카탈로그 5배 확장**: **`ITEMS=380`**(기존 `79`+Phase 1 `40`+신규 `261`: 7슬롯 장비 `120`·`10`종 3피스 `SET_BONUSES`·음식/물약/스킬서 `9`/미끼 `5`/화살·폭탄 `100`·채집/소재 `115`·구조물/탈것/증표 `45`), **`RECIPES=285`**(`8` 제작대: 맨손 `20`/작업대 `55`/용광로 `22`/대장간 모루 `68`/가죽 직조대 `34`/요리솥 `36`/연금대 `28`/룬 제단 `22`, 엄격 비순환 DAG · 미사용 자원 `0`), **`STRUCTURES=40`**(신규 제작대 `3` + 레어보스 트로피 + 대형 보관함/성벽/철문/가로등/포탑 `3`/함정 `3`).
+- **카탈로그 5배 확장**: **`ITEMS=380`**(기존 `79`+Phase 1 `40`+신규 `261`: 7슬롯 장비 `120`·`10`종 3피스 `SET_BONUSES`·음식/물약/스킬서 `9`/미끼 `5`/화살·폭탄 `100`·채집/소재 `115`·구조물/탈것/증표 `45`), **`RECIPES=285`**(Turn 12에서 `298`로 확장; `8` 제작대, 엄격 비순환 DAG · 미사용 자원 `0`), **`STRUCTURES=40`**(신규 제작대 `3` + 레어보스 트로피 + 대형 보관함/성벽/철문/가로등/포탑 `3`/함정 `3`).
 - **15종 액티브 스킬 & 40종 몬스터/16보스**: `SKILLS=15`(Lv3/4/6 자동 해금 `3` + 스킬서 `9` + 기존 `3`, 7종 무기군·화살통/마도서 차별화, `is_offensive` 안전지대 분기), `ENEMIES=40`/`MOB_PHYSICS=40`(일반 `24` + 중간보스 `8` + 레어보스 `5` + 메인보스 `3`, 혼합 `escort_squad`, 보스 패턴/페이즈/골드·전리품 보상, `PEDESTAL_SPECS` `MAIN_BOSS_IDS` 격리).
 - **2계층 제로-차익거래 경제 & 3D 절차적 비주얼**: `economy.py` `SELL_PRICES=374` + `PROTECTED_ITEMS=6` = `380` 및 `verify_zero_arbitrage()`(`Fraction` Bellman-Ford 중앙 마진 `1.2800`, 차익 `0`건), `world_renderer.py`/`mesh_builders.py`/`entity_renderer.py` 전 `40`종 구조물 및 `40`종 몬스터(중간보스 왕관·레어보스 신화 링) 3D 렌더링.
 
@@ -27,12 +51,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Opt-in 런타임 로더 (`render/model_loader.py`) & 빈 기본 레지스트리 (`data/models/registry.json`)**: 기본 `registry.json`은 `{"schema_version": 1, "models": {}}`(번들 `.glb` `0`건)으로 `0ms` 절차적 폴백을 보장하고, 등록 시에만 심볼릭 링크/경계/SHA-256 검증 후 지연 `direct.actor.Actor` 로드 및 `idle/walk/attack/hurt/die` 클립 매핑을 수행합니다. `voxel_frontier.spec`에 `data/models` 번들링을, `app.py --self-check`에 `validate_model_registry()`(`models=0`) 검증을 통합했습니다.
 - **`128×128` 절차적 텍스처 통일 (`render/atlas.py`, `mesh_builders.py`, `entity_renderer.py`)**: 상한 `128` 캐시 기반 `build_character_texture_128()`/`load_character_texture_128()`로 히어로·`40`종 몬스터·`5`역할 NPC에 `128×128` 텍스처를 일관 적용하고 `EntityRenderer`에 Opt-in `try_build_glb_rig()` 훅을 통합했습니다.
 
-### Phase 4 — UI/HUD 전면 개편 · `app.py` 배선 · `ko.json` `1,260`키 (`ADR-015`~`ADR-018`)
+### Phase 4 — UI/HUD 전면 개편 · `app.py` 배선 · `ko.json` `1,260`→`1,280`키 (`ADR-015`~`ADR-018`)
 - **`render/hud.py`, `render/ui_theme.py`, `app.py`, `data/i18n/ko.json`**:
   - `show_inventory`: `7`슬롯 장비창 + 세트 효과 요약 + 확장 스탯(공격/방어/치명/흡혈/반사/이속), `54`칸 배낭(페이지·`4`필터 탭·`정렬`/`병합`/`스킬 (K)` 버튼), `8`제작대 `11`카테고리 탭·스테이션 필터·검색·페이지네이션.
   - `show_storage` (`36`칸 보관함 + `54`칸 배낭 + `백팩 모두 넣기`), `show_shop` (카테고리 필터 탭 + `374` 판매 품목 페이지네이션).
   - 상시 HUD: `4`슬롯 동적 스킬바(`R/V/C/X`), `9`종 활성 상태이상 표시 바, `show_skills(sim)` (`K`/`Esc`, `15`스킬 장착/해제 모달 + `_skills_open` 입력 격리), 중간/레어/메인 보스 티어 배지 + 호위 수 보스바, 미니맵 정예 캠프(주황)/레어보스(금·보라) 핍 — 전 상시 위젯 정상 프레임 `.text` 쓰기 `0`회(dirty-check) 및 전 모달 `**_click_kw(...)` 유지.
-  - `data/i18n/ko.json` `1,260`키(중복 `0`, 미사용 `0`, `n=3,4,5` 한국어 약어 충돌 `0`, `hud.py` 하드코딩 한글 `0`).
+  - `data/i18n/ko.json` `1,260`키(Turn 12 보완으로 `1,280`키 확장; 중복 `0`, 미사용 `0`, `n=3,4,5` 한국어 약어 충돌 `0`, `hud.py` 하드코딩 한글 `0`).
 
 ## [0.7.1] - 2026-12-29
 

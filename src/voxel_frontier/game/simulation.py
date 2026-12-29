@@ -22,7 +22,7 @@ from voxel_frontier.core.types import (
     Vec3, WORLD_HEIGHT, WorldMeta, _finite_float,
 )
 from voxel_frontier.data.catalog import (
-    BLOCKS, ITEMS, MAX_UPGRADE_LEVEL, RECIPE_MAP, RecipeDef, SET_BONUSES, SKILLS, STRUCTURES,
+    BLOCKS, CROPS, ITEMS, MAX_UPGRADE_LEVEL, RECIPE_MAP, RecipeDef, SET_BONUSES, SKILLS, STRUCTURES,
     UPGRADE_COSTS, get_surface_material, tr,
 )
 from voxel_frontier.game import (
@@ -77,6 +77,31 @@ _LOG_BLOCK_IDS: frozenset[BlockId] = frozenset({
     BlockId.PINE_LOG,
     BlockId.FROST_LOG,
     BlockId.CRYSTAL_LOG,
+})
+# 수확량 보너스(harvest_yield_bonus) 허용 천연 비설치 채집 블록 화이트리스트 (광석 12 + 약초 8 + 덤불/꽃)
+_HARVEST_YIELD_BONUS_BLOCKS: frozenset[BlockId] = frozenset({
+    BlockId.COAL_ORE,
+    BlockId.COPPER_ORE,
+    BlockId.IRON_ORE,
+    BlockId.CRYSTAL_ORE,
+    BlockId.TIN_ORE,
+    BlockId.SILVER_ORE,
+    BlockId.FROST_IRON_ORE,
+    BlockId.OBSIDIAN_ORE,
+    BlockId.AMBER_ORE,
+    BlockId.ANCIENT_GOLD_ORE,
+    BlockId.RUNE_STONE_ORE,
+    BlockId.AETHER_ORE,
+    BlockId.HERB_SUNLEAF,
+    BlockId.HERB_BRIAR,
+    BlockId.HERB_MOONSHROOM,
+    BlockId.HERB_FROSTMINT,
+    BlockId.HERB_SULFURMOSS,
+    BlockId.HERB_CRYSTALLOTUS,
+    BlockId.HERB_STARFLOWER,
+    BlockId.HERB_BLOODTHORN,
+    BlockId.BERRY_BUSH,
+    BlockId.FLOWER_PATCH,
 })
 _NON_WEAPON_ATK_SLOTS: tuple[str, ...] = ("offhand", "head", "body", "boots", "accessory")
 _CHEST_STRUCTURE_TYPES: frozenset[str] = frozenset({"chest", "large_chest"})
@@ -245,6 +270,7 @@ class SimulationEngine:
         self._aegis_thorns_timer: float = 0.0
         self._aegis_thorns_bonus: float = 0.0
         self._camp_check_timer: float = 6.0
+        self._hazard_zones: list[dict[str, Any]] = []
 
         if snapshot is not None:
             persistence.restore_snapshot(self, snapshot)
@@ -418,7 +444,7 @@ class SimulationEngine:
         self._tick_equip_bonuses = None
 
     def on_equipment_changed(self) -> None:
-        """장비 착용·해제·세트 변경 직후 파생 스탯 캐시를 무효화하고 HP·스태미나 상한을 클램프한다."""
+        """장비 착용·해제·세트 변경 직후 파생 스탯 캐시를 무효화하고 HP·스태미나·보호막 상한을 클램프한다."""
         self._invalidate_step_caches()
         p = self.player
         max_hp = self.effective_max_hp()
@@ -427,6 +453,18 @@ class SimulationEngine:
             p.hp = min(float(p.hp), max_hp)
         if _is_finite_real(p.stamina):
             p.stamina = min(float(p.stamina), max_stam)
+        se = getattr(p, "status_effects", None)
+        if isinstance(se, dict) and status_engine.STATUS_SHIELD in se:
+            entry = status_engine.sanitize_status_entry(
+                se.get(status_engine.STATUS_SHIELD),
+                expected_id=status_engine.STATUS_SHIELD,
+            )
+            cap = max_hp * status_engine.SHIELD_MAX_HP_RATIO
+            if entry is None or cap <= 0.0:
+                se.pop(status_engine.STATUS_SHIELD, None)
+            elif entry["power"] > cap:
+                entry["power"] = cap
+                se[status_engine.STATUS_SHIELD] = entry
 
     def _spawn_monster(self, enemy_id: str, wx: int, wz: int, is_raider: bool = False) -> MonsterEntity | None:
         return bosses.spawn_monster(self, enemy_id, wx, wz, is_raider)
@@ -434,8 +472,8 @@ class SimulationEngine:
     def _kill_monster(self, mob: MonsterEntity, events: list[GameEvent]) -> None:
         bosses.kill_monster(self, mob, events)
 
-    def _damage_monster(self, mob: MonsterEntity, dmg: int, knock: float, src_x: float, src_z: float, hit_stop: float, is_crit: bool, events: list[GameEvent]) -> None:
-        bosses.damage_monster(self, mob, dmg, knock, src_x, src_z, hit_stop, is_crit, events)
+    def _damage_monster(self, mob: MonsterEntity, dmg: int, knock: float, src_x: float, src_z: float, hit_stop: float, is_crit: bool, events: list[GameEvent]) -> float:
+        return bosses.damage_monster(self, mob, dmg, knock, src_x, src_z, hit_stop, is_crit, events)
 
     def _damage_player(
         self,
@@ -665,16 +703,17 @@ class SimulationEngine:
         return compute_craft_availability(self.inventory, recipe, near_stations=self.near_stations())
 
     def upgrade_info(self, slot_key: str) -> UpgradeInfo:
-        if slot_key not in _UPGRADE_DELTAS:
+        norm_key = "armor" if slot_key == "body" else slot_key
+        if norm_key not in _UPGRADE_DELTAS:
             return UpgradeInfo(slot_key, 0, MAX_UPGRADE_LEVEL, {}, {}, False, "", 0.0, False)
-        level = max(0, min(MAX_UPGRADE_LEVEL, self.player.gear_upgrades.get(slot_key, 0)))
+        level = max(0, min(MAX_UPGRADE_LEVEL, self.player.gear_upgrades.get(norm_key, 0)))
         costs = dict(UPGRADE_COSTS.get(level, ()))
         missing = {iid: (ow, req) for iid, req in costs.items() if (ow := self.inventory.count_item(iid)) < req}
         has_station = self.near_station("workbench") or self.near_station("furnace") or self.near_station("smithy_anvil")
-        stat_key, stat_val = _UPGRADE_DELTAS[slot_key]
+        stat_key, stat_val = _UPGRADE_DELTAS[norm_key]
         if level >= MAX_UPGRADE_LEVEL:
             stat_val = 0.0
-        return UpgradeInfo(slot_key, level, MAX_UPGRADE_LEVEL, costs, missing, has_station, stat_key, stat_val, level < MAX_UPGRADE_LEVEL and has_station and not missing)
+        return UpgradeInfo(norm_key, level, MAX_UPGRADE_LEVEL, costs, missing, has_station, stat_key, stat_val, level < MAX_UPGRADE_LEVEL and has_station and not missing)
 
     def can_place_active_at(self, block_pos: tuple[int, int, int] | None, target_pos: tuple[int, int, int] | None = None) -> bool:
         """활성 아이템의 배치·경작·파종·탈것 설치 가능 여부를 단일 기준으로 판정한다."""
@@ -872,8 +911,9 @@ class SimulationEngine:
         return res
 
     def upgrade_gear(self, slot_key: str) -> ActionResult:
-        info = self.upgrade_info(slot_key)
-        if slot_key not in _UPGRADE_DELTAS:
+        norm_key = "armor" if slot_key == "body" else slot_key
+        info = self.upgrade_info(norm_key)
+        if norm_key not in _UPGRADE_DELTAS:
             return ActionResult(False, "toast.no_materials")
         if not info.has_station:
             return ActionResult(False, "toast.upgrade_need_station")
@@ -884,9 +924,9 @@ class SimulationEngine:
         for item_id, qty in info.costs.items():
             self.inventory.remove_item(item_id, qty)
         new_level = info.level + 1
-        self.player.gear_upgrades[slot_key] = new_level
-        self._pending_events.append(make_event(EventKind.UPGRADE_DONE, slot_key=slot_key, level=new_level))
-        return ActionResult(True, data={"slot": slot_key, "level": new_level})
+        self.player.gear_upgrades[norm_key] = new_level
+        self._pending_events.append(make_event(EventKind.UPGRADE_DONE, slot_key=norm_key, level=new_level))
+        return ActionResult(True, data={"slot": norm_key, "level": new_level})
 
     def transfer_item_to_active_chest(self, container: str, slot_idx: int) -> bool:
         return bool(self.active_chest_id and self.active_chest_id in self.chests and transfer_to_chest(self.inventory, container, slot_idx, self.chests[self.active_chest_id]))
@@ -966,6 +1006,7 @@ class SimulationEngine:
         self._reset_fishing()
         self._reset_player_kinematics()
         self._clear_skill_buff_timers()
+        self._hazard_zones.clear()
         p.dash_inv_timer = 0.0
         se = getattr(p, "status_effects", None)
         if isinstance(se, dict):
@@ -991,6 +1032,10 @@ class SimulationEngine:
 
     def summon_rare_boss(self, boss_id: str, events: list[GameEvent] | None = None) -> MonsterEntity | None:
         return bosses.summon_rare_boss(self, boss_id, events=events)
+
+    def throw_combat_bomb(self, item_id: str, events: list[GameEvent] | None = None) -> ActionResult:
+        evs = events if events is not None else self._pending_events
+        return bosses.throw_combat_bomb(self, item_id, evs)
 
     def interact_nearest(self) -> tuple[ActionResult, list[GameEvent]]:
         events: list[GameEvent] = []
@@ -1105,6 +1150,8 @@ class SimulationEngine:
             return ActionResult(False, "toast.out_of_range"), events
         sdef = STRUCTURES[best.structure_type]
         if best.structure_type == "campfire":
+            if self.mode != GameMode.PLAYING or not _is_finite_real(p.hp) or float(p.hp) <= 0.0:
+                return ActionResult(False, "player_dead"), events
             first_act = not best.activated
             best.activated = True
             p.respawn_anchor = Vec3(best.x + 0.5, float(best.y) + 0.2, best.z + 0.5)
@@ -1223,6 +1270,11 @@ class SimulationEngine:
                 if rem_dot > 0.0:
                     p.hp = max(0.0, _finite_float(p.hp, 0.0) - rem_dot)
                     p.out_of_combat_timer = 0.0
+            if not _is_finite_real(p.hp):
+                p.hp = 0.0
+            if p.hp <= 0.0 and self.mode != GameMode.DEAD:
+                self._handle_player_death(events)
+                return events
 
             was_raid_active, was_raid_spawned, pre_raid_damage = self.clock.raid_active, self.clock.raid_spawned_today, self.clock.raid_damage_taken
             raid_trigger, dawn_trigger = self.clock.advance(dt)
@@ -1288,6 +1340,7 @@ class SimulationEngine:
             self._update_ambient_spawns(dt)
             bosses.update_monsters(self, dt, events)
             bosses.update_projectiles(self, dt, events)
+            bosses.update_hazard_zones(self, dt, events)
             bosses.update_drops(self, dt, events)
             milestones.evaluate_milestones(self, events)
             if not _is_finite_real(p.hp):
@@ -1596,21 +1649,7 @@ class SimulationEngine:
             p.was_on_ground = True
 
     def _is_consumable_item(self, idef: Any) -> bool:
-        if idef is None:
-            return False
-        if idef.kind in ("food", "potion"):
-            return True
-        if getattr(idef, "unlock_skill_id", None) is not None or getattr(idef, "summon_boss_id", None) is not None:
-            return True
-        if idef.kind == "consumable":
-            return bool(
-                getattr(idef, "grant_status", None)
-                or getattr(idef, "cleanse_negative", False)
-                or idef.hp_restore > 0
-                or idef.stamina_restore > 0
-                or idef.hunger_restore > 0
-            )
-        return False
+        return lifestyle._is_consumable_item(idef)
 
     def _consume_active_item(self, events: list[GameEvent]) -> bool:
         use_fn = getattr(lifestyle, "use_consumable", None)
@@ -1758,8 +1797,10 @@ class SimulationEngine:
             if self.crops[bpos].stage >= 3:
                 lifestyle.harvest_crop(self, bpos, events)
             else:
-                self.crops.pop(bpos)
-                self.spawn_drop("wheat_seed", 1, Vec3(bpos[0] + 0.5, bpos[1] + 0.4, bpos[2] + 0.5))
+                crop = self.crops.pop(bpos)
+                cdef = CROPS.get(crop.crop_id)
+                seed_id = cdef.seed_item if cdef is not None else "wheat_seed"
+                self.spawn_drop(seed_id, 1, Vec3(bpos[0] + 0.5, bpos[1] + 0.4, bpos[2] + 0.5))
                 events.append(make_event(EventKind.BLOCK_BROKEN, x=bpos[0], y=bpos[1], z=bpos[2], block_id=0))
             return False
         if bpos in self.structures:
@@ -1826,16 +1867,26 @@ class SimulationEngine:
                 )
             return True
         self._clear_mining()
+        # AIR 기록 전에 플레이어 배치(deltas) 여부를 먼저 확인해 배치->채굴 무한 복제를 차단한다
+        cx_d, _ = floor_div_mod(x, CHUNK_SIZE)
+        cz_d, _ = floor_div_mod(z, CHUNK_SIZE)
+        delta_bucket = self.world.deltas.get(self.world.chunk_key(cx_d, cz_d))
+        was_player_placed = (
+            isinstance(delta_bucket, dict)
+            and f"{x},{y},{z}" in delta_bucket
+            and delta_bucket[f"{x},{y},{z}"] != int(BlockId.AIR)
+        )
         self.world.set_block(x, y, z, BlockId.AIR, record_delta=True)
         self._mark_chunk_dirty_for_pos(x, z)
         drop_qty = bdef.drop_qty
-        yield_bonus = max(0.0, _finite_float(self.equipment_bonuses().get("harvest_yield_bonus", 0.0), 0.0))
-        if bdef.drop_item and yield_bonus > 0.0:
-            extra_guaranteed = int(yield_bonus)
-            frac = yield_bonus - extra_guaranteed
-            drop_qty += extra_guaranteed
-            if frac > 0.0 and self.rng.random() < frac:
-                drop_qty += 1
+        if not was_player_placed and bid in _HARVEST_YIELD_BONUS_BLOCKS and bdef.drop_item:
+            yield_bonus = max(0.0, _finite_float(self.equipment_bonuses().get("harvest_yield_bonus", 0.0), 0.0))
+            if yield_bonus > 0.0:
+                extra_guaranteed = int(yield_bonus)
+                frac = yield_bonus - extra_guaranteed
+                drop_qty += extra_guaranteed
+                if frac > 0.0 and self.rng.random() < frac:
+                    drop_qty += 1
         if bid == BlockId.FARMLAND:
             lifestyle.cleanup_crop_on_support_break(self, bpos, is_structure=False)
         elif bid in _LOG_BLOCK_IDS:
@@ -1911,6 +1962,7 @@ class SimulationEngine:
         self._clear_mining()
         self._reset_fishing()
         self._clear_skill_buff_timers()
+        self._hazard_zones.clear()
         self._reset_player_kinematics()
         p.dash_inv_timer = 0.0
         self._ensure_valid_player_pos()

@@ -66,6 +66,14 @@ _MAX_ID_LEN = 64
 _MAX_ELITE_CAMPS = 256
 _MAX_DEFEATED_SET = 256
 _EQUIPPED_SKILL_SLOTS = 4
+_MAX_ACTIVE_BOSSES = 8
+_MAX_ACTIVE_BOSS_ESCORTS = 24
+_CHEST_STRUCTURE_TYPES: frozenset[str] = frozenset({"chest", "large_chest"})
+_BOSS_TIER_PRIORITY: dict[str, int] = {
+    "main_boss": 0,
+    "rare_boss": 1,
+    "mid_boss": 2,
+}
 
 
 def _clean_id(raw: Any) -> str:
@@ -73,6 +81,19 @@ def _clean_id(raw: Any) -> str:
         return ""
     cleaned = "".join(ch for ch in raw.strip() if ord(ch) >= 32)
     return cleaned[:_MAX_ID_LEN]
+
+
+def _clamp_shield_status(status_effects: dict[str, dict[str, Any]], max_hp: float) -> None:
+    """복원된 엔티티의 보호막(shield) power를 유효 최대 체력의 50% 이하로 제한한다."""
+    shield_entry = status_effects.get("shield")
+    if not isinstance(shield_entry, dict):
+        return
+    max_shield = max(0.0, _finite_float(max_hp, 100.0) * 0.50)
+    cur_power = _finite_float(shield_entry.get("power", 0.0), 0.0)
+    if cur_power <= 0.0 or max_shield <= 0.0:
+        status_effects.pop("shield", None)
+    else:
+        shield_entry["power"] = round(min(max_shield, cur_power), 4)
 
 
 def _is_valid_pos(pos: Vec3) -> bool:
@@ -116,17 +137,25 @@ def _sanitize_str_list(raw: Any, *, allow_set: Collection[str] | None = None) ->
     return out
 
 
-def _sanitize_str_set(raw: Any, *, max_entries: int = _MAX_DEFEATED_SET) -> set[str]:
-    """문자열 집합(list/tuple/set)을 길이·제어문자 검증 후 중복 제거한다."""
+def _sanitize_str_set(
+    raw: Any,
+    *,
+    max_entries: int = _MAX_DEFEATED_SET,
+    allow_set: Collection[str] | None = None,
+) -> set[str]:
+    """문자열 집합(list/tuple/set)을 길이·제어문자·화이트리스트 검증 후 중복 제거한다."""
     if not isinstance(raw, (list, tuple, set, frozenset)):
         return set()
     out: set[str] = set()
     for entry in raw:
         cleaned = _clean_id(entry)
-        if cleaned:
-            out.add(cleaned)
-            if len(out) >= max_entries:
-                break
+        if not cleaned:
+            continue
+        if allow_set is not None and cleaned not in allow_set:
+            continue
+        out.add(cleaned)
+        if len(out) >= max_entries:
+            break
     return out
 
 
@@ -134,15 +163,16 @@ def _sanitize_skill_cooldowns_map(raw: Any, extra_ids: Collection[str] = ()) -> 
     """모든 유효 skill_id의 쿨타임을 유한 비음수 범위로 정제한다."""
     out: dict[str, float] = {sid: 0.0 for sid in SKILLS}
     for sid in DEFAULT_UNLOCKED_SKILLS:
-        out.setdefault(sid, 0.0)
+        if sid in SKILLS:
+            out.setdefault(sid, 0.0)
     for sid in extra_ids:
         cleaned = _clean_id(sid)
-        if cleaned:
+        if cleaned and cleaned in SKILLS:
             out.setdefault(cleaned, 0.0)
     if isinstance(raw, dict):
         for raw_key, raw_val in raw.items():
             sid = _clean_id(raw_key)
-            if not sid:
+            if not sid or sid not in SKILLS:
                 continue
             out[sid] = round(max(0.0, min(_MAX_SKILL_CD, _finite_float(raw_val, 0.0))), 3)
             if len(out) >= 256:
@@ -170,7 +200,7 @@ def _parse_pos_any(raw: Any) -> Vec3 | None:
 
 
 def _sanitize_elite_camps(raw: Any) -> dict[str, dict[str, Any]]:
-    """엘리트 캠프 메타데이터 맵을 최대 256개, 좌표 1e7 이내로 엄격 정제한다."""
+    """엘리트 캠프 메타데이터 맵을 최대 256개, 유효 enemy_id 및 좌표 1e7 이내로 엄격 정제한다."""
     if not isinstance(raw, dict):
         return {}
     out: dict[str, dict[str, Any]] = {}
@@ -181,7 +211,7 @@ def _sanitize_elite_camps(raw: Any) -> dict[str, dict[str, Any]]:
         if not camp_id or camp_id in out or not isinstance(raw_entry, dict):
             continue
         enemy_id = _clean_id(raw_entry.get("enemy_id"))
-        if not enemy_id:
+        if not enemy_id or enemy_id not in ENEMIES:
             continue
         home_pos = _parse_pos_any(raw_entry.get("home_pos"))
         if home_pos is None:
@@ -274,8 +304,56 @@ def _sanitize_drop(
     )
 
 
-def _sanitize_active_boss(raw: Any, seq: int) -> tuple[MonsterEntity | None, int]:
-    """저장된 활성 보스 엔티티 딕셔너리를 검증·복원한다(v1~v3 -> v4 기본값 이관 포함)."""
+def _serialize_monster_snapshot(mob: MonsterEntity, edef: Any) -> dict[str, Any] | None:
+    """살아 있는 보스 또는 보스 호위 부하를 JSON 안전 스냅샷 딕셔너리로 직렬화한다."""
+    if not isinstance(mob.enemy_id, str) or edef is None:
+        return None
+    if _finite_float(mob.hp, 0.0) <= 0.0:
+        return None
+    max_hp = max(1.0, _finite_float(mob.max_hp, float(edef.max_hp)))
+    hp = max(0.0, min(max_hp, _finite_float(mob.hp, max_hp)))
+    if hp <= 0.0:
+        return None
+    raw_phase = _safe_int(mob.boss_phase, 1)
+    boss_phase = max(1, min(3, raw_phase if raw_phase is not None else 1))
+    home_vec = mob.home_pos if isinstance(mob.home_pos, Vec3) and _is_valid_pos(mob.home_pos) else mob.pos
+    ai_state = mob.ai_state if isinstance(mob.ai_state, str) and mob.ai_state in VALID_AI_STATES else "idle"
+    default_tier = edef.tier if edef.tier in VALID_MONSTER_TIERS else ("main_boss" if edef.is_boss else "regular")
+    tier = mob.tier if isinstance(mob.tier, str) and mob.tier in VALID_MONSTER_TIERS else default_tier
+    return {
+        "entity_id": _clean_id(mob.entity_id) or "mob_0",
+        "enemy_id": mob.enemy_id,
+        "pos": [
+            round(_finite_float(mob.pos.x, 0.0), 4),
+            round(_finite_float(mob.pos.y, 0.0), 4),
+            round(_finite_float(mob.pos.z, 0.0), 4),
+        ],
+        "home_pos": [
+            round(_finite_float(home_vec.x, 0.0), 4),
+            round(_finite_float(home_vec.y, 0.0), 4),
+            round(_finite_float(home_vec.z, 0.0), 4),
+        ],
+        "hp": round(hp, 2),
+        "max_hp": round(max_hp, 2),
+        "boss_phase": boss_phase,
+        "boss_skill_timer": round(max(0.0, min(30.0, _finite_float(mob.boss_skill_timer, 4.5))), 3),
+        "slow_timer": round(max(0.0, min(10.0, _finite_float(mob.slow_timer, 0.0))), 3),
+        "facing_x": round(max(-1.0, min(1.0, _finite_float(mob.facing_x, 0.0))), 4),
+        "facing_z": round(max(-1.0, min(1.0, _finite_float(mob.facing_z, 1.0))), 4),
+        "ai_state": ai_state,
+        "tier": tier,
+        "escort_leader_id": _clean_id(mob.escort_leader_id) or None,
+        "camp_id": _clean_id(mob.camp_id) or None,
+        "status_effects": serialize_status_map(mob),
+    }
+
+
+def _sanitize_active_boss(
+    raw: Any,
+    seq: int,
+    seen_ids: set[str] | None = None,
+) -> tuple[MonsterEntity | None, int]:
+    """저장된 활성 보스 엔티티 딕셔너리를 검증·복원한다(v1~v3 -> v4 기본값 이관 및 3페이즈 보존)."""
     if not isinstance(raw, dict):
         return None, seq
     enemy_id = raw.get("enemy_id")
@@ -297,9 +375,15 @@ def _sanitize_active_boss(raw: Any, seq: int) -> tuple[MonsterEntity | None, int
     if hp <= 0.0:
         return None, seq
     hp = min(max_hp, hp)
-    default_phase = 2 if hp <= max_hp * 0.5 else 1
+    max_phase = max(1, min(3, getattr(edef, "phase", 2)))
+    if max_phase >= 3 and hp <= max_hp * 0.35:
+        default_phase = 3
+    elif max_phase >= 2 and hp <= max_hp * 0.5:
+        default_phase = 2
+    else:
+        default_phase = 1
     raw_phase = _safe_int(raw.get("boss_phase", default_phase), default_phase)
-    boss_phase = 2 if (raw_phase is not None and raw_phase >= 2) else 1
+    boss_phase = max(1, min(3, raw_phase if raw_phase is not None else default_phase))
     skill_timer = max(0.0, min(30.0, _finite_float(raw.get("boss_skill_timer", 4.5), 4.5)))
     slow_timer = max(0.0, min(10.0, _finite_float(raw.get("slow_timer", 0.0), 0.0)))
     facing_x = max(-1.0, min(1.0, _finite_float(raw.get("facing_x", 0.0), 0.0)))
@@ -312,13 +396,16 @@ def _sanitize_active_boss(raw: Any, seq: int) -> tuple[MonsterEntity | None, int
     escort_leader_id = _clean_id(raw.get("escort_leader_id")) or None
     camp_id = _clean_id(raw.get("camp_id")) or None
     status_effects = sanitize_status_map(raw.get("status_effects"))
+    _clamp_shield_status(status_effects, max_hp)
     raw_id = raw.get("entity_id")
     candidate = raw_id.strip() if isinstance(raw_id, str) else ""
-    if candidate and len(candidate) <= _MAX_ID_LEN:
+    if candidate and len(candidate) <= _MAX_ID_LEN and (seen_ids is None or candidate not in seen_ids):
         entity_id = candidate
         seq = max(seq, _parse_seq(entity_id, "boss_"), _parse_seq(entity_id, "mob_"))
     else:
         seq += 1
+        while seen_ids is not None and f"boss_{seq}" in seen_ids:
+            seq += 1
         entity_id = f"boss_{seq}"
     return (
         MonsterEntity(
@@ -336,6 +423,81 @@ def _sanitize_active_boss(raw: Any, seq: int) -> tuple[MonsterEntity | None, int
             ai_state=ai_state,
             tier=tier,
             escort_leader_id=escort_leader_id,
+            camp_id=camp_id,
+            status_effects=status_effects,
+        ),
+        seq,
+    )
+
+
+def _sanitize_active_escort(
+    raw: Any,
+    seq: int,
+    *,
+    valid_leader_ids: set[str],
+    seen_ids: set[str] | None = None,
+) -> tuple[MonsterEntity | None, int]:
+    """활성 보스에 종속된 호위 부하 딕셔너리를 검증·복원한다."""
+    if not isinstance(raw, dict):
+        return None, seq
+    enemy_id = raw.get("enemy_id")
+    if not isinstance(enemy_id, str):
+        return None, seq
+    edef = ENEMIES.get(enemy_id)
+    if edef is None or edef.is_boss:
+        return None, seq
+    leader_id = _clean_id(raw.get("escort_leader_id"))
+    if not leader_id or leader_id not in valid_leader_ids:
+        return None, seq
+    try:
+        pos = Vec3.from_list(raw["pos"])
+    except (KeyError, TypeError, ValueError):
+        return None, seq
+    if not _is_valid_pos(pos):
+        return None, seq
+    home_pos = _parse_pos_any(raw.get("home_pos")) or pos.copy()
+    base_max = float(edef.max_hp)
+    max_hp = max(1.0, min(base_max * 2.0, _finite_float(raw.get("max_hp", base_max), base_max)))
+    hp = _finite_float(raw.get("hp", 0.0), 0.0)
+    if hp <= 0.0:
+        return None, seq
+    hp = min(max_hp, hp)
+    slow_timer = max(0.0, min(10.0, _finite_float(raw.get("slow_timer", 0.0), 0.0)))
+    facing_x = max(-1.0, min(1.0, _finite_float(raw.get("facing_x", 0.0), 0.0)))
+    facing_z = max(-1.0, min(1.0, _finite_float(raw.get("facing_z", 1.0), 1.0)))
+    raw_ai = raw.get("ai_state", "idle")
+    ai_state = raw_ai if isinstance(raw_ai, str) and raw_ai in VALID_AI_STATES else "idle"
+    default_tier = edef.tier if edef.tier in VALID_MONSTER_TIERS else "regular"
+    raw_tier = raw.get("tier", default_tier)
+    tier = raw_tier if isinstance(raw_tier, str) and raw_tier in VALID_MONSTER_TIERS else default_tier
+    camp_id = _clean_id(raw.get("camp_id")) or None
+    status_effects = sanitize_status_map(raw.get("status_effects"))
+    _clamp_shield_status(status_effects, max_hp)
+    raw_id = raw.get("entity_id")
+    candidate = raw_id.strip() if isinstance(raw_id, str) else ""
+    if candidate and len(candidate) <= _MAX_ID_LEN and (seen_ids is None or candidate not in seen_ids):
+        entity_id = candidate
+        seq = max(seq, _parse_seq(entity_id, "mob_"), _parse_seq(entity_id, "escort_"))
+    else:
+        seq += 1
+        while seen_ids is not None and f"mob_{seq}" in seen_ids:
+            seq += 1
+        entity_id = f"mob_{seq}"
+    return (
+        MonsterEntity(
+            entity_id=entity_id,
+            enemy_id=enemy_id,
+            pos=pos,
+            hp=hp,
+            max_hp=max_hp,
+            slow_timer=slow_timer,
+            boss_phase=1,
+            facing_x=facing_x,
+            facing_z=facing_z,
+            home_pos=home_pos,
+            ai_state=ai_state,
+            tier=tier,
+            escort_leader_id=leader_id,
             camp_id=camp_id,
             status_effects=status_effects,
         ),
@@ -440,8 +602,8 @@ def _restore_player(sim: SimulationEngine, pd: dict[str, Any]) -> tuple[PlayerSt
 
     boss_allow = {bid for bid, edef in ENEMIES.items() if edef.is_boss}
     defeated_bosses = _sanitize_str_list(pd.get("defeated_bosses", []), allow_set=boss_allow)
-    defeated_midbosses = _sanitize_str_set(pd.get("defeated_midbosses"))
-    defeated_rare_bosses = _sanitize_str_set(pd.get("defeated_rare_bosses"))
+    defeated_midbosses = _sanitize_str_set(pd.get("defeated_midbosses"), allow_set=ENEMIES)
+    defeated_rare_bosses = _sanitize_str_set(pd.get("defeated_rare_bosses"), allow_set=ENEMIES)
     completed_milestones = _sanitize_str_list(pd.get("completed_milestones", []), allow_set=MILESTONE_MAP)
     discovered_landmarks = _sanitize_str_list(pd.get("discovered_landmarks", []))
     plan = getattr(sim.world, "settlement_plan", None)
@@ -472,7 +634,7 @@ def _restore_player(sim: SimulationEngine, pd: dict[str, Any]) -> tuple[PlayerSt
 
     raw_unlocked = pd.get("unlocked_skills")
     if isinstance(raw_unlocked, (list, tuple, set, frozenset)):
-        unlocked_skills = _sanitize_str_set(raw_unlocked)
+        unlocked_skills = _sanitize_str_set(raw_unlocked, allow_set=SKILLS)
         if not unlocked_skills:
             unlocked_skills = set(DEFAULT_UNLOCKED_SKILLS)
     else:
@@ -481,14 +643,19 @@ def _restore_player(sim: SimulationEngine, pd: dict[str, Any]) -> tuple[PlayerSt
     raw_equipped = pd.get("equipped_skills")
     if isinstance(raw_equipped, (list, tuple)):
         equipped_skills: list[str] = []
+        seen_eq: set[str] = set()
         for entry in raw_equipped[:_EQUIPPED_SKILL_SLOTS]:
             cleaned = _clean_id(entry)
-            equipped_skills.append(cleaned if cleaned and cleaned in unlocked_skills else "")
+            if cleaned and cleaned in SKILLS and cleaned in unlocked_skills and cleaned not in seen_eq:
+                seen_eq.add(cleaned)
+                equipped_skills.append(cleaned)
+            else:
+                equipped_skills.append("")
         while len(equipped_skills) < _EQUIPPED_SKILL_SLOTS:
             equipped_skills.append("")
     else:
         equipped_skills = [
-            sid if (not sid or sid in unlocked_skills) else ""
+            sid if (not sid or (sid in SKILLS and sid in unlocked_skills)) else ""
             for sid in DEFAULT_EQUIPPED_SKILLS
         ]
 
@@ -554,8 +721,8 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
     p = sim.player
     boss_allow = {bid for bid, edef in ENEMIES.items() if edef.is_boss}
     defeated_bosses = _sanitize_str_list(list(p.defeated_bosses), allow_set=boss_allow)
-    defeated_midbosses = sorted(_sanitize_str_set(getattr(p, "defeated_midbosses", set())))
-    defeated_rare_bosses = sorted(_sanitize_str_set(getattr(p, "defeated_rare_bosses", set())))
+    defeated_midbosses = sorted(_sanitize_str_set(getattr(p, "defeated_midbosses", set()), allow_set=ENEMIES))
+    defeated_rare_bosses = sorted(_sanitize_str_set(getattr(p, "defeated_rare_bosses", set()), allow_set=ENEMIES))
     completed_milestones = _sanitize_str_list(list(p.completed_milestones), allow_set=MILESTONE_MAP)
     discovered_landmarks = _sanitize_str_list(list(p.discovered_landmarks))
     plan = getattr(sim.world, "settlement_plan", None)
@@ -575,15 +742,20 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
     atk_mult = max(1.0, min(_MAX_BUFF_MULT, _finite_float(p.buff_attack_mult, 1.0))) if atk_timer > 0.0 else 1.0
     spd_mult = max(1.0, min(_MAX_BUFF_MULT, _finite_float(p.buff_speed_mult, 1.0))) if spd_timer > 0.0 else 1.0
 
-    unlocked_skills = _sanitize_str_set(getattr(p, "unlocked_skills", DEFAULT_UNLOCKED_SKILLS))
+    unlocked_skills = _sanitize_str_set(getattr(p, "unlocked_skills", DEFAULT_UNLOCKED_SKILLS), allow_set=SKILLS)
     if not unlocked_skills:
         unlocked_skills = set(DEFAULT_UNLOCKED_SKILLS)
     raw_eq_skills = getattr(p, "equipped_skills", DEFAULT_EQUIPPED_SKILLS)
     equipped_skills: list[str] = []
+    seen_eq_exp: set[str] = set()
     if isinstance(raw_eq_skills, (list, tuple)):
         for entry in raw_eq_skills[:_EQUIPPED_SKILL_SLOTS]:
             cleaned = _clean_id(entry)
-            equipped_skills.append(cleaned if cleaned and cleaned in unlocked_skills else "")
+            if cleaned and cleaned in SKILLS and cleaned in unlocked_skills and cleaned not in seen_eq_exp:
+                seen_eq_exp.add(cleaned)
+                equipped_skills.append(cleaned)
+            else:
+                equipped_skills.append("")
     while len(equipped_skills) < _EQUIPPED_SKILL_SLOTS:
         equipped_skills.append("")
 
@@ -669,48 +841,43 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
             }
         )
 
-    active_boss_data: dict[str, Any] | None = None
+    boss_candidates: list[tuple[int, dict[str, Any]]] = []
     for mob in sim.monsters:
         if not isinstance(mob.enemy_id, str):
             continue
         edef = ENEMIES.get(mob.enemy_id)
-        if edef is not None and edef.is_boss and _finite_float(mob.hp, 0.0) > 0.0:
-            max_hp = max(1.0, _finite_float(mob.max_hp, float(edef.max_hp)))
-            hp = max(0.0, min(max_hp, _finite_float(mob.hp, max_hp)))
-            if hp <= 0.0:
+        if edef is None or not edef.is_boss:
+            continue
+        serialized = _serialize_monster_snapshot(mob, edef)
+        if serialized is None:
+            continue
+        prio = _BOSS_TIER_PRIORITY.get(str(serialized.get("tier", "")), 3)
+        boss_candidates.append((prio, serialized))
+    boss_candidates.sort(key=lambda pair: pair[0])
+    active_bosses_data: list[dict[str, Any]] = [
+        entry for _, entry in boss_candidates[:_MAX_ACTIVE_BOSSES]
+    ]
+    active_boss_data: dict[str, Any] | None = (
+        dict(active_bosses_data[0]) if active_bosses_data else None
+    )
+
+    active_boss_ids = {str(b["entity_id"]) for b in active_bosses_data}
+    active_escorts_data: list[dict[str, Any]] = []
+    if active_boss_ids:
+        for mob in sim.monsters:
+            if len(active_escorts_data) >= _MAX_ACTIVE_BOSS_ESCORTS:
+                break
+            if not isinstance(mob.enemy_id, str):
                 continue
-            raw_phase = _safe_int(mob.boss_phase, 1)
-            home_vec = mob.home_pos if isinstance(mob.home_pos, Vec3) and _is_valid_pos(mob.home_pos) else mob.pos
-            ai_state = mob.ai_state if isinstance(mob.ai_state, str) and mob.ai_state in VALID_AI_STATES else "idle"
-            default_tier = edef.tier if edef.tier in VALID_MONSTER_TIERS else "main_boss"
-            tier = mob.tier if isinstance(mob.tier, str) and mob.tier in VALID_MONSTER_TIERS else default_tier
-            active_boss_data = {
-                "entity_id": mob.entity_id,
-                "enemy_id": mob.enemy_id,
-                "pos": [
-                    round(_finite_float(mob.pos.x, 0.0), 4),
-                    round(_finite_float(mob.pos.y, 0.0), 4),
-                    round(_finite_float(mob.pos.z, 0.0), 4),
-                ],
-                "home_pos": [
-                    round(_finite_float(home_vec.x, 0.0), 4),
-                    round(_finite_float(home_vec.y, 0.0), 4),
-                    round(_finite_float(home_vec.z, 0.0), 4),
-                ],
-                "hp": round(hp, 2),
-                "max_hp": round(max_hp, 2),
-                "boss_phase": 2 if (raw_phase is not None and raw_phase >= 2) else 1,
-                "boss_skill_timer": round(max(0.0, min(30.0, _finite_float(mob.boss_skill_timer, 4.5))), 3),
-                "slow_timer": round(max(0.0, min(10.0, _finite_float(mob.slow_timer, 0.0))), 3),
-                "facing_x": round(max(-1.0, min(1.0, _finite_float(mob.facing_x, 0.0))), 4),
-                "facing_z": round(max(-1.0, min(1.0, _finite_float(mob.facing_z, 1.0))), 4),
-                "ai_state": ai_state,
-                "tier": tier,
-                "escort_leader_id": _clean_id(mob.escort_leader_id) or None,
-                "camp_id": _clean_id(mob.camp_id) or None,
-                "status_effects": serialize_status_map(mob),
-            }
-            break
+            edef = ENEMIES.get(mob.enemy_id)
+            if edef is None or edef.is_boss:
+                continue
+            leader_id = _clean_id(getattr(mob, "escort_leader_id", None))
+            if not leader_id or leader_id not in active_boss_ids:
+                continue
+            serialized_escort = _serialize_monster_snapshot(mob, edef)
+            if serialized_escort is not None:
+                active_escorts_data.append(serialized_escort)
 
     riding_id = (
         p.riding_vehicle_id
@@ -758,6 +925,8 @@ def export_snapshot(sim: SimulationEngine) -> WorldSnapshot:
         active_boss=active_boss_data,
         riding_vehicle_id=riding_id,
         elite_camps=elite_camps,
+        active_bosses=active_bosses_data,
+        active_boss_escorts=active_escorts_data,
     )
 
 
@@ -803,7 +972,9 @@ def restore_snapshot(sim: SimulationEngine, snap: WorldSnapshot) -> None:
         sim.structures[(clean_st.x, clean_st.y, clean_st.z)] = clean_st
 
     valid_chest_ids = {
-        st.struct_id for st in sim.structures.values() if st.structure_type == "chest"
+        st.struct_id
+        for st in sim.structures.values()
+        if st.structure_type in _CHEST_STRUCTURE_TYPES
     }
     if isinstance(snap.chests, dict):
         for raw_sid, slots in snap.chests.items():
@@ -869,11 +1040,51 @@ def restore_snapshot(sim: SimulationEngine, snap: WorldSnapshot) -> None:
         if drop is not None:
             sim.drops.append(drop)
 
+    raw_boss_entries: list[Any] = []
     if snap.active_boss is not None:
-        boss, sim._mob_seq = _sanitize_active_boss(snap.active_boss, sim._mob_seq)
+        raw_boss_entries.append(snap.active_boss)
+    raw_bosses = getattr(snap, "active_bosses", None)
+    if isinstance(raw_bosses, list):
+        raw_boss_entries.extend(raw_bosses)
+
+    seen_boss_ids: set[str] = set()
+    restored_boss_ids: set[str] = set()
+    for raw_b in raw_boss_entries:
+        if len(restored_boss_ids) >= _MAX_ACTIVE_BOSSES:
+            break
+        if isinstance(raw_b, dict):
+            cand_id = _clean_id(raw_b.get("entity_id"))
+            if cand_id and cand_id in seen_boss_ids:
+                continue
+        boss, sim._mob_seq = _sanitize_active_boss(raw_b, sim._mob_seq, seen_ids=seen_boss_ids)
         if boss is not None:
+            seen_boss_ids.add(boss.entity_id)
+            restored_boss_ids.add(boss.entity_id)
             repel_monster_out_of_safe_zone(sim, boss, extra_margin=2.0)
             sim.monsters.append(boss)
+
+    raw_escorts = getattr(snap, "active_boss_escorts", None)
+    if restored_boss_ids and isinstance(raw_escorts, list):
+        seen_mob_ids: set[str] = set(seen_boss_ids)
+        restored_escort_count = 0
+        for raw_e in raw_escorts:
+            if restored_escort_count >= _MAX_ACTIVE_BOSS_ESCORTS:
+                break
+            if isinstance(raw_e, dict):
+                cand_eid = _clean_id(raw_e.get("entity_id"))
+                if cand_eid and cand_eid in seen_mob_ids:
+                    continue
+            escort, sim._mob_seq = _sanitize_active_escort(
+                raw_e,
+                sim._mob_seq,
+                valid_leader_ids=restored_boss_ids,
+                seen_ids=seen_mob_ids,
+            )
+            if escort is not None:
+                seen_mob_ids.add(escort.entity_id)
+                restored_escort_count += 1
+                repel_monster_out_of_safe_zone(sim, escort, extra_margin=2.0)
+                sim.monsters.append(escort)
 
     clean_camps = _sanitize_elite_camps(getattr(snap, "elite_camps", None))
     existing_camps = getattr(sim, "elite_camps", None)
@@ -886,8 +1097,10 @@ def restore_snapshot(sim: SimulationEngine, snap: WorldSnapshot) -> None:
         except AttributeError:
             pass
 
-    # 제단 가호 및 장비 보너스가 포함된 유효 최대 체력·스태미나 범위로 최종 클램프
-    sim.player.hp = min(raw_hp, sim.effective_max_hp())
+    # 제단 가호 및 장비 보너스가 포함된 유효 최대 체력·스태미나·보호막 범위로 최종 클램프
+    eff_max_hp = sim.effective_max_hp()
+    sim.player.hp = min(raw_hp, eff_max_hp)
+    _clamp_shield_status(sim.player.status_effects, eff_max_hp)
     eff_max_stamina_fn = getattr(sim, "effective_max_stamina", None)
     eff_max_stam = eff_max_stamina_fn() if callable(eff_max_stamina_fn) else sim.player.max_stamina
     sim.player.stamina = min(raw_stamina, eff_max_stam)

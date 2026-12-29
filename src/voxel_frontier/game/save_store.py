@@ -57,6 +57,8 @@ class WorldSnapshot:
     active_boss: dict[str, Any] | None = None
     riding_vehicle_id: str | None = None
     elite_camps: dict[str, dict[str, Any]] = field(default_factory=dict)
+    active_bosses: list[dict[str, Any]] = field(default_factory=list)
+    active_boss_escorts: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _stage_tmp_text(path: Path, text: str) -> Path:
@@ -213,6 +215,8 @@ class SaveStore:
                 "day_night_state": snapshot.day_night_state,
                 "drops": snapshot.drops,
                 "active_boss": snapshot.active_boss,
+                "active_bosses": snapshot.active_bosses,
+                "active_boss_escorts": snapshot.active_boss_escorts,
                 "riding_vehicle_id": snapshot.riding_vehicle_id,
                 "elite_camps": snapshot.elite_camps,
             }
@@ -274,6 +278,8 @@ class SaveStore:
             day_night_state: dict[str, Any] | None = None
             drops: list[dict[str, Any]] = []
             active_boss: dict[str, Any] | None = None
+            active_bosses: list[dict[str, Any]] = []
+            active_boss_escorts: list[dict[str, Any]] = []
             riding_vehicle_id: str | None = None
             elite_camps: dict[str, dict[str, Any]] = {}
             if delta_path.is_file():
@@ -323,6 +329,12 @@ class SaveStore:
                 raw_boss = raw_delta.get("active_boss")
                 if isinstance(raw_boss, dict):
                     active_boss = raw_boss
+                raw_bosses = raw_delta.get("active_bosses", [])
+                if isinstance(raw_bosses, list):
+                    active_bosses = [b for b in raw_bosses[:16] if isinstance(b, dict)]
+                raw_escorts = raw_delta.get("active_boss_escorts", [])
+                if isinstance(raw_escorts, list):
+                    active_boss_escorts = [e for e in raw_escorts[:48] if isinstance(e, dict)]
                 raw_ride = raw_delta.get("riding_vehicle_id")
                 if isinstance(raw_ride, str):
                     clean_ride = raw_ride.strip()
@@ -351,6 +363,8 @@ class SaveStore:
             active_boss=active_boss,
             riding_vehicle_id=riding_vehicle_id,
             elite_camps=elite_camps,
+            active_bosses=active_bosses,
+            active_boss_escorts=active_boss_escorts,
         )
         return meta, snapshot
 

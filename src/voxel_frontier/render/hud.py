@@ -39,9 +39,11 @@ from voxel_frontier.data.catalog import (
     RECIPES,
     SET_BONUSES,
     SKILLS,
+    STATUS_EFFECTS,
     STRUCTURES,
     tr,
 )
+from voxel_frontier.game import inventory as _inv_mod
 from voxel_frontier.game.entities import xp_to_next_level
 from voxel_frontier.game.simulation import SimulationEngine
 from voxel_frontier.render.atlas import build_vignette_image
@@ -222,21 +224,48 @@ def _status_label(status_id: str) -> str:
     return status_id
 
 
+def _classify_item_category_fallback(idef: object) -> str:
+    """inventory.classify_item_category와 동일한 3분류(gear/consumable/resource) 폴백."""
+    kind = str(_safe_getattr(idef, "kind", "") or "")
+    equip_slot = _safe_getattr(idef, "equip_slot", None)
+    if (
+        kind.startswith(("weapon_", "tool_"))
+        or kind in ("armor", "offhand", "head", "body", "boots", "accessory")
+        or equip_slot is not None
+    ):
+        return "gear"
+    if kind in ("food", "potion", "consumable"):
+        return "consumable"
+    return "resource"
+
+
 def _item_matches_filter(item_id: str, category: str) -> bool:
     """아이템 ID가 가방/상점 필터 카테고리(all/gear/resource/consumable)에 속하는지 판별한다."""
-    if category == "all":
+    if not isinstance(category, str):
         return True
+    cat = category.strip().lower()
+    if not cat or cat == "all":
+        return True
+    if not isinstance(item_id, str):
+        return False
     idef = ITEMS.get(item_id)
     if idef is None:
         return False
-    kind = idef.kind
-    if category == "gear":
-        return kind.startswith(("weapon_", "tool_")) or kind in ("armor", "offhand", "accessory") or idef.equip_slot is not None
-    if category == "consumable":
-        return kind in ("food", "consumable", "seed", "ammo", "summon", "tome", "lure")
-    if category == "resource":
-        return kind in ("resource", "block", "structure", "vehicle", "trophy")
-    return True
+    classify_fn = getattr(_inv_mod, "classify_item_category", None)
+    if callable(classify_fn):
+        try:
+            item_cat = classify_fn(idef)
+        except Exception:  # noqa: BLE001
+            item_cat = _classify_item_category_fallback(idef)
+    else:
+        item_cat = _classify_item_category_fallback(idef)
+    if cat in ("gear", "equipment"):
+        return item_cat == "gear"
+    if cat in ("consumable", "consumables"):
+        return item_cat == "consumable"
+    if cat in ("resource", "material", "materials"):
+        return item_cat == "resource"
+    return item_cat == cat
 
 
 def _resolve_set_display_name(sim: object, set_id: str) -> str:
@@ -324,6 +353,31 @@ def _safe_int_value(val: object, *, lo: int = -_MAX_HUD_INT, hi: int = _MAX_HUD_
     return max(lo, min(hi, ival))
 
 
+def _safe_clamped_int(
+    val: object,
+    default: int = 0,
+    *,
+    lo: int = -_MAX_HUD_INT,
+    hi: int = _MAX_HUD_INT,
+) -> int:
+    """임의 입력을 예외 없이 [lo, hi] 범위의 정수로 변환한다."""
+    parsed = _safe_int_value(val, lo=lo, hi=hi)
+    return parsed if parsed is not None else default
+
+
+def _safe_pct_int(
+    val: object,
+    *,
+    base: float = 0.0,
+    lo: float = 0.0,
+    hi: float = 100.0,
+) -> int:
+    """비율 값을 안전하게 [lo, hi]로 클램프한 뒤 백분율 정수로 변환한다."""
+    fval = _safe_finite_float(val, 0.0)
+    clamped = max(lo, min(hi, base + max(-hi, min(hi, fval))))
+    return int(round(clamped * 100.0))
+
+
 def _safe_gold_value(val: object) -> int:
     """플레이어 골드 값을 엄격히 검증·상한 클램프한다 (str·bytes·bool·비유한·음수·초과 차단)."""
     if isinstance(val, bool) or not isinstance(val, (int, float)):
@@ -371,6 +425,21 @@ def _safe_effective_max_hp(sim: object, player: object) -> float:
             raw = _safe_getattr(player, "max_hp", 100.0)
     else:
         raw = _safe_getattr(player, "max_hp", 100.0)
+    val = _safe_finite_float(raw, 100.0)
+    return val if val > 0.0 else 100.0
+
+
+def _safe_effective_max_stamina(sim: object, player: object) -> float:
+    """sim.effective_max_stamina() 호출·반환 오염 시 예외 없이 양의 유한 최대 스태미나를 반환한다."""
+    eff_max_fn = _safe_getattr(sim, "effective_max_stamina", None)
+    raw: object = None
+    if callable(eff_max_fn):
+        try:
+            raw = eff_max_fn()
+        except Exception:  # noqa: BLE001
+            raw = _safe_getattr(player, "max_stamina", 100.0)
+    else:
+        raw = _safe_getattr(player, "max_stamina", 100.0)
     val = _safe_finite_float(raw, 100.0)
     return val if val > 0.0 else 100.0
 
@@ -449,15 +518,17 @@ def _validate_minimap_delta_entry(
     return (wx, wy, wz, bid)
 
 
-def _toast_alpha(remaining: float, total_dur: float) -> float:
+def _toast_alpha(remaining: object, total_dur: object) -> float:
     """토스트 남은 시간에 따른 연속 알파 페이드 비율을 계산한다."""
-    if not (math.isfinite(remaining) and math.isfinite(total_dur)):
+    rem_f = _safe_finite_float(remaining, float("nan"))
+    dur_f = _safe_finite_float(total_dur, float("nan"))
+    if not (math.isfinite(rem_f) and math.isfinite(dur_f)):
         return 0.0
-    safe_dur = max(0.05, total_dur)
+    safe_dur = max(0.05, min(dur_f, 1e9))
     fade_window = max(0.01, min(safe_dur * 0.4, 0.8))
-    if remaining >= fade_window:
+    if rem_f >= fade_window:
         return 1.0
-    return max(0.0, min(1.0, remaining / fade_window))
+    return max(0.0, min(1.0, rem_f / fade_window))
 
 
 def _apply_toast_alpha(node: Text, alpha: float) -> None:
@@ -518,7 +589,8 @@ def _set_enabled_if_changed(node: Entity, enabled: bool) -> None:
 
 def _slot_visual(st) -> tuple[str, object]:
     """슬롯 아이템의 라벨·배경색을 미등록 item_id 에 대해서도 안전하게 반환한다."""
-    idef = ITEMS.get(st.item_id) if st is not None else None
+    iid = _safe_getattr(st, "item_id", None) if st is not None else None
+    idef = ITEMS.get(iid) if isinstance(iid, str) else None
     if idef is None:
         return "", BG_PANEL_DARK
     qty = _safe_int_value(_safe_getattr(st, "quantity", 0), lo=0, hi=_MAX_HUD_INT) or 0
@@ -545,8 +617,8 @@ def _make_panel(
     return Entity(parent=parent, model="quad", scale=scale, position=(pos[0], pos[1], base_z), color=bg)
 
 
-def _format_play_time(seconds: float) -> str:
-    total = int(_safe_nonneg_finite(seconds, 0.0))
+def _format_play_time(seconds: object) -> str:
+    total = _safe_clamped_int(_safe_nonneg_finite(seconds, 0.0), 0, lo=0)
     hours = total // 3600
     minutes = (total % 3600) // 60
     secs = total % 60
@@ -555,11 +627,13 @@ def _format_play_time(seconds: float) -> str:
     return tr("label.play_time_min", m=minutes, s=secs)
 
 
-def _cardinal_dir(dx: float, dz: float) -> str:
+def _cardinal_dir(dx: object, dz: object) -> str:
     """월드 XZ 방향 벡터를 8방위 한글 라벨로 변환한다 (+Z가 미니맵 상단 북쪽)."""
-    if not (math.isfinite(dx) and math.isfinite(dz)):
+    fdx = _safe_finite_float(dx, float("nan"))
+    fdz = _safe_finite_float(dz, float("nan"))
+    if not (math.isfinite(fdx) and math.isfinite(fdz)):
         return tr("label.dir_n")
-    angle = math.degrees(math.atan2(dx, dz)) % 360.0
+    angle = math.degrees(math.atan2(fdx, fdz)) % 360.0
     if not math.isfinite(angle):
         return tr("label.dir_n")
     sector = int((angle + 22.5) // 45.0) % 8
@@ -580,18 +654,20 @@ def _cardinal_dir(dx: float, dz: float) -> str:
     return tr("label.dir_nw")
 
 
-def _upgrade_delta_label(stat_delta_key: str, val: float) -> str:
+def _upgrade_delta_label(stat_delta_key: object, val: object) -> str:
+    safe_val = max(-float(_MAX_HUD_INT), min(float(_MAX_HUD_INT), _safe_finite_float(val, 0.0)))
     if stat_delta_key == "atk":
-        return tr("label.stat_atk", val=int(round(val)))
+        return tr("label.stat_atk", val=int(round(safe_val)))
     if stat_delta_key == "def":
-        return tr("label.stat_def", val=int(round(val)))
+        return tr("label.stat_def", val=int(round(safe_val)))
     if stat_delta_key == "tool_power":
-        return tr("label.stat_tool_power", val=val)
+        return tr("label.stat_tool_power", val=safe_val)
     return ""
 
 
 def _clamp_vol(vol: object) -> float:
-    return max(0.0, min(1.0, round(_safe_finite_float(vol, 1.0) * 100.0) / 100.0))
+    clamped = max(0.0, min(1.0, _safe_finite_float(vol, 1.0)))
+    return max(0.0, min(1.0, round(clamped * 100.0) / 100.0))
 
 
 def _pil_to_texture(pil_img: object, *, filtering: str | None = "bilinear") -> Texture | None:
@@ -780,6 +856,8 @@ class HudController:
         self._craft_category = "all"
         self._craft_station_only = False
         self._craft_search_query = ""
+        self._craft_search_field: InputField | None = None
+        self._craft_search_apply: Callable[[], None] | None = None
         self._backpack_page = 0
         self._backpack_filter = "all"
         self._storage_chest_page = 0
@@ -856,6 +934,8 @@ class HudController:
             return
         if parent is getattr(self, "modal_root", None):
             self._graphics_quality_btn = None
+            self._craft_search_field = None
+            self._craft_search_apply = None
         children = getattr(parent, "children", None)
         if children is None:
             return
@@ -1032,6 +1112,8 @@ class HudController:
         self._craft_category = "all"
         self._craft_station_only = False
         self._craft_search_query = ""
+        self._craft_search_field = None
+        self._craft_search_apply = None
         self._backpack_page = 0
         self._backpack_filter = "all"
         self._storage_chest_page = 0
@@ -1278,6 +1360,19 @@ class HudController:
             self._hotbar_texts.append(txt)
 
     def _trigger_skill_slot_click(self, slot_idx: int, key_lbl: str) -> None:
+        if (
+            getattr(self, "_milestones_open", False)
+            or getattr(self, "_victory_open", False)
+            or getattr(self, "_skills_open", False)
+            or getattr(self, "_keybinds_open", False)
+        ):
+            return
+        modal_root = getattr(self, "modal_root", None)
+        if modal_root is not None and getattr(modal_root, "children", None):
+            return
+        last_sim = getattr(self, "_last_sim", None)
+        if last_sim is not None and _safe_getattr(last_sim, "mode", GameMode.PLAYING) != GameMode.PLAYING:
+            return
         slot_ids = getattr(self, "_skill_slot_ids", None)
         sid = slot_ids[slot_idx] if isinstance(slot_ids, list) and 0 <= slot_idx < len(slot_ids) else ""
         if sid and sid in SKILLS:
@@ -1292,6 +1387,14 @@ class HudController:
             self.on_use_skill(skill_id)
         else:
             self.show_toast(tr("toast.skill_key_hint", hotkey=key_lbl), duration=1.5)
+
+    def submit_craft_search(self) -> bool:
+        """활성화된 제작 검색 입력창의 검색어를 적용한다."""
+        apply_fn = getattr(self, "_craft_search_apply", None)
+        if callable(apply_fn):
+            apply_fn()
+            return True
+        return False
 
     def open_inventory(self, initial_category: str | None = None, sim: SimulationEngine | None = None) -> None:
         """지정한 제작 카테고리 탭으로 인벤토리/제작 패널을 연다."""
@@ -1369,15 +1472,22 @@ class HudController:
                 color=ACCENT_SUCCESS if bstat.defeated else TEXT_MUTED,
             )
 
-        buffs = target_sim.trophy_buff_summary()
+        buffs_fn = _safe_getattr(target_sim, "trophy_buff_summary", None)
+        raw_buffs: object = {}
+        if callable(buffs_fn):
+            try:
+                raw_buffs = buffs_fn()
+            except Exception:  # noqa: BLE001
+                raw_buffs = {}
+        buffs = raw_buffs if isinstance(raw_buffs, dict) else {}
         aura_txt = (
             tr("label.tracker_champion")
-            if buffs.get("champion", 0.0) > 0.0
+            if _safe_finite_float(buffs.get("champion", 0.0), 0.0) > 0.0
             else tr(
                 "label.tracker_aura",
-                hp=int(buffs.get("max_hp_bonus", 0.0)),
-                df=int(buffs.get("defense_bonus", 0.0)),
-                atk=int(buffs.get("attack_bonus", 0.0)),
+                hp=_safe_clamped_int(buffs.get("max_hp_bonus", 0.0), 0, lo=0),
+                df=_safe_clamped_int(buffs.get("defense_bonus", 0.0), 0, lo=0),
+                atk=_safe_clamped_int(buffs.get("attack_bonus", 0.0), 0, lo=0),
             )
         )
         Text(parent=self.modal_root, text=aura_txt, position=(-0.50, 0.132), scale=0.68, color=BORDER_GOLD)
@@ -1854,23 +1964,58 @@ class HudController:
         if idef.tool_power > 1.0:
             stats.append(tr("label.tt_tool", val=idef.tool_power))
         if idef.stamina_cost > 0.0:
-            stats.append(tr("label.tt_stamina_cost", val=int(idef.stamina_cost)))
+            stats.append(tr("label.tt_stamina_cost", val=_safe_clamped_int(idef.stamina_cost, 0, lo=0)))
         if idef.hp_restore > 0.0:
-            stats.append(tr("label.tt_hp", val=int(idef.hp_restore)))
+            stats.append(tr("label.tt_hp", val=_safe_clamped_int(idef.hp_restore, 0, lo=0)))
         if idef.hunger_restore > 0.0:
-            stats.append(tr("label.tt_hunger", val=int(idef.hunger_restore)))
+            stats.append(tr("label.tt_hunger", val=_safe_clamped_int(idef.hunger_restore, 0, lo=0)))
         if idef.stamina_restore > 0.0:
-            stats.append(tr("label.tt_stamina", val=int(idef.stamina_restore)))
+            stats.append(tr("label.tt_stamina", val=_safe_clamped_int(idef.stamina_restore, 0, lo=0)))
         if idef.buff_attack_mult > 1.0 and idef.buff_duration > 0.0:
             stats.append(tr("label.tt_buff_atk", mult=idef.buff_attack_mult, sec=idef.buff_duration))
         if idef.buff_speed_mult > 1.0 and idef.buff_duration > 0.0:
             stats.append(tr("label.tt_buff_spd", mult=idef.buff_speed_mult, sec=idef.buff_duration))
+        crit_ch = _safe_nonneg_finite(getattr(idef, "crit_chance", 0.0), 0.0)
+        if crit_ch > 0.0:
+            stats.append(tr("label.tt_crit_chance", pct=_safe_pct_int(crit_ch, lo=0.0, hi=100.0)))
+        crit_ml = _safe_nonneg_finite(getattr(idef, "crit_mult", 0.0), 0.0)
+        if crit_ml > 0.0:
+            stats.append(tr("label.tt_crit_mult", pct=_safe_pct_int(crit_ml, lo=0.0, hi=100.0)))
+        ls_val = _safe_nonneg_finite(getattr(idef, "lifesteal", 0.0), 0.0)
+        if ls_val > 0.0:
+            stats.append(tr("label.tt_lifesteal", pct=_safe_pct_int(ls_val, lo=0.0, hi=100.0)))
+        th_val = _safe_nonneg_finite(getattr(idef, "thorns", 0.0), 0.0)
+        if th_val > 0.0:
+            stats.append(tr("label.tt_thorns", pct=_safe_pct_int(th_val, lo=0.0, hi=100.0)))
+        spd_val = _safe_finite_float(getattr(idef, "move_speed_mult", 0.0), 0.0)
+        if abs(spd_val) > 1e-6:
+            stats.append(tr("label.tt_move_speed", pct=_safe_pct_int(spd_val, lo=-100.0, hi=100.0)))
+        mhp_val = _safe_nonneg_finite(getattr(idef, "max_hp_bonus", 0.0), 0.0)
+        if mhp_val > 0.0:
+            stats.append(tr("label.tt_max_hp", val=_safe_clamped_int(round(min(float(_MAX_HUD_INT), mhp_val)), 0, lo=0)))
+        mst_val = _safe_nonneg_finite(getattr(idef, "max_stamina_bonus", 0.0), 0.0)
+        if mst_val > 0.0:
+            stats.append(tr("label.tt_max_stamina", val=_safe_clamped_int(round(min(float(_MAX_HUD_INT), mst_val)), 0, lo=0)))
+        hyb_val = _safe_nonneg_finite(getattr(idef, "harvest_yield_bonus", 0.0), 0.0)
+        if hyb_val > 0.0:
+            stats.append(tr("label.tt_harvest_yield", pct=_safe_pct_int(hyb_val, lo=0.0, hi=100.0)))
+        on_hit = getattr(idef, "on_hit_effect", None)
+        if isinstance(on_hit, str) and on_hit:
+            sdef = STATUS_EFFECTS.get(on_hit)
+            eff_lbl = tr(sdef.name_key) if sdef is not None else _status_label(on_hit)
+            stats.append(tr("label.tt_on_hit", effect=eff_lbl))
+        set_id = getattr(idef, "set_id", None)
+        if isinstance(set_id, str) and set_id:
+            parts = name.split()
+            set_lbl = parts[0] if parts else set_id
+            stats.append(tr("label.tt_set", name=set_lbl))
         if idef.summon_boss and idef.summon_boss in ENEMIES:
             bdef = ENEMIES[idef.summon_boss]
             biome_name = tr(BIOMES[bdef.biome].name_key) if bdef.biome in BIOMES else ""
             stats.append(tr("label.tt_boss_biome", boss=tr(bdef.name_key), biome=biome_name))
         if stats:
-            Text(parent=self.modal_root, text=" · ".join(stats), position=(0.06, -0.308), scale=0.56, color=ACCENT_INFO)
+            stat_scale = 0.50 if len(stats) > 5 else 0.56
+            Text(parent=self.modal_root, text=" · ".join(stats), position=(0.06, -0.308), scale=stat_scale, color=ACCENT_INFO)
 
     def show_inventory(self, sim: SimulationEngine) -> None:
         self._last_sim = sim
@@ -2018,9 +2163,9 @@ class HudController:
                     meta_col = TEXT_MUTED
                 Text(parent=self.modal_root, text=meta_txt, position=(x - 0.100, 0.273), origin=(-0.5, 0.5), scale=0.38, color=meta_col)
 
-        # 확장 4슬롯 장비 (offhand / head / boots / accessory)
+        # 확장 4슬롯 장비 (offhand / head / boots / accessory) + [정보] 버튼 (전 7슬롯 툴팁 완비)
         for ei, ek in enumerate(_EQ_EXTRA_KEYS):
-            ex = -0.562 + ei * 0.160
+            ex = -0.566 + ei * 0.160
             elbl = _eq_slot_label(ek)
             st = sim.inventory.equipment.get(ek)
             has_eq = st is not None and st.item_id in ITEMS
@@ -2028,14 +2173,28 @@ class HudController:
             Button(
                 parent=self.modal_root,
                 text=f"{elbl}: {_short_name(name, 4)}",
-                scale=(0.150, 0.032),
-                position=(ex, 0.224),
+                scale=(0.116, 0.032),
+                position=(ex - 0.019, 0.224),
                 color=hex_color(ITEMS[st.item_id].color_hex, 0.35) if has_eq else SLOT_BG,
                 text_color=TEXT_PRIMARY if has_eq else TEXT_MUTED,
-                text_size=0.46,
+                text_size=0.45,
                 disabled=not has_eq,
                 **_click_kw((lambda k=ek: self.on_unequip and self.on_unequip(k)) if has_eq else None),
             )
+            if has_eq:
+                def _pick_extra_eq(iid=st.item_id) -> None:
+                    self._selected_info_id = iid
+                    self.show_inventory(sim)
+                Button(
+                    parent=self.modal_root,
+                    text=tr("btn.info"),
+                    scale=(0.036, 0.032),
+                    position=(ex + 0.059, 0.224),
+                    color=BTN_DEFAULT,
+                    text_color=TEXT_PRIMARY,
+                    text_size=0.42,
+                    **_click_kw(_pick_extra_eq),
+                )
 
         # 확장 스탯 요약 & 활성 세트 효과 요약
         bonuses: dict[str, object] = {}
@@ -2047,14 +2206,30 @@ class HudController:
                     bonuses = raw_b
             except Exception:  # noqa: BLE001
                 bonuses = {}
-        w_atk, _, _, _, _ = sim.effective_weapon()
-        eq_def = sim.effective_armor_defense()
-        p_base_atk = _safe_finite_float(_safe_getattr(_safe_getattr(sim, "player", None), "base_attack", 0.0), 0.0)
-        tot_atk = int(round(p_base_atk + _safe_finite_float(w_atk, 0.0)))
-        crit_pct = int(round(_safe_nonneg_finite(bonuses.get("crit_chance", 0.0), 0.0) * 100.0))
-        ls_pct = int(round(_safe_nonneg_finite(bonuses.get("lifesteal", 0.0), 0.0) * 100.0))
-        th_pct = int(round(_safe_nonneg_finite(bonuses.get("thorns", 0.0), 0.0) * 100.0))
-        spd_pct = int(round((1.0 + _safe_finite_float(bonuses.get("move_speed_mult", 0.0), 0.0)) * 100.0))
+        w_atk_raw: object = 0.0
+        eff_w_fn = _safe_getattr(sim, "effective_weapon", None)
+        if callable(eff_w_fn):
+            try:
+                w_res = eff_w_fn()
+                if isinstance(w_res, (tuple, list)) and w_res:
+                    w_atk_raw = w_res[0]
+            except Exception:  # noqa: BLE001
+                w_atk_raw = 0.0
+        eq_def_raw: object = 0
+        eff_def_fn = _safe_getattr(sim, "effective_armor_defense", None)
+        if callable(eff_def_fn):
+            try:
+                eq_def_raw = eff_def_fn()
+            except Exception:  # noqa: BLE001
+                eq_def_raw = 0
+        eq_def = _safe_clamped_int(eq_def_raw, 0, lo=0)
+        p_base_atk = max(-float(_MAX_HUD_INT), min(float(_MAX_HUD_INT), _safe_finite_float(_safe_getattr(_safe_getattr(sim, "player", None), "base_attack", 0.0), 0.0)))
+        w_atk_f = max(-float(_MAX_HUD_INT), min(float(_MAX_HUD_INT), _safe_finite_float(w_atk_raw, 0.0)))
+        tot_atk = _safe_clamped_int(round(p_base_atk + w_atk_f), 0, lo=0)
+        crit_pct = _safe_pct_int(bonuses.get("crit_chance", 0.0), lo=0.0, hi=100.0)
+        ls_pct = _safe_pct_int(bonuses.get("lifesteal", 0.0), lo=0.0, hi=100.0)
+        th_pct = _safe_pct_int(bonuses.get("thorns", 0.0), lo=0.0, hi=100.0)
+        spd_pct = _safe_pct_int(bonuses.get("move_speed_mult", 0.0), base=1.0, lo=0.0, hi=100.0)
         Text(
             parent=self.modal_root,
             text=tr("label.eq_stats_summary", atk=tot_atk, df=eq_def, crit=crit_pct, ls=ls_pct, th=th_pct, spd=spd_pct),
@@ -2115,7 +2290,10 @@ class HudController:
             bp_indices = list(range(bp_len))
         elif callable(filter_fn):
             try:
-                bp_indices = [i for i in filter_fn(cur_bp_filter) if isinstance(i, int) and 0 <= i < bp_len]
+                bp_indices = [
+                    i for i in filter_fn(cur_bp_filter)
+                    if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < bp_len
+                ]
             except Exception:  # noqa: BLE001
                 bp_indices = [
                     i for i in range(bp_len)
@@ -2235,12 +2413,15 @@ class HudController:
             scale=(0.21, 0.034),
             position=(0.148, 0.236),
         )
+        self._craft_search_field = search_field
 
         def _apply_search() -> None:
             raw_txt = _safe_getattr(search_field, "text", "")
             self._craft_search_query = raw_txt.strip() if isinstance(raw_txt, str) else ""
             self._craft_page = 0
             self.show_inventory(sim)
+
+        self._craft_search_apply = _apply_search
 
         def _clear_search() -> None:
             self._craft_search_query = ""
@@ -2720,72 +2901,83 @@ class HudController:
                 iid = _safe_getattr(entry, "item_id", None)
                 if isinstance(iid, str) and iid in ITEMS and _item_matches_filter(iid, cur_shop_cat):
                     catalog.append((iid, entry))
-            total_pages = max(1, (len(catalog) + _SHOP_PER_PAGE - 1) // _SHOP_PER_PAGE)
-            cur_page = max(0, min(_safe_int_value(getattr(self, "_shop_page", 0)) or 0, total_pages - 1))
-            self._shop_page = cur_page
-            start = cur_page * _SHOP_PER_PAGE
-            for offset, (iid, entry) in enumerate(catalog[start : start + _SHOP_PER_PAGE]):
-                idef = ITEMS[iid]
-                y = 0.225 - offset * 0.070
-                cat_raw = _safe_getattr(entry, "category", "material")
-                cat_lbl = tr("label.shop_cat_consumable") if cat_raw == "consumable" else tr("label.shop_cat_material")
-                price = max(1, _safe_int_value(_safe_getattr(entry, "buy_price", 1)) or 1)
-                owned = 0
-                if callable(count_fn):
-                    try:
-                        owned = max(0, _safe_int_value(count_fn(iid)) or 0)
-                    except Exception:  # noqa: BLE001
-                        owned = 0
-                Entity(
-                    parent=modal_root,
-                    model="quad",
-                    scale=(0.028, 0.028),
-                    position=(-0.635, y, 0.002),
-                    color=hex_color(idef.color_hex),
-                )
+            if not catalog:
+                self._shop_page = 0
                 Text(
                     parent=modal_root,
-                    text=tr("label.shop_buy_row", cat=cat_lbl, name=tr(idef.name_key), price=price, owned=owned),
-                    position=(-0.605, y + 0.010),
-                    scale=0.64,
-                    color=TEXT_PRIMARY,
+                    text=tr("label.shop_empty_filter"),
+                    position=(0, 0.05),
+                    origin=(0, 0),
+                    scale=0.76,
+                    color=TEXT_MUTED,
                 )
-                Button(
-                    parent=modal_root,
-                    text=tr("btn.info"),
-                    scale=(0.085, 0.044),
-                    position=(0.27, y),
-                    color=BTN_DEFAULT,
-                    text_color=TEXT_PRIMARY,
-                    text_size=0.58,
-                    **_click_kw(lambda target_iid=iid: _select_info(target_iid)),
-                )
-                can_buy_1 = safe_gold >= price
-                btn_buy_1 = Button(
-                    parent=modal_root,
-                    text=tr("btn.shop_buy_1"),
-                    scale=(0.145, 0.044),
-                    position=(0.405, y),
-                    color=ACCENT_CRAFT if can_buy_1 else BTN_DISABLED,
-                    text_color=TEXT_PRIMARY if can_buy_1 else TEXT_DISABLED,
-                    text_size=0.58,
-                    disabled=not can_buy_1,
-                    **_click_kw((lambda target_iid=iid: self._trigger_shop_buy(target_iid, 1)) if can_buy_1 else None),
-                )
-                btn_buy_1.disabled = not can_buy_1
-                can_buy_5 = safe_gold >= price * 5
-                btn_buy_5 = Button(
-                    parent=modal_root,
-                    text=tr("btn.shop_buy_5"),
-                    scale=(0.095, 0.044),
-                    position=(0.545, y),
-                    color=BORDER_GOLD if can_buy_5 else BTN_DISABLED,
-                    text_color=TEXT_ON_GOLD if can_buy_5 else TEXT_DISABLED,
-                    text_size=0.58,
-                    disabled=not can_buy_5,
-                    **_click_kw((lambda target_iid=iid: self._trigger_shop_buy(target_iid, 5)) if can_buy_5 else None),
-                )
-                btn_buy_5.disabled = not can_buy_5
+            else:
+                total_pages = max(1, (len(catalog) + _SHOP_PER_PAGE - 1) // _SHOP_PER_PAGE)
+                cur_page = max(0, min(_safe_int_value(getattr(self, "_shop_page", 0)) or 0, total_pages - 1))
+                self._shop_page = cur_page
+                start = cur_page * _SHOP_PER_PAGE
+                for offset, (iid, entry) in enumerate(catalog[start : start + _SHOP_PER_PAGE]):
+                    idef = ITEMS[iid]
+                    y = 0.225 - offset * 0.070
+                    cat_raw = _safe_getattr(entry, "category", "material")
+                    cat_lbl = tr("label.shop_cat_consumable") if cat_raw == "consumable" else tr("label.shop_cat_material")
+                    price = max(1, _safe_int_value(_safe_getattr(entry, "buy_price", 1)) or 1)
+                    owned = 0
+                    if callable(count_fn):
+                        try:
+                            owned = max(0, _safe_int_value(count_fn(iid)) or 0)
+                        except Exception:  # noqa: BLE001
+                            owned = 0
+                    Entity(
+                        parent=modal_root,
+                        model="quad",
+                        scale=(0.028, 0.028),
+                        position=(-0.635, y, 0.002),
+                        color=hex_color(idef.color_hex),
+                    )
+                    Text(
+                        parent=modal_root,
+                        text=tr("label.shop_buy_row", cat=cat_lbl, name=tr(idef.name_key), price=price, owned=owned),
+                        position=(-0.605, y + 0.010),
+                        scale=0.64,
+                        color=TEXT_PRIMARY,
+                    )
+                    Button(
+                        parent=modal_root,
+                        text=tr("btn.info"),
+                        scale=(0.085, 0.044),
+                        position=(0.27, y),
+                        color=BTN_DEFAULT,
+                        text_color=TEXT_PRIMARY,
+                        text_size=0.58,
+                        **_click_kw(lambda target_iid=iid: _select_info(target_iid)),
+                    )
+                    can_buy_1 = safe_gold >= price
+                    btn_buy_1 = Button(
+                        parent=modal_root,
+                        text=tr("btn.shop_buy_1"),
+                        scale=(0.145, 0.044),
+                        position=(0.405, y),
+                        color=ACCENT_CRAFT if can_buy_1 else BTN_DISABLED,
+                        text_color=TEXT_PRIMARY if can_buy_1 else TEXT_DISABLED,
+                        text_size=0.58,
+                        disabled=not can_buy_1,
+                        **_click_kw((lambda target_iid=iid: self._trigger_shop_buy(target_iid, 1)) if can_buy_1 else None),
+                    )
+                    btn_buy_1.disabled = not can_buy_1
+                    can_buy_5 = safe_gold >= price * 5
+                    btn_buy_5 = Button(
+                        parent=modal_root,
+                        text=tr("btn.shop_buy_5"),
+                        scale=(0.095, 0.044),
+                        position=(0.545, y),
+                        color=BORDER_GOLD if can_buy_5 else BTN_DISABLED,
+                        text_color=TEXT_ON_GOLD if can_buy_5 else TEXT_DISABLED,
+                        text_size=0.58,
+                        disabled=not can_buy_5,
+                        **_click_kw((lambda target_iid=iid: self._trigger_shop_buy(target_iid, 5)) if can_buy_5 else None),
+                    )
+                    btn_buy_5.disabled = not can_buy_5
         else:
             sellables = [row for row in _collect_sellable_inventory(sim) if _item_matches_filter(row[0], cur_shop_cat)]
             if not sellables:
@@ -3090,8 +3282,7 @@ class HudController:
         max_hp = _safe_effective_max_hp(sim, p)
         raw_hp = _safe_finite_float(_safe_getattr(p, "hp", None), float("nan"))
         cur_hp = max(0.0, raw_hp) if math.isfinite(raw_hp) else max_hp
-        raw_max_st = _safe_finite_float(_safe_getattr(p, "max_stamina", 100.0), 100.0)
-        max_st = raw_max_st if raw_max_st > 0.0 else 100.0
+        max_st = _safe_effective_max_stamina(sim, p)
         raw_st = _safe_finite_float(_safe_getattr(p, "stamina", None), float("nan"))
         cur_st = max(0.0, raw_st) if math.isfinite(raw_st) else 0.0
         raw_max_hg = _safe_finite_float(_safe_getattr(p, "max_hunger", 100.0), 100.0)
@@ -3104,12 +3295,12 @@ class HudController:
             parent=modal_root,
             text=tr(
                 "label.inn_status",
-                hp=int(cur_hp),
-                max_hp=int(max_hp),
-                st=int(cur_st),
-                max_st=int(max_st),
-                hg=int(cur_hg),
-                max_hg=int(max_hg),
+                hp=_safe_clamped_int(cur_hp, 0, lo=0),
+                max_hp=_safe_clamped_int(max_hp, 100, lo=1),
+                st=_safe_clamped_int(cur_st, 0, lo=0),
+                max_st=_safe_clamped_int(max_st, 100, lo=1),
+                hg=_safe_clamped_int(cur_hg, 0, lo=0),
+                max_hg=_safe_clamped_int(max_hg, 100, lo=1),
             ),
             position=(0, 0.040),
             origin=(0, 0),
@@ -3437,8 +3628,24 @@ class HudController:
         if gold_txt is not None:
             safe_gold = _safe_gold_value(_safe_getattr(p, "gold", 0))
             _set_text_if_changed(gold_txt, tr("label.gold_amount", gold=safe_gold))
-        eq_def = sim.effective_armor_defense()
-        w_atk, _, _, _, _ = sim.effective_weapon()
+        eq_def_fn = _safe_getattr(sim, "effective_armor_defense", None)
+        eq_def_raw: object = 0
+        if callable(eq_def_fn):
+            try:
+                eq_def_raw = eq_def_fn()
+            except Exception:  # noqa: BLE001
+                eq_def_raw = 0
+        eq_def = _safe_clamped_int(eq_def_raw, 0, lo=0)
+
+        w_atk_raw: object = 0.0
+        eff_w_fn = _safe_getattr(sim, "effective_weapon", None)
+        if callable(eff_w_fn):
+            try:
+                w_res = eff_w_fn()
+                if isinstance(w_res, (tuple, list)) and w_res:
+                    w_atk_raw = w_res[0]
+            except Exception:  # noqa: BLE001
+                w_atk_raw = 0.0
         atk_timer = _safe_nonneg_finite(_safe_getattr(p, "buff_attack_timer", 0.0), 0.0)
         spd_timer = _safe_nonneg_finite(_safe_getattr(p, "buff_speed_timer", 0.0), 0.0)
         raw_atk_mult = _safe_finite_float(_safe_getattr(p, "buff_attack_mult", 1.0), 1.0)
@@ -3446,7 +3653,9 @@ class HudController:
         raw_spd_mult = _safe_finite_float(_safe_getattr(p, "buff_speed_mult", 1.0), 1.0)
         spd_mult_valid = raw_spd_mult if raw_spd_mult > 0.0 else 1.0
 
-        base_plus_w = _safe_finite_float(_safe_getattr(p, "base_attack", 0.0), 0.0) + _safe_finite_float(w_atk, 0.0)
+        p_base_atk_clamped = max(-float(_MAX_HUD_INT), min(float(_MAX_HUD_INT), _safe_finite_float(_safe_getattr(p, "base_attack", 0.0), 0.0)))
+        w_atk_clamped = max(-float(_MAX_HUD_INT), min(float(_MAX_HUD_INT), _safe_finite_float(w_atk_raw, 0.0)))
+        base_plus_w = p_base_atk_clamped + w_atk_clamped
         if not math.isfinite(base_plus_w):
             base_plus_w = 1.0
         atk_mult = atk_mult_valid if atk_timer > 0.0 else 1.0
@@ -3479,8 +3688,15 @@ class HudController:
                 ms_total=len(ms_list),
             ),
         )
-        buffs = sim.trophy_buff_summary()
-        if buffs.get("champion", 0.0) > 0.0:
+        buffs_fn = _safe_getattr(sim, "trophy_buff_summary", None)
+        raw_buffs: object = {}
+        if callable(buffs_fn):
+            try:
+                raw_buffs = buffs_fn()
+            except Exception:  # noqa: BLE001
+                raw_buffs = {}
+        buffs = raw_buffs if isinstance(raw_buffs, dict) else {}
+        if _safe_finite_float(buffs.get("champion", 0.0), 0.0) > 0.0:
             _set_text_if_changed(self._aura_txt, tr("label.tracker_champion"))
             _set_color_if_changed(self._aura_txt, BORDER_GOLD)
         else:
@@ -3488,9 +3704,9 @@ class HudController:
                 self._aura_txt,
                 tr(
                     "label.tracker_aura",
-                    hp=int(buffs.get("max_hp_bonus", 0.0)),
-                    df=int(buffs.get("defense_bonus", 0.0)),
-                    atk=int(buffs.get("attack_bonus", 0.0)),
+                    hp=_safe_clamped_int(buffs.get("max_hp_bonus", 0.0), 0, lo=0),
+                    df=_safe_clamped_int(buffs.get("defense_bonus", 0.0), 0, lo=0),
+                    atk=_safe_clamped_int(buffs.get("attack_bonus", 0.0), 0, lo=0),
                 ),
             )
             _set_color_if_changed(self._aura_txt, ACCENT_INFO)
@@ -3498,13 +3714,13 @@ class HudController:
         # 분리된 공격 / 이속 버프 배지
         if has_atk_buff:
             _set_enabled_if_changed(self._buff_atk_txt, True)
-            _set_bg_text(self._buff_atk_txt, tr("label.buff_atk_badge", sec=math.ceil(atk_timer), atk=atk_mult))
+            _set_bg_text(self._buff_atk_txt, tr("label.buff_atk_badge", sec=math.ceil(min(atk_timer, float(_MAX_HUD_INT))), atk=atk_mult))
         else:
             _set_enabled_if_changed(self._buff_atk_txt, False)
             _set_bg_text(self._buff_atk_txt, "")
         if spd_timer > 0.0:
             _set_enabled_if_changed(self._buff_spd_txt, True)
-            _set_bg_text(self._buff_spd_txt, tr("label.buff_spd_badge", sec=math.ceil(spd_timer), spd=spd_mult_valid))
+            _set_bg_text(self._buff_spd_txt, tr("label.buff_spd_badge", sec=math.ceil(min(spd_timer, float(_MAX_HUD_INT))), spd=spd_mult_valid))
         else:
             _set_enabled_if_changed(self._buff_spd_txt, False)
             _set_bg_text(self._buff_spd_txt, "")
@@ -3530,22 +3746,26 @@ class HudController:
                     rem = _safe_nonneg_finite(raw_rem, 0.0)
                     if rem <= 0.0:
                         continue
+                    rem_sec = math.ceil(min(rem, float(_MAX_HUD_INT)))
                     lbl = _status_label(sid_k)
                     if sid_k == "shield":
-                        pwr = int(round(_safe_nonneg_finite(raw_pwr, 0.0)))
-                        effect_tokens.append(f"{lbl} {pwr}({math.ceil(rem)}s)")
+                        pwr = _safe_clamped_int(round(min(float(_MAX_HUD_INT), _safe_nonneg_finite(raw_pwr, 0.0))), 0, lo=0)
+                        effect_tokens.append(f"{lbl} {pwr}({rem_sec}s)")
                     else:
                         if sid_k != "haste":
                             has_neg = True
                         stacks = _safe_int_value(raw_stk, lo=1, hi=99) or 1
                         if stacks > 1:
-                            effect_tokens.append(f"{lbl}×{stacks}({math.ceil(rem)}s)")
+                            effect_tokens.append(f"{lbl}×{stacks}({rem_sec}s)")
                         else:
-                            effect_tokens.append(f"{lbl}({math.ceil(rem)}s)")
+                            effect_tokens.append(f"{lbl}({rem_sec}s)")
             if effect_tokens:
                 _set_enabled_if_changed(st_bar, True)
                 _set_bg_text(st_bar, " · ".join(effect_tokens))
                 _set_color_if_changed(st_bar, ACCENT_WARNING if has_neg else STAMINA_BAR)
+                st_bg = getattr(st_bar, "background_entity", None)
+                if st_bg is not None:
+                    _set_color_if_changed(st_bg, STATUS_NEG_BG if has_neg else STATUS_POS_BG)
             else:
                 _set_enabled_if_changed(st_bar, False)
                 _set_bg_text(st_bar, "")
@@ -3586,10 +3806,12 @@ class HudController:
                     if _safe_getattr(m, "escort_leader_id", None) == boss_ent_id and _safe_nonneg_finite(_safe_getattr(m, "hp", 0.0), 0.0) > 0.0:
                         escort_cnt += 1
             escort_suffix = f" · {tr('label.boss_escort_count', count=escort_cnt)}" if escort_cnt > 0 else ""
+            boss_hp_i = _safe_clamped_int(boss_hp, 0, lo=0)
+            boss_max_i = _safe_clamped_int(boss_max_hp, 1, lo=1)
             _set_enabled_if_changed(self._boss_root, True)
             _set_text_if_changed(
                 self._boss_name_txt,
-                f"{tier_badge} {tr(bdef.name_key)} [P{boss_phase}]{escort_suffix}  {int(boss_hp)}/{int(boss_max_hp)}",
+                f"{tier_badge} {tr(bdef.name_key)} [P{boss_phase}]{escort_suffix}  {boss_hp_i}/{boss_max_i}",
             )
             _set_scale_x_if_changed(self._boss_hp_fill, 0.56 * max(0.0, min(1.0, boss_hp / max(1.0, boss_max_hp))))
             _set_color_if_changed(self._boss_hp_fill, bar_col)
@@ -3656,9 +3878,14 @@ class HudController:
                 _set_color_if_changed(self._status_badge, XP_BAR)
         elif isinstance(riding_vid, str) and isinstance(vehicles, dict) and riding_vid in vehicles:
             veh = vehicles[riding_vid]
-            _set_enabled_if_changed(self._status_badge, True)
-            _set_bg_text(self._status_badge, tr(f"label.riding_{veh.kind}"))
-            _set_color_if_changed(self._status_badge, STAMINA_BAR)
+            vkind = _safe_getattr(veh, "kind", None)
+            if vkind in ("minecart", "rowboat"):
+                _set_enabled_if_changed(self._status_badge, True)
+                _set_bg_text(self._status_badge, tr(f"label.riding_{vkind}"))
+                _set_color_if_changed(self._status_badge, STAMINA_BAR)
+            else:
+                _set_enabled_if_changed(self._status_badge, False)
+                _set_bg_text(self._status_badge, "")
         else:
             _set_enabled_if_changed(self._status_badge, False)
             _set_bg_text(self._status_badge, "")
@@ -3683,24 +3910,28 @@ class HudController:
             _set_enabled_if_changed(self._interact_txt, False)
             _set_bg_text(self._interact_txt, "")
 
-        # 체력(증표 제단 가호 포함 effective_max_hp), 스태미나, 허기, 경험치
+        # 체력(증표 제단 가호 포함 effective_max_hp), 스태미나(effective_max_stamina), 허기, 경험치
         max_hp = _safe_effective_max_hp(sim, p)
         raw_hp = _safe_finite_float(_safe_getattr(p, "hp", None), float("nan"))
         cur_hp = max(0.0, raw_hp) if math.isfinite(raw_hp) else max_hp
+        cur_hp_i = _safe_clamped_int(cur_hp, 0, lo=0)
+        max_hp_i = _safe_clamped_int(max_hp, 100, lo=1)
         _set_scale_x_if_changed(self._hp_fill, 0.20 * max(0.0, min(1.0, cur_hp / max(1.0, max_hp))))
-        _set_text_if_changed(self._hp_txt, f"{tr('label.hp')} {int(cur_hp)}/{int(max_hp)}")
+        _set_text_if_changed(self._hp_txt, f"{tr('label.hp')} {cur_hp_i}/{max_hp_i}")
 
-        raw_max_st = _safe_finite_float(_safe_getattr(p, "max_stamina", 100.0), 100.0)
-        max_st = raw_max_st if raw_max_st > 0.0 else 100.0
+        max_st = _safe_effective_max_stamina(sim, p)
         cur_st = _safe_nonneg_finite(_safe_getattr(p, "stamina", 0.0), 0.0)
+        cur_st_i = _safe_clamped_int(cur_st, 0, lo=0)
+        max_st_i = _safe_clamped_int(max_st, 100, lo=1)
         _set_scale_x_if_changed(self._st_fill, 0.20 * max(0.0, min(1.0, cur_st / max(1.0, max_st))))
-        _set_text_if_changed(self._st_txt, f"{tr('label.stamina')} {int(cur_st)}")
+        _set_text_if_changed(self._st_txt, f"{tr('label.stamina')} {cur_st_i}/{max_st_i}")
 
         raw_max_hg = _safe_finite_float(_safe_getattr(p, "max_hunger", 100.0), 100.0)
         max_hg = raw_max_hg if raw_max_hg > 0.0 else 100.0
         cur_hg = _safe_nonneg_finite(_safe_getattr(p, "hunger", 0.0), 0.0)
+        cur_hg_i = _safe_clamped_int(cur_hg, 0, lo=0)
         _set_scale_x_if_changed(self._hg_fill, 0.20 * max(0.0, min(1.0, cur_hg / max(1.0, max_hg))))
-        _set_text_if_changed(self._hg_txt, f"{tr('label.hunger')} {int(cur_hg)}")
+        _set_text_if_changed(self._hg_txt, f"{tr('label.hunger')} {cur_hg_i}")
 
         req_xp = max(1, xp_to_next_level(safe_lv))
         raw_xp = _safe_int_value(_safe_getattr(p, "xp", 0), lo=0, hi=_MAX_HUD_INT)
@@ -4156,7 +4387,8 @@ class HudController:
                 gpos = _safe_getattr(g, "pos", None)
                 if gpos is not None:
                     _plot(_safe_getattr(gpos, "x", None), _safe_getattr(gpos, "z", None), MINIMAP_GRAVESTONE_RGBA, 2)
-        rare_pulse_on = int(_safe_nonneg_finite(_safe_getattr(sim, "play_seconds", 0.0), 0.0) * 2.0) % 2 == 0
+        play_sec = _safe_nonneg_finite(_safe_getattr(sim, "play_seconds", 0.0), 0.0)
+        rare_pulse_on = int((play_sec % 1.0) * 2.0) % 2 == 0
         rare_rgba = MINIMAP_RARE_BOSS_RGBA if rare_pulse_on else MINIMAP_RARE_BOSS_ALT_RGBA
         monsters = _safe_getattr(sim, "monsters", None)
         if isinstance(monsters, (list, tuple, set, frozenset)):

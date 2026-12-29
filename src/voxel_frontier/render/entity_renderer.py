@@ -242,18 +242,28 @@ def _play_glb_rig_state(
             played = bool(play_fn(state))
         except Exception:  # noqa: BLE001
             played = False
+    bob_y = (0.035 * abs(math.sin(play_t * 3.0 + phase_off)) + walk_bob) if not played else 0.0
+    set_offset = getattr(rig, "set_local_offset", None)
+    if callable(set_offset):
+        try:
+            set_offset(0.0, bob_y, 0.0)
+            return played
+        except Exception:  # noqa: BLE001
+            pass
     rig_root = getattr(rig, "root", None)
-    if not played and rig_root is not None:
-        bob_y = 0.035 * abs(math.sin(play_t * 3.0 + phase_off)) + walk_bob
-        try:
-            rig_root.position = (0.0, bob_y, 0.0)
-        except Exception:  # noqa: BLE001
-            pass
-    elif played and rig_root is not None:
-        try:
-            rig_root.position = (0.0, 0.0, 0.0)
-        except Exception:  # noqa: BLE001
-            pass
+    if rig_root is not None:
+        set_pos = getattr(rig_root, "setPos", None)
+        if callable(set_pos):
+            try:
+                set_pos(0.0, bob_y, 0.0)
+                return played
+            except Exception:  # noqa: BLE001
+                pass
+        if hasattr(rig_root, "position"):
+            try:
+                rig_root.position = (0.0, bob_y, 0.0)
+            except Exception:  # noqa: BLE001
+                pass
     return played
 
 
@@ -672,13 +682,19 @@ class EntityRenderer:
             sy = float(edef.size[1]) if edef is not None else 1.2
             is_boss = bool(edef.is_boss) if edef is not None else False
             tier = str(getattr(edef, "tier", "regular")) if edef is not None else "regular"
-            base_rgb = _hex_to_rgb255(edef.body_color if edef is not None else "#94A3B8")
+            if bool(getattr(rig, "texture_applied", False)):
+                base_rgb = (255, 255, 255)
+                base_tint = (1.0, 1.0, 1.0, 1.0)
+            else:
+                base_rgb = _hex_to_rgb255(edef.body_color if edef is not None else "#94A3B8")
+                base_tint = (base_rgb[0] / 255.0, base_rgb[1] / 255.0, base_rgb[2] / 255.0, 1.0)
             base_col = color.rgb32(*base_rgb)
             rig_body = getattr(rig, "root", None) or mob_root
             mob_root._glb_rig = rig  # type: ignore[attr-defined]
             mob_root._body = rig_body  # type: ignore[attr-defined]
             mob_root._base_color = base_col  # type: ignore[attr-defined]
             mob_root._base_rgb = base_rgb  # type: ignore[attr-defined]
+            mob_root._glb_base_tint = base_tint  # type: ignore[attr-defined]
             mob_root._is_boss = is_boss  # type: ignore[attr-defined]
             mob_root._tier = tier  # type: ignore[attr-defined]
             mob_root._enemy_id = enemy_id  # type: ignore[attr-defined]
@@ -2267,20 +2283,45 @@ class EntityRenderer:
             if mfx is not None and mfz is not None:
                 ent.rotation_y = math.degrees(math.atan2(mfx, mfz))
 
-            body = ent._body  # type: ignore[attr-defined]
+            mob_rig = getattr(ent, "_glb_rig", None)
             hurt_flash = _safe_float(getattr(mob, "hurt_flash", 0.0), 0.0, 0.0, 1e4)
             slow_timer = _safe_float(getattr(mob, "slow_timer", 0.0), 0.0, 0.0, 1e4)
-            if hurt_flash > 0.0:
-                body.color = color.rgb32(255, 255, 255)
-            elif slow_timer > 0.0:
-                br, bg, bb = ent._base_rgb  # type: ignore[attr-defined]
-                body.color = color.rgb32(
-                    _clamp_byte(br * 0.4 + 56.0 * 0.6),
-                    _clamp_byte(bg * 0.4 + 189.0 * 0.6),
-                    _clamp_byte(bb * 0.4 + 248.0 * 0.6),
-                )
+            if mob_rig is not None:
+                if hurt_flash > 0.0:
+                    tint_rgba = (
+                        (1.0, 0.45, 0.45, 1.0)
+                        if bool(getattr(mob_rig, "texture_applied", False))
+                        else (1.0, 1.0, 1.0, 1.0)
+                    )
+                elif slow_timer > 0.0:
+                    br, bg, bb = getattr(ent, "_base_rgb", (255, 255, 255))
+                    tint_rgba = (
+                        _clamp_byte(br * 0.4 + 56.0 * 0.6) / 255.0,
+                        _clamp_byte(bg * 0.4 + 189.0 * 0.6) / 255.0,
+                        _clamp_byte(bb * 0.4 + 248.0 * 0.6) / 255.0,
+                        1.0,
+                    )
+                else:
+                    tint_rgba = getattr(ent, "_glb_base_tint", (1.0, 1.0, 1.0, 1.0))
+                set_tint = getattr(mob_rig, "set_tint", None)
+                if callable(set_tint):
+                    try:
+                        set_tint(tint_rgba)
+                    except Exception:  # noqa: BLE001
+                        pass
             else:
-                body.color = ent._base_color  # type: ignore[attr-defined]
+                body = ent._body  # type: ignore[attr-defined]
+                if hurt_flash > 0.0:
+                    body.color = color.rgb32(255, 255, 255)
+                elif slow_timer > 0.0:
+                    br, bg, bb = ent._base_rgb  # type: ignore[attr-defined]
+                    body.color = color.rgb32(
+                        _clamp_byte(br * 0.4 + 56.0 * 0.6),
+                        _clamp_byte(bg * 0.4 + 189.0 * 0.6),
+                        _clamp_byte(bb * 0.4 + 248.0 * 0.6),
+                    )
+                else:
+                    body.color = ent._base_color  # type: ignore[attr-defined]
 
             self._animate_monster_parts(ent, mob, play_t)
 

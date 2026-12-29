@@ -103,8 +103,8 @@ def _clear_pad(sim: SimulationEngine, cx: int, cy: int, cz: int, radius: int = 5
 
 def test_p2_five_x_scale_catalog_integrity_and_zero_korean_collisions() -> None:
     assert len(ITEMS) == 380
-    assert len(RECIPES) == 285
-    assert len(RECIPE_MAP) == 285
+    assert len(RECIPES) == 298
+    assert len(RECIPE_MAP) == 298
     assert len(STRUCTURES) == 40
     assert len(ENEMIES) == 40
     assert len(MOB_PHYSICS) == 40
@@ -149,9 +149,9 @@ def test_p2_five_x_scale_catalog_integrity_and_zero_korean_collisions() -> None:
     dead_resources = [iid for iid, idef in ITEMS.items() if idef.kind == "resource" and iid not in all_sinks]
     assert not dead_resources, f"사용처 없는 resource 아이템: {dead_resources}"
 
-    # ko.json 1,216키 전수 매핑 & ITEMS/STRUCTURES/ENEMIES n=3,4,5 공백 제거 절단 충돌 0건
+    # ko.json 1,280키 전수 매핑 & ITEMS/STRUCTURES/ENEMIES n=3,4,5 공백 제거 절단 충돌 0건
     table = load_i18n("ko")
-    assert len(table) == 1260
+    assert len(table) == 1280
     for iid, idef in ITEMS.items():
         assert idef.name_key in table and table[idef.name_key].strip(), iid
         assert idef.desc_key in table and table[idef.desc_key].strip(), iid
@@ -164,14 +164,14 @@ def test_p2_five_x_scale_catalog_integrity_and_zero_korean_collisions() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 2. 380아이템 · 285레시피 Fraction Bellman-Ford 제로-차익거래 수학 증명
+# 2. 380아이템 · 298레시피 Fraction Bellman-Ford 제로-차익거래 수학 증명
 # ---------------------------------------------------------------------------
 
 
 def test_p2_bellman_ford_zero_arbitrage_all_380_items_and_285_recipes() -> None:
     med_margin, sellable_cnt, recipe_cnt = economy.verify_zero_arbitrage()
     assert sellable_cnt == 374
-    assert recipe_cnt == 282  # 285 - 3 protected pedestal recipes
+    assert recipe_cnt == 295  # 298 - 3 protected pedestal recipes
     assert 1.20 <= med_margin <= 1.35
     assert set(economy.SELL_PRICES) | economy.PROTECTED_ITEMS == set(ITEMS)
     assert set(economy.SELL_PRICES).isdisjoint(economy.PROTECTED_ITEMS)

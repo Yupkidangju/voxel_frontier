@@ -222,31 +222,19 @@ def update_turrets(sim: SimulationEngine, dt: float, events: list[GameEvent]) ->
         dz = nearest.pos.z - origin.z
         ln = max(1e-5, math.hypot(dx, dy, dz))
         stype = st.structure_type
+        proj_on_hit_status: str | None = None
+        proj_on_hit_duration: float = 0.0
+        proj_on_hit_chance: float = 0.0
         if stype == "frost_turret":
             proj_kind, proj_color, spd = "frost_bolt", sdef.color_hex, 18.0
-            edef_n = ENEMIES.get(nearest.enemy_id)
-            apply_status(
-                nearest,
-                "chill",
-                sdef.slow_duration if sdef.slow_duration > 0.0 else 2.5,
-                is_boss=bool(edef_n and edef_n.is_boss),
-                max_hp=float(nearest.max_hp),
-                now=play_now,
-                source="frost_turret",
-            )
+            proj_on_hit_status = "chill"
+            proj_on_hit_duration = sdef.slow_duration if sdef.slow_duration > 0.0 else 2.5
+            proj_on_hit_chance = 1.0
         elif stype == "flame_turret":
             proj_kind, proj_color, spd = "flame_bolt", sdef.color_hex, 18.5
-            edef_n = ENEMIES.get(nearest.enemy_id)
-            apply_status(
-                nearest,
-                "burn",
-                4.0,
-                6.0,
-                is_boss=bool(edef_n and edef_n.is_boss),
-                max_hp=float(nearest.max_hp),
-                now=play_now,
-                source="flame_turret",
-            )
+            proj_on_hit_status = "burn"
+            proj_on_hit_duration = 4.0
+            proj_on_hit_chance = 1.0
         elif stype == "crystal_turret":
             proj_kind, proj_color, spd = "crystal_bolt", sdef.color_hex, 22.0
         else:
@@ -265,6 +253,10 @@ def update_turrets(sim: SimulationEngine, dt: float, events: list[GameEvent]) ->
             gravity=0.0,
             drag=0.0,
             kind=proj_kind,
+            on_hit_status=proj_on_hit_status,
+            on_hit_duration=proj_on_hit_duration,
+            on_hit_chance=proj_on_hit_chance,
+            source_is_turret=True,
         )
         ignore_map = getattr(sim, "_proj_ignore_cells", None)
         if isinstance(ignore_map, dict):

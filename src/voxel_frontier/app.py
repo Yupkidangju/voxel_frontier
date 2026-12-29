@@ -759,27 +759,32 @@ class VoxelFrontierApp:
             show_playing()
 
     def craft_recipe(self, recipe_id: str) -> None:
-        if self.sim is None:
+        sim = getattr(self, "sim", None)
+        if sim is None or getattr(self, "mode", None) != GameMode.INVENTORY or not self._is_player_alive(sim):
             return
-        res = self.sim.craft_item(recipe_id)
+        res = sim.craft_item(recipe_id)
         if res.ok:
             self._flush_pending_events()
             self.hud.show_toast(tr("toast.crafted", name=tr(ITEMS[res.data["item_id"]].name_key), qty=res.data["qty"]))
-            self.hud.show_inventory(self.sim)
+            self.hud.show_inventory(sim)
         else:
             self.audio.play("error")
             reason = tr(res.reason) if isinstance(res.reason, str) and res.reason.startswith("toast.") else _ACTION_FALLBACK_TOAST
             self.hud.show_toast(reason)
 
     def upgrade_gear(self, slot_key: str) -> None:
-        if self.sim is None:
+        sim = getattr(self, "sim", None)
+        if sim is None or getattr(self, "mode", None) != GameMode.INVENTORY or not self._is_player_alive(sim):
             return
-        res = self.sim.upgrade_gear(slot_key)
+        if not isinstance(slot_key, str):
+            return
+        norm_slot = "armor" if slot_key == "body" else slot_key
+        res = sim.upgrade_gear(norm_slot)
         if res.ok:
             self._flush_pending_events()
-            slot_label = tr(f"label.eq_{slot_key}") if slot_key in ("weapon", "tool", "armor") else slot_key
+            slot_label = tr(f"label.eq_{norm_slot}") if norm_slot in ("weapon", "tool", "armor") else norm_slot
             self.hud.show_toast(tr("toast.upgrade_done", slot=slot_label, lv=res.data["level"]))
-            self.hud.show_inventory(self.sim)
+            self.hud.show_inventory(sim)
         else:
             self.audio.play("error")
             reason = tr(res.reason) if isinstance(res.reason, str) and res.reason.startswith("toast.") else _ACTION_FALLBACK_TOAST
@@ -877,10 +882,16 @@ class VoxelFrontierApp:
         mode = getattr(self, "mode", None)
         if sim is None or mode not in (GameMode.PLAYING, GameMode.INVENTORY) or not self._is_player_alive(sim):
             return
+        hud = getattr(self, "hud", None)
+        if (
+            getattr(hud, "_milestones_open", False)
+            or getattr(hud, "_victory_open", False)
+            or getattr(hud, "_keybinds_open", False)
+        ):
+            return
         edges = getattr(self, "_edges", None)
         if isinstance(edges, dict):
             edges.clear()
-        hud = getattr(self, "hud", None)
         if getattr(hud, "_skills_open", False):
             self.resume_playing()
             return
@@ -1186,6 +1197,12 @@ class VoxelFrontierApp:
             return
 
         if key == "escape":
+            craft_search = getattr(hud, "_craft_search_field", None)
+            if craft_search is not None and getattr(craft_search, "active", False):
+                try:
+                    craft_search.active = False
+                except Exception:  # noqa: BLE001
+                    pass
             if mode in (
                 GameMode.INVENTORY,
                 GameMode.STORAGE,
@@ -1220,6 +1237,21 @@ class VoxelFrontierApp:
                         show_paused()
             return
 
+        craft_search = getattr(hud, "_craft_search_field", None)
+        if bool(getattr(craft_search, "active", False)):
+            if key in ("enter", "return"):
+                submit_fn = getattr(hud, "submit_craft_search", None)
+                if callable(submit_fn):
+                    submit_fn()
+                elif sim is not None and hud is not None:
+                    raw_txt = getattr(craft_search, "text", "")
+                    hud._craft_search_query = raw_txt.strip() if isinstance(raw_txt, str) else ""
+                    hud._craft_page = 0
+                    show_inv = getattr(hud, "show_inventory", None)
+                    if callable(show_inv):
+                        show_inv(sim)
+            return
+
         if mode == GameMode.PLAYING and (
             getattr(hud, "_milestones_open", False)
             or getattr(hud, "_victory_open", False)
@@ -1244,6 +1276,10 @@ class VoxelFrontierApp:
                     show_inv(sim)
             elif mode == GameMode.INVENTORY:
                 self.resume_playing()
+            return
+
+        if key == "k" and mode == GameMode.INVENTORY and sim is not None:
+            self.open_skills_modal()
             return
 
         if mode != GameMode.PLAYING or sim is None:

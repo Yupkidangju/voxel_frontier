@@ -37,6 +37,7 @@ from voxel_frontier.data.catalog import (
     MILESTONES,
     RECIPES,
     SKILLS,
+    STATUS_EFFECTS,
     STRUCTURES,
     load_i18n,
     tr,
@@ -789,10 +790,10 @@ def test_s_t2_econ_catalog_partition_79_items_and_strict_buy_gt_sell() -> None:
 
 
 def test_s_t2_econ_zero_crafting_arbitrage_all_57_recipes_and_chains() -> None:
-    """285개 전체 레시피 및 다단계 연쇄 조합에서도 상점 구매->제작->판매 골드 복사 차익이 0이다."""
+    """298개 전체 레시피 및 다단계 연쇄 조합에서도 상점 구매->제작->판매 골드 복사 차익이 0이다."""
     from voxel_frontier.game.economy import SELL_PRICES, SHOP_BUY_PRICES
 
-    assert len(RECIPES) == 285
+    assert len(RECIPES) == 298
 
     # 1. 단일 레시피 직접 검사
     for rec in RECIPES:
@@ -1647,7 +1648,7 @@ def test_s_t2_ko_json_integrity_prefixes_placeholders_collisions_and_no_hardcode
             used_keys.add(bp.name_key)
 
     # (d) 기준 카탈로그/열거형 사용 키 등록 + dead key 0 + 신규 키 접두사(label./btn./toast.) 강제
-    for coll in (ITEMS, STRUCTURES, ENEMIES, SKILLS, BIOMES):
+    for coll in (ITEMS, STRUCTURES, ENEMIES, SKILLS, BIOMES, STATUS_EFFECTS):
         for entry in coll.values():
             used_keys.add(entry.name_key)
     for ms in MILESTONES:
@@ -1682,7 +1683,7 @@ def test_s_t2_ko_json_integrity_prefixes_placeholders_collisions_and_no_hardcode
         "game.title", "game.subtitle", "world.default_name", "cat.all",
         *(f"cat.{rec.category}" for rec in RECIPES),
         *(f"phase.{ph.value}" for ph in DayPhase),
-        *(e.name_key for coll in (ITEMS, STRUCTURES, ENEMIES, SKILLS, BIOMES) for e in coll.values()),
+        *(e.name_key for coll in (ITEMS, STRUCTURES, ENEMIES, SKILLS, BIOMES, STATUS_EFFECTS) for e in coll.values()),
         *(idef.desc_key for idef in ITEMS.values()),
         *(k for ms in MILESTONES for k in (ms.title_key, ms.hint_key)),
     }

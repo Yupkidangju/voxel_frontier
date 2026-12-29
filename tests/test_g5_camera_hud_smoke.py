@@ -1113,7 +1113,7 @@ def test_g5_ko_json_keys_zero_hardcoded_korean_and_truncation() -> None:
 
     table = json.loads(raw, object_pairs_hook=_no_dupes)
     assert len(seen_keys) == len(set(seen_keys))
-    assert len(table) == 1260
+    assert len(table) == 1280
     for key in ("btn.graphics_quality", "label.graphics_high", "label.graphics_medium"):
         assert key in table
     assert load_i18n("ko")["btn.graphics_quality"].format(level=table["label.graphics_high"]) == "그래픽 품질: 높음"
@@ -1209,7 +1209,7 @@ def test_g5_self_check_isolated_subprocess(tmp_path: Path) -> None:
     combined = proc.stdout + proc.stderr
     assert proc.returncode == 0, combined
     assert "self-check OK:" in combined
-    assert "i18n=1260" in combined
+    assert "i18n=1280" in combined
     assert "wavs=29" in combined
     assert not (tmp_path / "saves").exists()
 

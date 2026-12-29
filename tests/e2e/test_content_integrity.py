@@ -17,11 +17,15 @@ from voxel_frontier.core.types import DayPhase
 from voxel_frontier.data.catalog import (
     BIOMES,
     BLOCKS,
+    CROPS,
     ENEMIES,
+    FISHING_LOOT_TABLE,
     ITEMS,
     MILESTONES,
     RECIPES,
     SKILLS,
+    STARTER_HOTBAR,
+    STATUS_EFFECTS,
     STRUCTURES,
     load_i18n,
 )
@@ -224,6 +228,54 @@ def test_ci_resource_and_trophy_sinks_with_dynamic_sources() -> None:
         assert dyn_id in ITEMS and dyn_id in all_sinks
 
 
+def test_ci_all_380_items_reachable_closure() -> None:
+    """IMP-F024: 380/380 전 아이템이 시작/상점/채굴/작물/낚시/드랍/유적/마일스톤/레시피 클로저로 도달 가능해야 한다."""
+    from voxel_frontier.game.economy import SHOP_BUY_PRICES
+    from voxel_frontier.game.landmarks import BIOME_LOOT_TABLES
+
+    assert len(ITEMS) == 380
+    reachable: set[str] = set()
+    for iid, _ in STARTER_HOTBAR:
+        reachable.add(iid)
+    reachable.update(SHOP_BUY_PRICES.keys())
+    for bdef in BLOCKS.values():
+        if bdef.drop_item:
+            reachable.add(bdef.drop_item)
+        for bid_drop, bqty, bprob in bdef.bonus_drops:
+            if bqty > 0 and bprob > 0.0:
+                reachable.add(bid_drop)
+    for entry in FISHING_LOOT_TABLE:
+        reachable.add(entry.item_id)
+    for edef in ENEMIES.values():
+        for drop_id, dqty, dprob in edef.drops:
+            if dqty > 0 and dprob > 0.0:
+                reachable.add(drop_id)
+    for loot_rows in BIOME_LOOT_TABLES.values():
+        for loot_id, lqty in loot_rows:
+            if lqty > 0:
+                reachable.add(loot_id)
+    for ms in MILESTONES:
+        if ms.bonus_item and ms.bonus_qty > 0:
+            reachable.add(ms.bonus_item)
+
+    changed = True
+    while changed:
+        changed = False
+        for cdef in CROPS.values():
+            if cdef.seed_item in reachable and cdef.harvest_item not in reachable:
+                reachable.add(cdef.harvest_item)
+                changed = True
+        for rec in RECIPES:
+            if rec.output_item in reachable:
+                continue
+            if all(ing_id in reachable for ing_id, _ in rec.ingredients):
+                reachable.add(rec.output_item)
+                changed = True
+
+    unobtainable = sorted(set(ITEMS) - reachable)
+    assert not unobtainable, f"도달 불가 아이템 발견 ({len(unobtainable)}종): {unobtainable}"
+
+
 def test_ci_catalog_fields_consumed_via_scoped_ast() -> None:
     """EnemyDef.biome, BiomeDef.ground_color, StructureDef.is_station/craft_category가 실제로 소비되어야 한다."""
     catalog_paths = set((PKG_ROOT / "data" / "catalog").glob("*.py"))
@@ -319,7 +371,7 @@ def test_ci_i18n_tr_calls_placeholders_and_no_unused_or_duplicate_keys() -> None
             format_spec_errors.append(f"{key}: {bad_specs}")
 
     # 정확한 카탈로그 및 열거형 기반 사용 키 수집 (맹목적 접두사 화이트리스트 금지)
-    for coll in (ITEMS, STRUCTURES, ENEMIES, SKILLS, BIOMES):
+    for coll in (ITEMS, STRUCTURES, ENEMIES, SKILLS, BIOMES, STATUS_EFFECTS):
         for entry in coll.values():
             assert entry.name_key in table, f"카탈로그 name_key 누락: {entry.name_key}"
             used_keys.add(entry.name_key)

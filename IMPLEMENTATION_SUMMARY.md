@@ -1,29 +1,29 @@
 # 복셀 프론티어 (Voxel Frontier) — 구현 요약 (`IMPLEMENTATION_SUMMARY.md`)
 
-> 문서 버전: `0.7.1` + `v0.8.0` `[Unreleased]` (Phases 1~4 구현 완료, `ADR-015`~`ADR-018`) | 최신 동기화: `2026-12-29` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/design/v0.8.0_expansion_spec.md`, `docs/audit/audit_report_1.md`~`audit_report_11.md`, `SECURITY.md`
+> 문서 버전: `0.7.1` + `v0.8.0` `[Unreleased]` (Phases 1~4 구현 및 Turn 12 감사 보완 완료, `ADR-015`~`ADR-018`) | 최신 동기화: `2026-12-29` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/design/v0.8.0_expansion_spec.md`, `docs/audit/audit_report_1.md`~`audit_report_12.md`, `SECURITY.md`
 
 ## 1. 전체 런타임 흐름
 1. `python3 -m voxel_frontier` (또는 설치형 `voxel-frontier`, Windows 번들 `VoxelFrontier/VoxelFrontier.exe` → `packaging/pyinstaller_entry.py`) → `voxel_frontier.app.main()` 실행
 2. Windows 번들은 `voxel_frontier.app`/`ursina`/`panda3d` import **이전**에 `sys.frozen` stdio 보정(`os.devnull`)과 심볼릭 링크 거부 회전 로그(`RotatingFileHandler`, `2 MB × 3`, `<runtime_root>/logs/voxel_frontier.log`)를 구성하며, `app.main()`도 `core/config.py:resolve_runtime_root()` 해석 후 동일한 로깅 경계를 적용하고 `os.devnull` 대상 중복 `StreamHandler`를 부착하지 않는다.
-3. `--self-check` 플래그 시 창 생성 없이 번들 import·`load_i18n("ko")`(`1,260`키)·아틀라스/오디오 생성·`SimulationEngine` 1틱·`model_loader.validate_model_registry()`(`models=0`)·실행 전 부재했던 `saves/` 미생성을 검증해 `self-check OK` 로그를 남기고 종료 코드 `0` 반환(실패 시 대화상자 없이 `1`). `--no-save` 플래그(또는 `smoke_frames > 0`) 시 `SaveStore` 미초기화(`saves/` 미생성)
+3. `--self-check` 플래그 시 창 생성 없이 번들 import·`load_i18n("ko")`(`1,280`키)·아틀라스/오디오 생성·`SimulationEngine` 1틱·`model_loader.validate_model_registry()`(`models=0`, 필수 64-hex `sha256`·`height`·`schema_version` Fail-Closed)·실행 전 부재했던 `saves/` 미생성을 검증해 `self-check OK` 로그를 남기고 종료 코드 `0` 반환(실패 시 대화상자 없이 `1`). `--no-save` 플래그(또는 `smoke_frames > 0`) 시 `SaveStore` 미초기화(`saves/` 미생성)
 4. `.cache/voxel_atlas.png`(`ATLAS_VERSION=4`, `8×8` `32×32×2` = `512×512` RGBA PNG, 메타·CRC·심링크 차단 검증) 및 `.cache/audio/*.wav`(`SYNTH_VERSION=3`, `29` WAV: 멀티바 음악 BGM `6` + SFX `23`, 인프로세스 WAV 캐시·심링크 차단 검증) 자동 생성/복구; `128×128` 캐릭터/몬스터/NPC 텍스처·접지 그림자·화면 비네트는 순수 PIL 인메모리 생성
 5. Ursina 8.3.0 / Panda3D 1.10.16 창(`1280×720`, `window.fps_counter.enabled = False`) 초기화, 직교 카메라(`fov=22`, `clip_plane_near=-80.0`, `clip_plane_far=220.0`, 제로-롤 명시 회전 `rotation=(35.2644°, cam_yaw, 0.0)`), GLSL 130 셰이더(폴백 안전), 한글 폰트, `HudController` 확장 콜백 `20`종(`on_sort_backpack`, `on_consolidate_backpack`, `on_equip_skill`, `on_unequip_skill`, `on_open_skills` 포함) 연결
 6. `TITLE` ↔ `WORLD_SELECT` → `PLAYING` 진입(`v1~v3 → v4` 자동 마이그레이션, 카메라 스냅, `initial_burst=True`, 동적 앰비언트 시작)
-7. 매 프레임 `_update_camera(dt)` 선행 → 수평면 조준 + 로드 전용 블록 피킹 → `R/V/C/X` 4슬롯 스킬(`X` 탈것 회수 우선 공존)·`K` 스킬 로드아웃 모달 → `SimulationEngine.step(dt, InputState)`(상태이상 9종·15스킬·40몬스터 3단계 리쉬/부하 편대/디스폰·`elite_camps`·8제작대·380아이템 경제) → `consume_physics_cues()` → 렌더러(`40`구조물, `40`몬스터, Opt-in `model_loader` 0ms 폴백, `128×128` 텍스처) 및 `hud.update_hud(sim, dt)`(정상 프레임 `.text` 쓰기 `0`회, 4스킬바·상태이상 바·보스 티어/호위 바·미니맵 정예/레어보스 핍) → `not no_save` 시 `60s` 자동 저장
-8. `return_to_title()` 시 저장 시도(원문 비노출), `stop_ambient()`, 입력/카메라/FX/승리 플래그 초기화, `clear_transient_state()`(비네트·미니맵 캐시·`_skills_open`·상점/포탈 탭 초기화 포함) 선행 호출
+7. 매 프레임 `_update_camera(dt)` 선행 → 수평면 조준 + 로드 전용 블록 피킹 → `R/V/C/X` 4슬롯 스킬(`X` 탈것 회수 우선 공존)·`K` 스킬 로드아웃 모달(검색 비활성 `INVENTORY` 전환 지원) → `SimulationEngine.step(dt, InputState)`(상태이상 9종·15스킬·특수 화살 6종/폭탄 3종·40몬스터 3단계 리쉬/부하 편대/디스폰·`elite_camps`·8제작대 `298`레시피·`380/380` 도달 경제) → `consume_physics_cues()` → 렌더러(`40`구조물, `40`몬스터, Opt-in `model_loader` Panda3D `setPos`/`setColorScale` 호환·0ms 폴백, `128×128` 텍스처) 및 `hud.update_hud(sim, dt)`(정상 프레임 `.text` 쓰기 `0`회, 4스킬바·상태이상 바·보스 티어/호위 바·미니맵 정예/레어보스 핍·`SEC-F013` 정제) → `not no_save` 시 `60s` 자동 저장
+8. `return_to_title()` 시 저장 시도(원문 비노출), `stop_ambient()`, 입력/카메라/FX/승리 플래그 초기화, `clear_transient_state()`(비네트·미니맵 캐시·`_skills_open`·`_craft_search_field`·상점/포탈 탭 초기화 포함) 선행 호출
 
-## 2. `src/voxel_frontier/` 아키텍처 및 실측 LOC (`58` `.py` 파일 / `ko.json`·`registry.json` 포함 `60`, `42,244` LOC; `tools/import_glb.py` `2,875` LOC)
+## 2. `src/voxel_frontier/` 아키텍처 및 실측 LOC (`58` `.py` 파일 / `ko.json`·`registry.json` 포함 `60`, `44,006` LOC; `tools/import_glb.py` `3,263` LOC)
 
 | 패키지 | 파일 수 | 패키지 LOC | 주요 모듈 및 책임 (`파일: LOC`) |
 |---|---:|---:|---|
-| `(root)` | 3 | 2,332 | `__init__.py` (`3`), `__main__.py` (`6`), `app.py` (`2,323`: Ursina 루프, 34 `EventKind`, `R/V/C/X` 4스킬·`X` 탈것 회수 공존, `K` 스킬 모달/`_skills_open` 격리, `7`슬롯 `handle_unequip`, `7`제작대 탭 매핑, `SHOP`/`PORTAL`/`INN` 배선, `--self-check` `validate_model_registry()`, 제로-롤 2.5D 카메라) |
+| `(root)` | 3 | 2,368 | `__init__.py` (`3`), `__main__.py` (`6`), `app.py` (`2,359`: Ursina 루프, 34 `EventKind`, `R/V/C/X` 4스킬·`X` 탈것 회수 공존, `K` 스킬 모달/`_skills_open` 격리, 검색 `InputField` 포커스 단축키 억제, `craft_recipe`/`upgrade_gear` `INVENTORY`+생존 가드, `7`슬롯 `handle_unequip`, `7`제작대 탭 매핑, `SHOP`/`PORTAL`/`INN` 배선, `--self-check` `validate_model_registry()`, 제로-롤 2.5D 카메라) |
 | `audio` | 2 | 1,057 | `__init__.py` (`1`), `synth.py` (`1,056`: `SYNTH_VERSION=3`, 멀티바 음악 BGM 6종 + SFX 23종 = `29` WAV) |
-| `core` | 5 | 718 | `__init__.py` (`1`), `config.py` (`47`), `events.py` (`64`: `EventKind` 34종), `math_utils.py` (`169`), `types.py` (`437`: `BlockId` `40`종, `StatusEffectId` `9`종/`StatusEffectInstance`, `EQUIP_SLOTS` `7`슬롯, `INVENTORY_SIZE=54`, `CHEST_SIZE=36`, `CURRENT_SCHEMA_VERSION=4`, `MAX_ACTIVE_MOBS=36`, `InputState.skill_4_pressed`) |
-| `data` | 13 | 3,006 | `__init__.py` (`1`), `catalog/` `12`모듈(`__init__.py` `229`, `blocks.py` `352`, `enemies.py` `609`, `i18n.py` `40`, `items_consumables.py` `122`, `items_equipment.py` `239`, `items_gathering.py` `312`, `items_structures.py` `260`, `milestones.py` `65`, `recipes.py` `369`, `skills.py` `261`, `status_effects.py` `147`) + `i18n/ko.json` (`1,260`키) + `models/registry.json` (`{"schema_version": 1, "models": {}}`, 번들 `.glb` `0`건) |
-| `game` | 18 | 13,483 | `__init__.py` (`1`), `bosses.py` (`3,088`: 40종 몬스터/16보스·3단계 리쉬/부하 `18m` 동기화/귀환 회복/원거리 디스폰·`elite_camps`·`MAX_ACTIVE_MOBS=36`·`MAIN_BOSS_IDS` 제단 격리·14점 안전지대), `combat.py` (`948`: 15스킬 `execute_skill`·7무기군·화살통/마도서·치명/흡혈/반사/상태이상), `crafting.py` (`201`: 8제작대 원자적 롤백), `day_night.py` (`193`), `defense.py` (`448`: 4포탑·5함정·철문/강화성벽·로드 청크 가드), `economy.py` (`615`: 2계층 제로-차익거래 `SELL_PRICES=374`/`PROTECTED=6`/`SHOP_BUY=22`, `verify_zero_arbitrage()` 중앙 마진 `1.2800`), `entities.py` (`581`: `unlocked_skills`/`equipped_skills`/`status_effects`/`home_pos`/`ai_state`/`tier`/`camp_id`), `inventory.py` (`644`: `EquipmentMap` 7슬롯+`"armor"↔"body"`·54배낭·36상자·정렬/병합/필터·10세트 보너스), `landmarks.py` (`281`: 4종 원목 인식), `lifestyle.py` (`865`: 6작물·12낚시·100소비품/9스킬서/5미끼/상태정화), `milestones.py` (`91`), `persistence.py` (`918`: 스키마 `v4`·`v1~v3 → v4` 마이그레이션·`elite_camps` 256 상한), `save_store.py` (`365`), `settlements_runtime.py` (`787`: 여관 휴식 부정 상태 정화 포함), `simulation.py` (`1,927`: 코디네이터·Lv3/4/6 자동 해금·4스킬·7슬롯 스탯 캐시 무효화), `status.py` (`675`: 9종 공용 상태이상 엔진), `transport.py` (`855`) |
-| `render` | 11 | 15,838 | `__init__.py` (`1`), `atlas.py` (`1,656`: `ATLAS_VERSION=4` `8×8` `512×512` + `build_character_texture_128`/`load_character_texture_128` 128캐시), `audio_player.py` (`224`), `entity_renderer.py` (`2,455`: 40몬스터/보스·5역할 NPC·Opt-in `try_build_glb_rig()` + 절차적 폴백), `hud.py` (`4,280`: 7슬롯 장비·세트 요약·54배낭·36상자·8제작대 11탭/검색·상점 필터·4스킬바·`show_skills`·상태이상 바·보스 티어/호위 바·미니맵 정예/레어보스 핍·전수 dirty-check·`_click_kw`), `mesh_builders.py` (`1,804`: 40몬스터·중간보스 왕관·레어보스 링·`128×128` 텍스처), `model_loader.py` (`520`: Opt-in `.glb` 지연 로더·심링크/경계/SHA-256 검증·클립 매핑·`0ms` 폴백), `shaders.py` (`779`), `ui_theme.py` (`148`), `vfx.py` (`1,414`), `world_renderer.py` (`2,557`: 40구조물·6슬롯 `PointLight` 확장) |
-| `world` | 6 | 5,810 | `__init__.py` (`1`), `chunk.py` (`432`: 4종 원목 인식·`SEC-F008`), `generator.py` (`440`: 신규 광석 8·원목 3·약초 8, `sample_column()` 비트 동일 유지), `mesher.py` (`966`: `ATLAS_GRID=8`·40블록·약초 교차 쿼드 `16v/8t`), `physics.py` (`622`), `settlements.py` (`3,349`) |
-| **합계 (`src/`)** | **58** | **42,244** | *(별도 개발 도구 `tools/import_glb.py`: `2,875` LOC / 직전 `v0.7.1` `9854cf1`: `45` `.py`, `31,856` LOC / `v0.7.0` `fb722ef`: `45` `.py`, `31,530` LOC / `v0.6.0` `85d30a3`: `42` `.py`, `22,540` LOC)* |
+| `core` | 5 | 727 | `__init__.py` (`1`), `config.py` (`47`), `events.py` (`64`: `EventKind` 34종), `math_utils.py` (`169`), `types.py` (`446`: `BlockId` `40`종, `StatusEffectId` `9`종/`StatusEffectInstance` `SEC-F012` 경계, `EQUIP_SLOTS` `7`슬롯, `INVENTORY_SIZE=54`, `CHEST_SIZE=36`, `CURRENT_SCHEMA_VERSION=4`, `MAX_ACTIVE_MOBS=36`, `InputState.skill_4_pressed`) |
+| `data` | 13 | 3,019 | `__init__.py` (`1`), `catalog/` `12`모듈(`__init__.py` `229`, `blocks.py` `352`, `enemies.py` `609`, `i18n.py` `40`, `items_consumables.py` `122`, `items_equipment.py` `239`, `items_gathering.py` `312`, `items_structures.py` `260`, `milestones.py` `65`, `recipes.py` `382` [`298` 레시피], `skills.py` `261`, `status_effects.py` `147`) + `i18n/ko.json` (`1,280`키) + `models/registry.json` (`{"schema_version": 1, "models": {}}`, 번들 `.glb` `0`건) |
+| `game` | 18 | 14,692 | `__init__.py` (`1`), `bosses.py` (`3,610`: 40종 몬스터/16보스·특수 화살 6종·폭탄 3종·장판·투사체 시너지/상태전파·3단계 리쉬/부하 `18m` 동기화/원거리 디스폰·`elite_camps`·`MAX_ACTIVE_MOBS=36`·14점 안전지대), `combat.py` (`1,146`: 15스킬 `execute_skill`·LOS/안전지대/관통/장판/예고·7무기군·치명/흡혈/반사), `crafting.py` (`201`: 8제작대 원자적 롤백), `day_night.py` (`193`), `defense.py` (`440`: 4포탑 투사체 명중 상태이상·5함정·철문/강화성벽·로드 청크 가드), `economy.py` (`652`: 2계층 제로-차익거래 `SELL_PRICES=374`/`PROTECTED=6`/`SHOP_BUY=22`, `HARVEST_YIELD_ELIGIBLE_BLOCKS`, `hyb=0/1` `verify_zero_arbitrage()` 마진 `1.2797`), `entities.py` (`590`: `PlayerState`·3페이즈 `MonsterEntity`·확장 `ProjectileEntity`), `inventory.py` (`689`: `EquipmentMap` 7슬롯+`"armor"↔"body"`·`classify_item_category` `380/380`·54배낭·36상자·10세트·낚싯대 장착), `landmarks.py` (`281`), `lifestyle.py` (`992`: 6작물·12낚시 `crystal_fishing_rod` `7.5/0.25`·100소비품/스킬서 9/미끼 5/폭탄 3), `milestones.py` (`91`), `persistence.py` (`1,131`: 스키마 `v4`·`v1~v3 → v4` 마이그레이션·`chest`/`large_chest` 보존·`active_bosses`(8)/`active_boss_escorts`(24)·`SEC-F012` 화이트리스트/클램프), `save_store.py` (`379`), `settlements_runtime.py` (`787`), `simulation.py` (`1,979`: 코디네이터·천연 `harvest_yield_bonus` 가드·치사 DoT 즉시 사망·고유 작물 씨앗·`upgrade_gear("body")`·4스킬·7슬롯 스탯 캐시), `status.py` (`675`: 9종 상태이상·`poison=3.5` SSoT), `transport.py` (`855`) |
+| `render` | 11 | 16,333 | `__init__.py` (`1`), `atlas.py` (`1,656`: `ATLAS_VERSION=4` `8×8` `512×512` + `build_character_texture_128`/`load_character_texture_128` 128캐시), `audio_player.py` (`224`), `entity_renderer.py` (`2,496`: 40몬스터/보스·5역할 NPC·Opt-in `try_build_glb_rig()` Panda3D 호환 + 절차적 폴백), `hud.py` (`4,512`: 7슬롯 전 `[정보]`/10종 확장 스탯 툴팁·54배낭 `380/380` 필터·36상자·8제작대 11탭/검색·상점 필터/빈 상태·4스킬바·`show_skills`·상태이상 바 `STATUS_NEG_BG`/`STATUS_POS_BG`·`effective_max_stamina()`·`SEC-F013` 정제·전수 dirty-check·`_click_kw`), `mesh_builders.py` (`1,804`: 40몬스터·중간보스 왕관·레어보스 링·`128×128` 텍스처), `model_loader.py` (`742`: Opt-in `.glb` 지연 로더·필수 64-hex SHA-256/`height`/`schema_version` Fail-Closed·SHA/템플릿 캐시·`setPos`/`setColorScale`·`0ms` 폴백), `shaders.py` (`779`), `ui_theme.py` (`148`), `vfx.py` (`1,414`), `world_renderer.py` (`2,557`: 40구조물·6슬롯 `PointLight` 확장) |
+| `world` | 6 | 5,810 | `__init__.py` (`1`), `chunk.py` (`432`: 4종 원목 인식·`SEC-F008`), `generator.py` (`440`: 신규 광석 8·원목 3·약초 8, `sample_column()` 비트 동일 유지), `mesher.py` (`966`: `ATLAS_GRID=8`·40블록·약초 교차 쿼드 `16v/8t` `bad_winding=0`), `physics.py` (`622`), `settlements.py` (`3,349`) |
+| **합계 (`src/`)** | **58** | **44,006** | *(별도 개발 도구 `tools/import_glb.py`: `3,263` LOC / 직전 `v0.8.0` P4 `977ca97`: `58` `.py`, `42,244` LOC / `v0.7.1` `9854cf1`: `45` `.py`, `31,856` LOC / `v0.7.0` `fb722ef`: `45` `.py`, `31,530` LOC / `v0.6.0` `85d30a3`: `42` `.py`, `22,540` LOC)* |
 
 ## 3. 완료된 마일스톤 및 감사 이력
 
@@ -63,11 +63,26 @@
 | **`v0.8.0` Phase 1** 내부 기반·채집·리쉬 AI | `[Unreleased]` | `data/catalog/` 12모듈, `BlockId` 40 / `ATLAS_VERSION=4` (`8×8` `512×512`), 6작물·12낚시, 7슬롯 장비·54배낭·36상자·스키마 `v4`, `game/status.py` 9상태이상, 4스킬, 3단계 리쉬/`elite_camps`/`MAX_ACTIVE_MOBS=36` + `test_v080_phase1.py`(`11`) | **`822/822 PASS`** |
 | **`v0.8.0` Phase 2** 5배 컨텐츠·15스킬·40몬스터/16보스 | `[Unreleased]` | `ITEMS=380`, `RECIPES=285`(`8`제작대 DAG), `STRUCTURES=40`, `SKILLS=15`, `ENEMIES=40`/`MOB_PHYSICS=40`(중간 8·레어 5·메인 3), `SET_BONUSES=10`, `SELL_PRICES=374` Bellman-Ford `1.2800`, 40구조물/40몬스터 3D 렌더 + `test_v080_phase2.py`(`8`) | **`830/830 PASS`** |
 | **`v0.8.0` Phase 3** Opt-in `.glb` 인프라·`128×128` 통일 | `[Unreleased]` | `tools/import_glb.py`(`1,003,520→1,772` tris), `data/models/registry.json`(`{}`), `render/model_loader.py`, `build_character_texture_128()`, `voxel_frontier.spec` `data/models`, `--self-check models=0` + `test_glb_pipeline.py`(`4`) | **`834/834 PASS`** |
-| **`v0.8.0` Phase 4** UI/HUD 개편·`app.py` 배선·문서 동기화 | `[Unreleased]` | 7슬롯 장비창·세트/확장 스탯·54배낭 필터/정렬/병합·36보관함·8제작대 11탭/검색·상점 필터·4스킬바·`show_skills(K)`·상태이상 바·보스 티어/호위 바·미니맵 정예 핍, `ko.json` `1,260`키, 정상 프레임 `.text` 쓰기 `0`회 + `test_v080_phase4_hud.py`(`6`) | **`840/840 PASS`** |
+| **`v0.8.0` Phase 4** UI/HUD 개편·`app.py` 배선·문서 동기화 | `977ca97` (`[Unreleased]`) | 7슬롯 장비창·세트/확장 스탯·54배낭 필터/정렬/병합·36보관함·8제작대 11탭/검색·상점 필터·4스킬바·`show_skills(K)`·상태이상 바·보스 티어/호위 바·미니맵 정예 핍, `ko.json` `1,260`키, 정상 프레임 `.text` 쓰기 `0`회 + `test_v080_phase4_hud.py`(`6`) | **`840/840 PASS`** |
+| **Turn 12 종합 감사 보완** | `eb219cd` → Turn 12 (`[Unreleased]`) | `audit_report_12.md`(`HOLD`): Critical 2(`DBG-F036`·`DBG-F037`) + Major 17(`IMP-F024`~`F026`, `DBG-F038`~`F049`, `SEC-F009`~`F010`) + Minor 11(`IMP-F027`~`F030`, `DBG-F050`~`F053`, `SEC-F011`~`F013`) + `XPF-F008` 전량 수정 (`RECIPES=298`, `ko.json=1,280`, `test_turn12_audit_regressions.py` `17`건 + `380/380` 도달성 `1`건 추가) | **`858/858 PASS`** |
 
 ## 4. 최신 검증 증거 (실측 명령 및 출력 요약)
 
-### 4.1 `v0.8.0` `[Unreleased]` Phases 1~4 최종 게이트 실측 검증 (커밋 `977ca97`, GitHub Actions 런 `52538992254`, 독립 D3D 감사 대기, `pyproject.toml` `0.7.1`)
+### 4.1 `v0.8.0` `[Unreleased]` Turn 12 감사 보완 최종 게이트 실측 검증 (`pyproject.toml` `0.7.1`, Turn 13 재감사 대기)
+1. **전체 테스트 스위트 (총 `858` 수집 항목, `54` 모듈: 직전 `840` + `test_turn12_audit_regressions.py` `17` + `e2e/test_content_integrity.py` `380/380` 도달성 `1`)**
+   - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider -q` (4개 비중복 배치 전수 합계 `1,455.74s`: `556` in `344.02s` + `140` in `465.75s` + `92` in `380.92s` + `70` in `265.05s`, `--collect-only` = `858`): **`858 passed`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
+   - 기존 계약 단언 약화 `0`건 (`285→298` 레시피, `282→295` 비보호, `1,260→1,280` `ko.json` 키, `STATUS_EFFECTS` 카탈로그 키·`380/380` 도달성, `DBG-F052` `GameMode.INVENTORY` 가드 정합화 포함)
+2. **정적 컴파일 · YAML · AST 보안/격리 · Opt-in 빈 레지스트리 · 격리 `--self-check`**
+   - `PYTHONDONTWRITEBYTECODE=1 python3 -m compileall -q src tests packaging tools` 및 `git diff --check`: 종료 코드 `0`
+   - Ruby `YAML.safe_load_file` (`.github/workflows/windows-release.yml`, `.gitlab-ci.yml`): `YAML OK`
+   - `tests/e2e/test_contracts_and_security.py` (`14 passed`): `AST_SEC = 0`, `AST_ISO = 0`, `VERSION_TAGS = 0`, `src/` 내 `numpy` `0`건, `ko.json` `1,280`키(중복 `0`, 미사용 `0`, `n=3,4,5` 약어 충돌 `0`)
+   - `src/voxel_frontier/data/models/registry.json == {"schema_version": 1, "models": {}}`, 번들 `.glb` `0`건
+   - 격리 `VOXEL_FRONTIER_HOME` `--self-check`: `self-check OK: i18n=1280 wavs=29 atlas=77133 bytes models=0 frozen=False` (종료 코드 `0`, `saves/` 미생성)
+3. **오프스크린 Xvfb 12프레임 실엔진 스모크**
+   - `xvfb-run -a -s "-screen 0 1280x720x24" env PYTHONPATH=src LIBGL_ALWAYS_SOFTWARE=1 VOXEL_FRONTIER_HOME=/tmp/vf_t12_smoke python3 -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --no-save --screenshot /tmp/vf_t12_smoke.png`
+   - 결과: 종료 코드 `0`, **`1,274,034` bytes** PNG, 4방향 제로-롤 카메라 불변식 통과, `saves/` 미생성
+
+### 4.2 `v0.8.0` `[Unreleased]` Phases 1~4 초기 게이트 실측 검증 (커밋 `977ca97`, GitHub Actions 런 `52538992254`)
 1. **전체 테스트 스위트 (총 `840` 수집 항목, `53` 모듈: `v0.7.1` `811` + `v0.8.0` 신규 `29` — `test_v080_phase1` `11`, `test_v080_phase2` `8`, `test_glb_pipeline` `4`, `test_v080_phase4_hud` `6`)**
    - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider -q` (로컬 5-샤드 전수 합계 `1,708.35s` / CI 단일 실행 `228.86s`): **`840 passed`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
      - `tests/e2e`: `352 passed` (`220.39s`) — `test_contracts_and_security.py` (`14/14`), `test_content_integrity.py` (`8/8`) 포함
@@ -89,7 +104,7 @@
    - `Offscreen Smoke (Linux)` (`162554456184`, `34s`): `스모크 실제 Ursina 카메라 불변식 통과 (4방향 제로-롤, clip_near=-80.0, clip_far=220.0, WASD 일치)`, `ci-smoke-screenshot` (`18153415279`, **`1,273,404` bytes**)
    - `Build Windows Desktop App (.exe zip)` (`162554456244`, `1m29s`): Windows 번들 `--self-check` `self-check OK: i18n=1260 wavs=29 atlas=75499 bytes models=0 frozen=True`, 포터블 ZIP `VoxelFrontier-v0.7.1-windows-x64.zip` = **`72,080,446` bytes** (`68.74 MiB`) + `.sha256` (`104` bytes)
 
-### 4.2 `v0.7.1` 패치 릴리스 최종 승인 검증 (Turn 9~11 `PASS`, 커밋 `9aacac2` / `9854cf1` / `6cbc631`, 태그 `v0.7.1`)
+### 4.3 `v0.7.1` 패치 릴리스 최종 승인 검증 (Turn 9~11 `PASS`, 커밋 `9aacac2` / `9854cf1` / `6cbc631`, 태그 `v0.7.1`)
 1. **전체 테스트 스위트 (총 `811` 수집 항목, `49` 모듈: `v0.7.0` `800` + Turn 9 회귀 `11`)**
    - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider -q`: **`811 passed in 507.75s (0:08:27)`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
    - Turn 11 독립 로컬 회귀·콘텐츠·계약/AST 보안 스위트(`test_turn9_audit_regressions.py` 강화 `road_kind_calls == 0` 포함): **`33 passed in 68.48s` (`0 warnings`)**
@@ -107,7 +122,7 @@
    - 압축 구조: 단일 루트 `VoxelFrontier/`, `500` 엔트리(`494` 파일 `6` 디렉터리), 금지 항목(`saves/`, `logs/`, `.cache/`, `numpy`, `pytest`, `tkinter`, `.env`, `token`) **`0`건**, `ko.json` `536`키 · `Config.prc` · `87` DLL(`panda3d` `37`개) 포함
    - `VoxelFrontier.exe` 내부 PyInstaller `PYZ.pyz` (`1,539` 모듈): `voxel_frontier` 모듈 **`44/44` 포함 (`MISSING=[]`)**, 내장 바이트코드 `__version__ == '0.7.1'` 일치 확인
 
-### 4.2 `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드 실측 검증 (`fb722ef`, 태그 `v0.7.0`, CI 런 `52063236755`)
+### 4.4 `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드 실측 검증 (`fb722ef`, 태그 `v0.7.0`, CI 런 `52063236755`)
 1. **전체 테스트 스위트 (총 `800` 수집 항목, `48` 모듈: 기존 `595` + S1 `37` + S2 `9` + S3 `10` + S4 `10` + Settlement E2E `114` + Tier 5 강화 `25`)**
    - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider -v`: **`800/800 PASS`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
 2. **바이트코드 컴파일 · `--self-check` · `git diff --check`**
@@ -118,7 +133,7 @@
    - `xvfb-run -a python3 -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --no-save --screenshot <tmp>/smoke.png`: 종료 코드 `0`, `1280×720` RGBA PNG 비어 있지 않음, `STDERR=0B`, `saves/` 미생성
    - 실엔진 Ursina 8.3.0 프로브(`show_inventory` `I` 키 + `show_shop`/`show_portal`/`show_inn` + 한글 `--screenshot` 경로): 전량 종료 코드 `0`
 
-### 4.3 `v0.7.0` 포함 Turn 8 전 기능 실실행 감사 보완 실측 검증 (`15692f2`)
+### 4.5 `v0.7.0` 포함 Turn 8 전 기능 실실행 감사 보완 실측 검증 (`15692f2`)
 1. **전체 테스트 스위트 (총 `595` 수집 항목, `39` 모듈: `v0.6.0` `580` + Turn 7 `6` + Turn 8 `9`)**
    - 로컬 `PYTHONPATH=src pytest -q` + 보정 2건 재실행: **`595/595 PASS`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
 2. **바이트코드 컴파일 · YAML 파싱 · `--self-check` · `IMP-F019` · 저장소 전체 `git diff --check`**
@@ -134,7 +149,7 @@
      - `Self-check frozen Windows executable`: `self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True` (`110` bytes 로그, 종료 코드 `0`, 오류/트레이스백/`saves/` 부재)
      - 아티팩트: `VoxelFrontier-v0.6.0-windows-x64.zip` (`71,673,390` bytes) + `.sha256`, 최상위 단일 폴더 `VoxelFrontier/`, Node.js 20 deprecated 경고 `0`건
 
-### 4.4 `v0.7.0` 포함 Turn 7 Windows 10 집중 감사 보완 실측 검증 (`a63fcf1` / `84ed3c2` — Turn 8 `7/7 Verified`)
+### 4.6 `v0.7.0` 포함 Turn 7 Windows 10 집중 감사 보완 실측 검증 (`a63fcf1` / `84ed3c2` — Turn 8 `7/7 Verified`)
 1. **전체 테스트 스위트 (총 `586` 수집 항목, `38` 모듈: `v0.6.0` `580` + Turn 7 `6`)**
    - 로컬 `PYTHONPATH=src pytest -q`: **`586 passed in 262.81s (0:04:22)`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
 2. **바이트코드 컴파일 · YAML 파싱 · `--self-check` · 저장소 전체 `git diff --check`**
@@ -152,7 +167,7 @@
      - `Self-check frozen Windows executable`: `self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True` (`110` bytes 로그, 종료 코드 `0`, 오류/트레이스백/`saves/` 부재)
      - 아티팩트: `VoxelFrontier-v0.6.0-windows-x64.zip` (`71,668,681` bytes) + `.sha256`, 최상위 단일 폴더 `VoxelFrontier/`, Node.js 20 deprecated 경고 `0`건
 
-### 4.5 `v0.6.0` (그래픽·물리 업그레이드 + Turn 4~6 감사 `PASS`) 실측 이력
+### 4.7 `v0.6.0` (그래픽·물리 업그레이드 + Turn 4~6 감사 `PASS`) 실측 이력
 1. **전체 테스트 스위트 (총 `580` 수집 항목, `37` 모듈)**
    - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider`: **`580 passed in 369.43s (0:06:09)`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
 2. **GitHub Actions CI 실측 (커밋 `9a311c8`, 런 ID `51787438900` / 릴리스 태그 `v0.6.0`, 커밋 `85d30a3`, 런 ID `51795618242`)**
@@ -160,7 +175,7 @@
    - `Offscreen Smoke (Linux)`: `success` (`ci-smoke-screenshot` 업로드)
    - `Build Windows Desktop App (.exe zip)`: `success` (`self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True`)
 
-### 4.6 `v0.5.0` GitHub Actions CI 실측 이력 (태그 `v0.5.0`, 커밋 `76e338d`, 런 ID `51718255962`)
+### 4.8 `v0.5.0` GitHub Actions CI 실측 이력 (태그 `v0.5.0`, 커밋 `76e338d`, 런 ID `51718255962`)
 - `Headless Tests (Linux)`: `success` (`331 passed`)
 - `Offscreen Smoke (Linux)`: `success` (`ci-smoke-screenshot` 업로드)
 - `Build Windows Desktop App (.exe zip)`: `success`
@@ -170,4 +185,4 @@
 ## 5. 미검증 항목 및 잔여 리스크 (정직한 공개)
 - **실기기 Windows GPU / OpenAL / `malgun.ttf` / 구형 OpenGL 드라이버**: 원격 Linux VM에는 물리 GPU·오디오 장치·Windows 환경이 없어 소프트웨어 OpenGL(`llvmpipe`, GLSL 130) + `NullAudioManager` + `NotoSansCJK-Regular.ttc`로만 검증됨. GLSL 130 미지원 GPU에서는 `shaders.py` 고정 파이프라인 폴백으로 동작하나 실기기 시각 체감 검증이 필요.
 - **GitLab 실제 러너 미실행**: 원격 저장소는 GitHub(`origin`)이며 `.gitlab-ci.yml`은 구문·계약 테스트로만 검증됨.
-- **영속성 및 보안 잔여 한계 (`SECURITY.md` §5)**: 3파일 순차 `os.replace()` OS 창, `O_NOFOLLOW`/하드링크 검사 미적용, 비보스 일반 습격자 `WorldSnapshot` v3 미저장, `world/generator.py` 직접 초대형 좌표 호출(세이브 상한 외부), `packaging/icon.ico` 미포함.
+- **영속성 및 보안 잔여 한계 (`SECURITY.md` §5)**: 3파일 순차 `os.replace()` OS 창, `O_NOFOLLOW`/하드링크 검사 미적용, 비보스 일반 습격자 `WorldSnapshot` `v4` 미저장(활성 보스 최대 `8`체·호위 부하 최대 `24`체 및 `elite_camps`는 `v4` 보존), `world/generator.py` 직접 초대형 좌표 호출(세이브 상한 외부), `packaging/icon.ico` 미포함.

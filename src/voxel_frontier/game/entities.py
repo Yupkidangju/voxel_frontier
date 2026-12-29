@@ -285,7 +285,7 @@ class MonsterEntity:
             ],
             "hp": round(hp, 2),
             "max_hp": round(max_hp, 2),
-            "boss_phase": 2 if (raw_phase is not None and raw_phase >= 2) else 1,
+            "boss_phase": max(1, min(3, raw_phase if raw_phase is not None else 1)),
             "boss_skill_timer": round(max(0.0, min(30.0, _finite_float(self.boss_skill_timer, 4.0))), 3),
             "slow_timer": round(max(0.0, min(10.0, _finite_float(self.slow_timer, 0.0))), 3),
             "facing_x": round(max(-1.0, min(1.0, _finite_float(self.facing_x, 0.0))), 4),
@@ -321,7 +321,7 @@ class MonsterEntity:
         max_hp = max(1.0, min(1_000_000.0, _finite_float(data.get("max_hp", 30.0), 30.0)))
         hp = max(0.0, min(max_hp, _finite_float(data.get("hp", max_hp), max_hp)))
         raw_phase = _safe_int(data.get("boss_phase", 1), 1)
-        boss_phase = 2 if (raw_phase is not None and raw_phase >= 2) else 1
+        boss_phase = max(1, min(3, raw_phase if raw_phase is not None else 1))
         boss_skill_timer = max(0.0, min(30.0, _finite_float(data.get("boss_skill_timer", 4.0), 4.0)))
         slow_timer = max(0.0, min(10.0, _finite_float(data.get("slow_timer", 0.0), 0.0)))
         facing_x = max(-1.0, min(1.0, _finite_float(data.get("facing_x", 0.0), 0.0)))
@@ -516,6 +516,15 @@ class ProjectileEntity:
     drag: float = 0.0
     age: float = 0.0
     kind: str = "bolt"
+    # 상태이상·관통·치명타·포탑 연계 필드
+    on_hit_status: str | None = None
+    on_hit_duration: float = 0.0
+    on_hit_chance: float = 0.0
+    piercing: bool = False
+    hit_ids: set[str] = field(default_factory=set)
+    is_crit: bool = False
+    bonus_damage: float = 0.0
+    source_is_turret: bool = False
 
 
 @dataclass(slots=True)

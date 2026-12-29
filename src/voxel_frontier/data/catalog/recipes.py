@@ -1,4 +1,4 @@
-"""8개 제작대 × 285종 제작·제련·대장간·직조·요리·연금·룬 레시피 카탈로그.
+"""8개 제작대 × 298종 제작·제련·대장간·직조·요리·연금·룬 레시피 카탈로그.
 
 Spec: docs/design/v0.8.0_expansion_spec.md §3.1, §3.4
 Invariant: 기존 57종 레시피는 100% 보존되며 전체 레시피 그래프는 엄격한 비순환 DAG를 이룬다.
@@ -307,14 +307,14 @@ RECIPES: list[RecipeDef] = [
     RecipeDef("cook_frontier_grand_feast", "cook", "frontier_grand_feast", 1, (("golden_crucian", 1), ("pumpkin", 1), ("cooked_meat", 1), ("crystal_herb", 1)), station="cooking_pot"),
 
     # =========================================================================
-    # v0.8.0 Phase 2 신규 연금대 레시피 (station="alchemy_bench", +24 -> 총 28)
+    # v0.8.0 Phase 2 신규 연금대 레시피 (station="alchemy_bench", +31 -> 총 35)
     # =========================================================================
     # 연금 기초 추출물·촉매 4종
     RecipeDef("brew_herb_extract", "alchemy", "herb_extract", 2, (("herb_sunleaf", 1), ("herb_briar", 1)), station="alchemy_bench"),
     RecipeDef("brew_star_dust", "alchemy", "star_dust", 2, (("herb_starflower", 1), ("crystal_shard", 1)), station="alchemy_bench"),
     RecipeDef("brew_blood_essence", "alchemy", "blood_essence", 2, (("herb_bloodthorn", 1), ("slime_gel", 2)), station="alchemy_bench"),
     RecipeDef("brew_runic_ink", "alchemy", "runic_ink", 2, (("rune_dust", 2), ("herb_extract", 1), ("glass_pane", 1)), station="alchemy_bench"),
-    # 포션·비약·해독제·무기 코팅 20종
+    # 포션·비약·해독제·무기 코팅 27종
     RecipeDef("brew_greater_hp_potion", "alchemy", "greater_hp_potion", 1, (("herb_extract", 2), ("berry", 3), ("glass_pane", 1)), station="alchemy_bench"),
     RecipeDef("brew_supreme_hp_potion", "alchemy", "supreme_hp_potion", 1, (("herb_extract", 3), ("star_dust", 1), ("herb_crystallotus", 2)), station="alchemy_bench"),
     RecipeDef("brew_greater_stamina_potion", "alchemy", "greater_stamina_potion", 1, (("herb_frostmint", 2), ("crystal_shard", 1), ("glass_pane", 1)), station="alchemy_bench"),
@@ -335,9 +335,16 @@ RECIPES: list[RecipeDef] = [
     RecipeDef("brew_frost_blade_oil", "alchemy", "frost_blade_oil", 1, (("ice_crystal", 1), ("resin_sap", 1), ("herb_frostmint", 1)), station="alchemy_bench"),
     RecipeDef("brew_flame_blade_oil", "alchemy", "flame_blade_oil", 1, (("magma_shard", 1), ("resin_sap", 1), ("sulfur_powder", 1)), station="alchemy_bench"),
     RecipeDef("brew_aether_tonic", "alchemy", "aether_tonic", 1, (("mana_crystal", 1), ("aether_ingot", 1), ("herb_crystallotus", 2)), station="alchemy_bench"),
+    RecipeDef("brew_sunleaf_brew", "alchemy", "sunleaf_brew", 1, (("herb_sunleaf", 2), ("berry", 2)), station="alchemy_bench"),
+    RecipeDef("brew_moonlight_draught", "alchemy", "moonlight_draught", 1, (("herb_moonshroom", 2), ("herb_extract", 1)), station="alchemy_bench"),
+    RecipeDef("brew_bleed_blade_oil", "alchemy", "bleed_blade_oil", 1, (("herb_bloodthorn", 1), ("resin_sap", 1), ("bat_wing", 1)), station="alchemy_bench"),
+    RecipeDef("brew_warding_salve", "alchemy", "warding_salve", 1, (("herb_sunleaf", 1), ("herb_briar", 1), ("slime_gel", 2)), station="alchemy_bench"),
+    RecipeDef("brew_mana_draft", "alchemy", "mana_draft", 1, (("herb_crystallotus", 1), ("herb_frostmint", 1), ("glass_pane", 1)), station="alchemy_bench"),
+    RecipeDef("brew_hunters_tonic", "alchemy", "hunters_tonic", 1, (("herb_briar", 2), ("boar_tusk", 1), ("herb_extract", 1)), station="alchemy_bench"),
+    RecipeDef("brew_void_elixir", "alchemy", "void_elixir", 1, (("void_essence", 2), ("star_dust", 1), ("blood_essence", 1)), station="alchemy_bench"),
 
     # =========================================================================
-    # v0.8.0 Phase 2 룬·마법부여대 (station="rune_altar", 22종)
+    # v0.8.0 Phase 2 룬·마법부여대 (station="rune_altar", 28종)
     # =========================================================================
     # 스킬서 9종 각인
     RecipeDef("rune_tome_shield_bash", "rune", "tome_shield_bash", 1, (("parchment", 2), ("runic_ink", 1), ("warlord_seal", 1)), station="rune_altar"),
@@ -355,12 +362,18 @@ RECIPES: list[RecipeDef] = [
     RecipeDef("rune_lure_frostwyrm_drake", "rune", "lure_frostwyrm_drake", 1, (("frost_tyrant_pelt", 1), ("ice_crystal", 3), ("frost_iron_ingot", 3)), station="rune_altar"),
     RecipeDef("rune_lure_volcanic_behemoth", "rune", "lure_volcanic_behemoth", 1, (("obsidian_core", 1), ("magma_shard", 4), ("obsidian_ingot", 3)), station="rune_altar"),
     RecipeDef("rune_lure_void_architect", "rune", "lure_void_architect", 1, (("arbiter_prism", 1), ("ancient_rune_core", 1), ("aether_ingot", 2)), station="rune_altar"),
-    # 지팡이·마도서·신화 룬 장비 8종
+    # 지팡이·마도서·두루마리·신화 룬 장비 14종
+    RecipeDef("rune_recall_scroll", "rune", "recall_scroll", 1, (("parchment", 1), ("runic_ink", 1), ("herb_sunleaf", 1)), station="rune_altar"),
+    RecipeDef("rune_amber_staff", "rune", "amber_staff", 1, (("amber_gem", 2), ("timber_beam", 2), ("resin_sap", 1)), station="rune_altar"),
+    RecipeDef("rune_treant_staff", "rune", "treant_staff", 1, (("elder_heartwood", 1), ("treant_bark", 3), ("herb_briar", 2)), station="rune_altar"),
+    RecipeDef("rune_frost_staff", "rune", "frost_staff", 1, (("frost_iron_ingot", 3), ("ice_crystal", 2), ("frost_log", 2)), station="rune_altar"),
     RecipeDef("rune_rune_staff", "rune", "rune_staff", 1, (("rune_ingot", 3), ("rune_fragment", 2), ("mana_crystal", 1)), station="rune_altar"),
     RecipeDef("rune_shadow_staff", "rune", "shadow_staff", 1, (("shadow_silk", 2), ("void_essence", 3), ("mana_crystal", 1)), station="rune_altar"),
     RecipeDef("rune_aether_staff", "rune", "aether_staff", 1, (("aether_ingot", 4), ("star_dust", 2), ("mana_crystal", 2)), station="rune_altar"),
     RecipeDef("rune_frostwyrm_staff", "rune", "frostwyrm_staff", 1, (("frostwyrm_scale", 2), ("frost_iron_ingot", 3), ("ice_crystal", 2), ("ancient_rune_core", 1)), station="rune_altar"),
+    RecipeDef("rune_amber_grimoire", "rune", "amber_grimoire", 1, (("parchment", 2), ("amber_gem", 2), ("runic_ink", 1)), station="rune_altar"),
     RecipeDef("rune_rune_grimoire", "rune", "rune_grimoire", 1, (("parchment", 3), ("runic_ink", 2), ("rune_ingot", 2)), station="rune_altar"),
+    RecipeDef("rune_crystal_grimoire", "rune", "crystal_grimoire", 1, (("parchment", 3), ("runic_ink", 2), ("crystal_shard", 4), ("prism_shard", 1)), station="rune_altar"),
     RecipeDef("rune_aether_grimoire", "rune", "aether_grimoire", 1, (("parchment", 4), ("runic_ink", 3), ("aether_ingot", 2), ("arbiter_prism", 1)), station="rune_altar"),
     RecipeDef("rune_aether_focus_amulet", "rune", "aether_focus_amulet", 1, (("aether_ingot", 3), ("mana_crystal", 2), ("star_dust", 2)), station="rune_altar"),
     RecipeDef("rune_void_aegis_ring", "rune", "void_aegis_ring", 1, (("void_essence", 3), ("ancient_rune_core", 1), ("aether_ingot", 2)), station="rune_altar"),

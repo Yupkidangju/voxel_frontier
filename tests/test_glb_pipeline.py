@@ -37,7 +37,7 @@ else:
     from tests.e2e._render_fakes import load_with_render_stubs
 
 from voxel_frontier.core.types import CURRENT_SCHEMA_VERSION, ItemStack, Vec3, WorldMeta
-from voxel_frontier.data.catalog import ENEMIES
+from voxel_frontier.data.catalog import ENEMIES, ITEMS
 from voxel_frontier.game.entities import MonsterEntity, NpcEntity
 from voxel_frontier.game.simulation import SimulationEngine
 from voxel_frontier.render import atlas, model_loader
@@ -451,7 +451,7 @@ def test_p3_procedural_128_texture_unification_cache_cap_and_mesh_builders() -> 
         # 히어로 장비 변경 128x128 텍스처 리졸버
         sim = _make_sim()
         sim.inventory.equipment["body"] = ItemStack("crystal_armor", 1)
-        mb.resolve_hero_texture_128(sim.inventory)
+        mb.resolve_hero_texture_128(ITEMS["crystal_armor"].color_hex)
         hero_parts = mb.build_hero_arms(parent)
         assert isinstance(hero_parts, dict) and len(hero_parts) > 0
 

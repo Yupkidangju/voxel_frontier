@@ -6,11 +6,11 @@ Spec: spec.md §10, PROJECT.md §3 #12
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from voxel_frontier.core.events import EventKind, GameEvent, make_event
 from voxel_frontier.core.math_utils import clamp, lerp, normalize_2d
-from voxel_frontier.core.types import ActionResult, BiomeId, BlockId, DayPhase, PhysicsCue, Vec3, WORLD_HEIGHT
+from voxel_frontier.core.types import ActionResult, BiomeId, BlockId, DayPhase, GameMode, PhysicsCue, Vec3, WORLD_HEIGHT
 from voxel_frontier.data.catalog import (
     CROPS,
     ENEMIES,
@@ -46,6 +46,29 @@ _MAX_STEP_DT: float = 0.25
 _MAX_WATER_SEARCH_DIST: float = 32.0
 _SETTLEMENT_HEARTH_RADIUS: float = 6.0
 _SETTLEMENT_HEARTH_REGEN: float = 1.2
+COMBAT_BOMB_IDS: frozenset[str] = frozenset({"frost_bomb", "fire_bomb", "shock_orb"})
+
+
+def _is_consumable_item(idef: Any) -> bool:
+    """음식·물약·스킬서·레어보스 미끼·전투 투척 폭탄 등 사용 가능한 소비품인지 판정한다."""
+    if idef is None:
+        return False
+    if idef.kind in ("food", "potion"):
+        return True
+    if getattr(idef, "unlock_skill_id", None) is not None or getattr(idef, "summon_boss_id", None) is not None:
+        return True
+    if getattr(idef, "item_id", None) in COMBAT_BOMB_IDS:
+        return True
+    if idef.kind == "consumable":
+        return bool(
+            getattr(idef, "grant_status", None)
+            or getattr(idef, "cleanse_negative", False)
+            or getattr(idef, "buff_duration", 0.0) > 0.0
+            or getattr(idef, "hp_restore", 0.0) > 0.0
+            or getattr(idef, "stamina_restore", 0.0) > 0.0
+            or getattr(idef, "hunger_restore", 0.0) > 0.0
+        )
+    return False
 
 
 def _safe_zone_record(sim: SimulationEngine, x: float, z: float) -> object | None:
@@ -193,6 +216,8 @@ def update_survival(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
     stam_regen = 24.0 if p.hunger >= 30.0 else 12.0
     if p.dash_timer <= 0.0:
         p.stamina = min(max_stamina, max(0.0, p.stamina + stam_regen * safe_dt))
+    else:
+        p.stamina = min(max_stamina, max(0.0, p.stamina))
 
     drain = 0.22 + (0.08 if p.dash_timer > 0.0 else 0.0)
     p.hunger = max(0.0, min(p.max_hunger, p.hunger - drain * safe_dt))
@@ -254,9 +279,14 @@ def use_consumable(
     container: str = "hotbar",
     slot_index: int | None = None,
 ) -> ActionResult:
-    """음식·물약·비약·해독제·스킬서(9종)·레어보스 미끼(5종)를 소비하고 효과를 적용한다."""
+    """음식·물약·비약·해독제·스킬서(9종)·레어보스 미끼(5종)·전투 폭탄(3종)을 소비하고 효과를 적용한다."""
     evs = events if events is not None else []
     p = sim.player
+    mode = getattr(sim, "mode", GameMode.PLAYING)
+    if mode != GameMode.PLAYING:
+        return ActionResult(False, "not_playing")
+    if not _is_finite_real(getattr(p, "hp", 0.0)) or float(p.hp) <= 0.0:
+        return ActionResult(False, "player_dead")
     idx = p.active_hotbar if (slot_index is None and container == "hotbar") else slot_index
     if idx is None:
         return ActionResult(False, "toast.no_materials")
@@ -322,6 +352,27 @@ def use_consumable(
             )
         )
         return ActionResult(True, data={"item_id": idef.item_id, "summon_boss_id": boss_id})
+
+    # 2.5) 전투 투척 폭탄 (3종: frost_bomb, fire_bomb, shock_orb)
+    if idef.item_id in COMBAT_BOMB_IDS:
+        if _safe_zone_record(sim, p.pos.x, p.pos.z) is not None:
+            evs.append(make_event(EventKind.TOAST, key="toast.safe_zone_no_combat", text=tr("toast.safe_zone_no_combat")))
+            return ActionResult(False, "toast.safe_zone_no_combat")
+        throw_fn = getattr(sim, "throw_combat_bomb", None)
+        if not callable(throw_fn):
+            return ActionResult(False, "toast.safe_zone_no_combat")
+        res = throw_fn(idef.item_id, evs)
+        ok = res.ok if isinstance(res, ActionResult) else bool(res)
+        reason = res.reason if isinstance(res, ActionResult) else ""
+        if not ok:
+            return ActionResult(False, reason or "toast.safe_zone_no_combat")
+        if not sim.inventory.consume_slot(container, idx, 1):
+            return ActionResult(False, "toast.no_materials")
+        evs.append(make_event(EventKind.CONSUME, item_id=idef.item_id, qty=1, kind=idef.kind))
+        evs.append(make_event(EventKind.TOAST, text=f"{tr(idef.name_key)}{tr('label.food_use_suffix')}"))
+        data = dict(res.data) if isinstance(res, ActionResult) and isinstance(res.data, dict) else {}
+        data["item_id"] = idef.item_id
+        return ActionResult(True, data=data)
 
     # 3) 식량·요리·물약·비약·전술 버프 소모품
     has_direct_effect = (
@@ -634,11 +685,80 @@ def select_fishing_catch(sim: SimulationEngine, pos: Vec3) -> FishingLootEntry:
     return candidates[-1]
 
 
-def find_nearby_water(sim: SimulationEngine, max_dist: float = 6.5) -> Vec3 | None:
+def _active_fishing_rod_def(sim: SimulationEngine) -> Any | None:
+    """활성 핫바 또는 장착 도구 슬롯에서 현재 사용 중인 낚싯대 ItemDef를 반환한다."""
+    active_fn = getattr(sim, "active_item_stack", None)
+    active = active_fn() if callable(active_fn) else None
+    if active is not None and active.item_id in ITEMS:
+        idef = ITEMS[active.item_id]
+        if idef.kind == "tool_fishing":
+            return idef
+    inv = getattr(sim, "inventory", None)
+    eq_rod_fn = getattr(inv, "equipped_fishing_rod", None)
+    if callable(eq_rod_fn):
+        rod_stack = eq_rod_fn()
+        if rod_stack is not None:
+            rid = getattr(rod_stack, "item_id", None) if not isinstance(rod_stack, str) else rod_stack
+            if isinstance(rid, str) and rid in ITEMS and ITEMS[rid].kind == "tool_fishing":
+                return ITEMS[rid]
+    eq = getattr(inv, "equipment", None)
+    if isinstance(eq, dict):
+        tool_stack = eq.get("tool")
+        if tool_stack is not None and tool_stack.item_id in ITEMS:
+            tdef = ITEMS[tool_stack.item_id]
+            if tdef.kind == "tool_fishing":
+                return tdef
+    return None
+
+
+def _fishing_max_cast_range(sim: SimulationEngine) -> float:
+    """장착·보유 낚싯대의 최대 투척 거리(기본 6.5, 수정 낚싯대 7.5)를 반환한다."""
+    rod = _active_fishing_rod_def(sim)
+    if rod is not None and _is_finite_real(getattr(rod, "attack_range", 0.0)):
+        rng = float(rod.attack_range)
+        if rng > 0.0:
+            return min(rng, _MAX_WATER_SEARCH_DIST)
+    return 6.5
+
+
+def _fishing_yield_bonus(sim: SimulationEngine) -> float:
+    """낚시 추가 획득 확률 보너스(수정 낚싯대 +0.25 등, 중복 합산 방지)를 반환한다."""
+    eq_bonus = 0.0
+    bonuses_fn = getattr(sim, "equipment_bonuses", None)
+    if callable(bonuses_fn):
+        b = bonuses_fn()
+        if isinstance(b, dict) and _is_finite_real(b.get("harvest_yield_bonus", 0.0)):
+            eq_bonus = max(0.0, float(b["harvest_yield_bonus"]))
+    else:
+        inv = getattr(sim, "inventory", None)
+        comp = getattr(inv, "compute_equipment_bonuses", None)
+        if callable(comp):
+            b = comp()
+            if isinstance(b, dict) and _is_finite_real(b.get("harvest_yield_bonus", 0.0)):
+                eq_bonus = max(0.0, float(b["harvest_yield_bonus"]))
+
+    rod = _active_fishing_rod_def(sim)
+    rod_bonus = 0.0
+    if rod is not None and _is_finite_real(getattr(rod, "harvest_yield_bonus", 0.0)):
+        rod_bonus = max(0.0, float(rod.harvest_yield_bonus))
+    # 도구 슬롯에 이미 동일 낚싯대가 장착되어 있다면 eq_bonus에 포함되었으므로 중복 합산하지 않는다
+    inv = getattr(sim, "inventory", None)
+    eq = getattr(inv, "equipment", None)
+    tool_stack = eq.get("tool") if isinstance(eq, dict) else None
+    if rod is not None and tool_stack is not None and tool_stack.item_id == rod.item_id:
+        return max(eq_bonus, rod_bonus)
+    return eq_bonus + rod_bonus
+
+
+_UNSET: object = object()
+
+
+def find_nearby_water(sim: SimulationEngine, max_dist: Any = _UNSET) -> Vec3 | None:
     """플레이어 주변 로드된 청크에서 가장 가까운 물 타일 수면 좌표를 찾는다."""
-    if not _is_finite_real(max_dist):
+    resolved = _fishing_max_cast_range(sim) if max_dist is _UNSET else max_dist
+    if not _is_finite_real(resolved):
         return None
-    md = float(max_dist)
+    md = float(resolved)
     if md <= 0.0:
         return None
     md = min(md, _MAX_WATER_SEARCH_DIST)
@@ -671,7 +791,7 @@ def handle_fishing_action(sim: SimulationEngine, events: list[GameEvent]) -> Non
     """낚싯대 포물선 투척·챔질·취소 상태를 처리한다."""
     fs = sim.fishing
     if not fs.active:
-        water_pos = find_nearby_water(sim, 6.5)
+        water_pos = find_nearby_water(sim, _fishing_max_cast_range(sim))
         if water_pos is None:
             events.append(make_event(EventKind.TOAST, text=tr("toast.fishing_need_water")))
             return
@@ -718,7 +838,13 @@ def handle_fishing_action(sim: SimulationEngine, events: list[GameEvent]) -> Non
         fs.reset()
         catch = select_fishing_catch(sim, bpos_vec)
         sim.player.fish_caught += 1
-        left = sim.inventory.add_item(catch.item_id, 1)
+        catch_qty = 1
+        fish_bonus = _fishing_yield_bonus(sim)
+        if fish_bonus > 0.0:
+            extra_whole = int(math.floor(fish_bonus))
+            extra_frac = fish_bonus - extra_whole
+            catch_qty += extra_whole + (1 if extra_frac > 0.0 and sim.rng.random() < extra_frac else 0)
+        left = sim.inventory.add_item(catch.item_id, catch_qty)
         if left > 0:
             sim.spawn_drop(catch.item_id, left, sim.player.pos.copy())
         if sim.rng.random() <= 0.20:
@@ -727,7 +853,7 @@ def handle_fishing_action(sim: SimulationEngine, events: list[GameEvent]) -> Non
             if bonus_left > 0:
                 sim.spawn_drop(bonus, bonus_left, sim.player.pos.copy())
         sim.grant_xp(catch.xp_reward, events)
-        events.append(make_event(EventKind.FISHING_CATCH, pos=bpos, item_id=catch.item_id))
+        events.append(make_event(EventKind.FISHING_CATCH, pos=bpos, item_id=catch.item_id, qty=catch_qty))
         events.append(make_event(EventKind.TOAST, text=tr("toast.fishing_catch")))
     else:
         fs.reset()
@@ -749,7 +875,8 @@ def update_fishing(sim: SimulationEngine, dt: float, events: list[GameEvent]) ->
     if _is_finite_vec3(fs.cast_target) and fs.cast_target is not None:
         target_dist = math.hypot(p_pos.x - fs.cast_target.x, p_pos.z - fs.cast_target.z)
         dist = max(dist, target_dist)
-    if not (dist <= 6.8):
+    max_tether = _fishing_max_cast_range(sim) + 0.3
+    if not (dist <= max_tether):
         fs.reset()
         return
 
