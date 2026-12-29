@@ -67,9 +67,9 @@
 
 ## 4. 최신 검증 증거 (실측 명령 및 출력 요약)
 
-### 4.1 `v0.8.0` `[Unreleased]` Phases 1~4 최종 게이트 실측 검증 (독립 D3D 감사 대기, `pyproject.toml` `0.7.1`)
+### 4.1 `v0.8.0` `[Unreleased]` Phases 1~4 최종 게이트 실측 검증 (커밋 `977ca97`, GitHub Actions 런 `52538992254`, 독립 D3D 감사 대기, `pyproject.toml` `0.7.1`)
 1. **전체 테스트 스위트 (총 `840` 수집 항목, `53` 모듈: `v0.7.1` `811` + `v0.8.0` 신규 `29` — `test_v080_phase1` `11`, `test_v080_phase2` `8`, `test_glb_pipeline` `4`, `test_v080_phase4_hud` `6`)**
-   - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider -q` (5-샤드 전수 합계 `1,708.35s`): **`840 passed`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
+   - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider -q` (로컬 5-샤드 전수 합계 `1,708.35s` / CI 단일 실행 `228.86s`): **`840 passed`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
      - `tests/e2e`: `352 passed` (`220.39s`) — `test_contracts_and_security.py` (`14/14`), `test_content_integrity.py` (`8/8`) 포함
      - `tests/test_[a-g]*.py`: `169 passed` (`413.06s`) — `test_glb_pipeline.py` (`4/4`) 포함
      - `tests/test_[h-m]*.py`: `122 passed` (`292.57s`)
@@ -84,6 +84,10 @@
 3. **오프스크린 Xvfb 12프레임 실엔진 스모크**
    - `xvfb-run -a -s "-screen 0 1280x720x24" env PYTHONPATH=src LIBGL_ALWAYS_SOFTWARE=1 VOXEL_FRONTIER_HOME=/tmp/vf_p4_smoke python3 -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --no-save --screenshot /tmp/vf_p4_smoke.png`
    - 결과: 종료 코드 `0`, **`1,273,028` bytes** PNG, 4방향 제로-롤 카메라 불변식 통과, `saves/` 미생성
+4. **GitHub Actions CI 실측 (`main` 커밋 `977ca97`, 런 ID `52538992254` — 활성 3/3 `success`, 비태그 푸시 `Publish GitHub Release` `162555413858` skipped)**
+   - `Headless Tests (Linux)` (`162551579904`, `4m14s`): **`840 passed in 228.86s (0:03:48)`** (`0 failed, 0 errors, 0 warnings`)
+   - `Offscreen Smoke (Linux)` (`162554456184`, `34s`): `스모크 실제 Ursina 카메라 불변식 통과 (4방향 제로-롤, clip_near=-80.0, clip_far=220.0, WASD 일치)`, `ci-smoke-screenshot` (`18153415279`, **`1,273,404` bytes**)
+   - `Build Windows Desktop App (.exe zip)` (`162554456244`, `1m29s`): Windows 번들 `--self-check` `self-check OK: i18n=1260 wavs=29 atlas=75499 bytes models=0 frozen=True`, 포터블 ZIP `VoxelFrontier-v0.7.1-windows-x64.zip` = **`72,080,446` bytes** (`68.74 MiB`) + `.sha256` (`104` bytes)
 
 ### 4.2 `v0.7.1` 패치 릴리스 최종 승인 검증 (Turn 9~11 `PASS`, 커밋 `9aacac2` / `9854cf1` / `6cbc631`, 태그 `v0.7.1`)
 1. **전체 테스트 스위트 (총 `811` 수집 항목, `49` 모듈: `v0.7.0` `800` + Turn 9 회귀 `11`)**
