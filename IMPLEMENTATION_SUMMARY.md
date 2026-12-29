@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 구현 요약 (`IMPLEMENTATION_SUMMARY.md`)
 
-> 문서 버전: `0.7.0` (거점·도로·다리·포탈·상점·안전지대 업그레이드 S1~S4 + E2E + Final F16 + Turn 7·8·9 감사 보완 반영) | 최신 동기화: `2026-12-29` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/audit/audit_report_1.md`~`audit_report_9.md`, `SECURITY.md`
+> 문서 버전: `0.7.1` (거점·도로·다리·포탈·상점·안전지대 업그레이드 S1~S4 + E2E + Final F16 + Turn 7~10 감사 `PASS` 반영) | 최신 동기화: `2026-12-29` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/audit/audit_report_1.md`~`audit_report_10.md`, `SECURITY.md`
 
 ## 1. 전체 런타임 흐름
 1. `python3 -m voxel_frontier` (또는 설치형 `voxel-frontier`, Windows 번들 `VoxelFrontier/VoxelFrontier.exe` → `packaging/pyinstaller_entry.py`) → `voxel_frontier.app.main()` 실행
@@ -59,20 +59,22 @@
 | **E2E (`SETTLEMENT_E2E_READY: v0.7.0`)** | `v0.7.0` | `tests/e2e/test_settlement_tier{1..4}.py` `114` 수집 항목(Tier 1 `48`, Tier 2 `48`, Tier 3 `12`, Tier 4 `6`, `758` 단언), 감사 `CLEAN` | **`114/114 PASS`** |
 | **S4** HUD·미니맵·모달·앱 배선·i18n·문서 | `v0.7.0` | `render/{ui_theme,hud}.py`(11토큰, 안전지대 배지·골드·거점 나침반·미니맵 도로/다리/거점/포탈/외곽 핍·`show_shop`/`show_portal`/`show_inn`), `app.py`(4콜백·Esc/단축키 격리·포탈 스냅·29 WAV 재사용), `ko.json`(`536`키), `test_s4_hud_modals_app_smoke.py`(`10`), 루트 D3D 문서 10종 동기화 | **`775/775 PASS`** |
 | **Final (`F16`)** Phase 1~2 Tier 5 화이트박스 강화 | `v0.7.0` (`fb722ef`) | 21건 화이트박스 결함 전량 수정(`simulation.py` 구조물 보호·`_in_reach` 엄격 정수·조회/근접/지표 `1e7` 유한 가드, `lifestyle.py` 정착지 화로 유한 좌표 가드, `settlements_runtime.py` 유한 거리/비수치·0-HP 거부/`max_dist`·Y `1e7` 정합/부유 몹 Y 정제, `persistence.py`/`entities.py` `1e7` 상한 일치·`GameMode.PLAYING` 복원, `bosses.py`/`defense.py`/`landmarks.py`/`transport.py` 토템 보존·방향 정규화·직접 호출 `10**400` 방어·웨이포인트 좌표·하차 동기화, `hud.py` 실엔진 Ursina 8.3 `_click_kw()` 전 모달 확장·`>4,300`자리 정수/`MAX_GOLD`/XP/`±1e308`/공격력/부분 스텁 방어, `world_renderer.py` float32 `[-1e6, 1e6]` 클램프, 미사용 import `12`건 제거) + `test_settlement_tier5_hardening.py`(`25`) | **`800/800 PASS`** |
-| **Turn 9 전 기능 실실행 감사 보완** | `9aacac2` (`v0.7.0` `[Unreleased]`) | `audit_report_9.md`(`HOLD`, `a4db2ce`): `DBG-F029`(로드 청크 포탑/LOS/함정 가드·언로드 투사체 즉시 정리/`*_if_loaded`), `IMP-F020`(새벽 임박 안전지대 습격 무임승차 차단·야간 대피 유지), `DBG-F030`(0 HP `GameMode.DEAD` 복원·사망 자동저장 차단·포탈/웨이포인트/상점 `hp > 0` 가드), `DBG-F031`(`start_city` 진입로 건조 강둑 확장·수면 종단 제거), `DBG-F032`(2D 4-인접 1-Lipschitz `|dy| <= 1` 도로·다리 완화), `IMP-F021`(여관 4방위 3폭 개방·이정표 보호), `IMP-F022`(`BUILD_GUIDE.md` `v0.7.0`·HUD `_click_kw()`), `DBG-F033`(`_sync_npcs` 로드 청크 가드·미로드 그림자 비캐시), `DBG-F034`(미니맵 도로 오버레이 캐시·2-패스 `dilate_no_foliage`), `DBG-F035`(`select_hotbar` 모달 가드·`MAX_GOLD` 초과 판매 거부), `SEC-F008`(보호 블록 변조 델타 차단·화로 수직 `Y` 경계) + `test_turn9_audit_regressions.py`(`11`) | **`811/811 PASS`** |
+| **Turn 9 전 기능 실실행 감사 보완** | `9aacac2` (`v0.7.1`) | `audit_report_9.md`(`HOLD`, `a4db2ce`): `DBG-F029`(로드 청크 포탑/LOS/함정 가드·언로드 투사체 즉시 정리/`*_if_loaded`), `IMP-F020`(새벽 임박 안전지대 습격 무임승차 차단·야간 대피 유지), `DBG-F030`(0 HP `GameMode.DEAD` 복원·사망 자동저장 차단·포탈/웨이포인트/상점 `hp > 0` 가드), `DBG-F031`(`start_city` 진입로 건조 강둑 확장·수면 종단 제거), `DBG-F032`(2D 4-인접 1-Lipschitz `|dy| <= 1` 도로·다리 완화), `IMP-F021`(여관 4방위 3폭 개방·이정표 보호), `IMP-F022`(`BUILD_GUIDE.md` 태그·HUD `_click_kw()`), `DBG-F033`(`_sync_npcs` 로드 청크 가드·미로드 그림자 비캐시), `DBG-F034`(미니맵 도로 오버레이 캐시·2-패스 `dilate_no_foliage`), `DBG-F035`(`select_hotbar` 모달 가드·`MAX_GOLD` 초과 판매 거부), `SEC-F008`(보호 블록 변조 델타 차단·화로 수직 `Y` 경계) + `test_turn9_audit_regressions.py`(`11`) | **`811/811 PASS`** |
+| **Turn 10 독립 재감사 (`PASS`) & `v0.7.1`** | `1c07310` (`v0.7.1`) | `audit_report_10.md` **`PASS`**: Turn 9 `12/12` + 보너스 `Info` 전량 `Verified`, 신규 `Critical`/`Major`/`Minor` 및 회귀 `0`건, 미공개 7시드 포함 20-시드 스트레스 `0`결함, 미니맵 베이스 재구축 `-60.4%`(`11.11 → 4.40 ms`), `IMP-F023`(`spec.md` §8 트리 4줄) 정리 및 `v0.7.1` 패치 릴리스 | **`811/811 PASS`** |
 
 ## 4. 최신 검증 증거 (실측 명령 및 출력 요약)
 
-### 4.1 Turn 9 전 기능 실실행 감사 보완 실측 검증 (`9aacac2`, 기준 `audit_report_9.md` `a4db2ce`)
+### 4.1 `v0.7.1` Turn 9 보완 및 Turn 10 독립 재감사 `PASS` 실측 검증 (`9aacac2` / `7368783` / `1c07310`)
 1. **전체 테스트 스위트 (총 `811` 수집 항목, `49` 모듈: `v0.7.0` `800` + Turn 9 회귀 `11`)**
    - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider -q`: **`811 passed in 507.75s (0:08:27)`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
-2. **25시드 결정론적 거점/도로/다리/여관 스트레스 · 컴파일 · YAML · `--self-check` · `git diff --check`**
-   - 25시드(`4242` 외 24종) 검증: `cold_4242 = 608.8 ms`, `spur_wet = 0`, `cliffs = 0`, `inn_walls = 0`, `sign_unprot = 0`
+2. **25시드/20시드 결정론적 스트레스 · 컴파일 · YAML · `--self-check` · `git diff --check`**
+   - Turn 10 독립 20-시드 스트레스(미공개 7시드 `256, 512, 999, 1234, 2026, 4096, 8888` 포함): `bad_spurs=0`, `bad_cliffs_outside=0`, `bad_cliffs_all=0`, `bad_inns_unseen=0`, `unprotected_signs=0`
+   - 성능 실측: 웜 미니맵 베이스 재구축 `11.11 ms → 4.40 ms` (`-60.4%`), 콜드 플랜 `seed=4242` `737.8 → 656.4 ms` / `seed=42` `601.2 → 484.8 ms`, 웜 49청크 생성 `43.62 ms/chunk` · 메싱 `29.76 ms/chunk` (회귀 `0`), AST 보안·격리 `0`위반
    - `PYTHONDONTWRITEBYTECODE=1 python3 -m compileall -q src tests packaging`: 종료 코드 `0`
    - Ruby `YAML.safe_load_file` (`.github/workflows/windows-release.yml`, `.gitlab-ci.yml`): 2건 모두 `OK`
    - 격리 `VOXEL_FRONTIER_HOME` `--self-check`: `self-check OK: i18n=536 wavs=29 atlas=25110 bytes frozen=False` (`saves/` 미생성)
    - `git diff --check`: 종료 코드 `0`
-3. **GitHub Actions CI 실측 (커밋 `9aacac2`, 런 ID `52433738492`)**
+3. **GitHub Actions CI 실측 (커밋 `9aacac2` 런 `52433738492` & 커밋 `7368783` 런 `52434616380` — 전 Job `success`)**
    - `Headless Tests (Linux)` (`162199464412`): `success` (`4m2s`, **`811 passed in 226.15s (0:03:46)`**, 경고 `0`건)
    - `Offscreen Smoke (Linux)` (`162201277198`): `success` (`34s`, `ci-smoke-screenshot` `1,277,501` bytes 업로드)
    - `Build Windows Desktop App (.exe zip)` (`162201277284`): `success` (`1m30s`)

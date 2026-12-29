@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 감사 및 로드맵 (`audit_roadmap.md`)
 
-> 문서 버전: `0.7.0` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 7·8 감사 보완 반영) | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `SECURITY.md`
+> 문서 버전: `0.7.1` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 7~10 감사 `PASS` 반영) | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `SECURITY.md`
 
 ## 1. Phase별 목표 및 검증 포인트
 
@@ -140,7 +140,11 @@
 - [x] `DBG-F031` (`Major`): `world/settlements.py` `spur:start_city:spawn` 건조 강둑(`z = -6` 등) 완전 접지 종점 탐색 및 `allow_wet_end=False` 전환.
 - [x] `DBG-F032` (`Major`): `world/settlements.py` `_prepare_deck_maps_and_finalize_piers()` O(|V|) 버킷 큐 2D 4-인접 1-Lipschitz(`|dy| <= 1`) 완화 및 중심선·교량·연석·교각 동기화.
 - [x] `IMP-F021` / `IMP-F022` / `DBG-F033` / `DBG-F034` / `DBG-F035` (`Minor` 5건) & `SEC-F008` (`Info`): 여관 4방위 3폭 입구 개방·`signpost_approach` 보호, `BUILD_GUIDE.md` `v0.7.0` 태그 동기화·`hud.py` `show_storage`/`show_waypoint` `_click_kw()`, `_sync_npcs` 로드 청크 가드·`_cached_ground_y` 미로드 비캐시, 미니맵 `_minimap_road_cache`·2-패스 `dilate_no_foliage()`, `app.select_hotbar()` 모달 가드·`economy.py` `MAX_GOLD` 초과 판매 거부, `world/chunk.py` 보호 블록 델타 필터(`SEC-F008`), `lifestyle.py` 화로 수직 `|dy| <= 4.0`.
-- [x] `XPF-F007` (`Major`): `tests/test_turn9_audit_regressions.py` (`11`건) 추가 및 전체 `811` 테스트·CI 검증 완료 (`9aacac2`, GitHub Actions `52433738492`: `Headless Tests` `811 passed in 226.15s` / `Offscreen Smoke` / `Build Windows Desktop App` `self-check OK: i18n=536 wavs=29 frozen=True` 전량 `success`).
+- [x] `XPF-F007` (`Major`): `tests/test_turn9_audit_regressions.py` (`11`건) 추가 및 전체 `811` 테스트·CI 검증 완료 (`9aacac2`, GitHub Actions `52433738492` & `52434616380`: `Headless Tests` `811 passed` / `Offscreen Smoke` / `Build Windows Desktop App` `self-check OK: i18n=536 wavs=29 frozen=True` 전량 `success`).
+
+### Turn 10 독립 재감사 (`docs/audit/audit_report_10.md`, `1c07310` — **`PASS`**, `v0.7.1` 릴리스)
+- [x] **Turn 9 전 항목 `12/12 Verified` + 보너스 `Info` 검증 완료**: 신규 `Critical`/`Major`/`Minor` 및 회귀 `0`건, AST 보안·격리 `0`위반, 미공개 7시드 포함 20-시드 스트레스 `0`결함(`bad_spurs=0`, `bad_cliffs=0`, `bad_inns=0`, `unprotected_signs=0`), 웜 미니맵 베이스 재구축 `-60.4%`(`11.11 → 4.40 ms`).
+- [x] **`IMP-F023` (비차단 `Info`) 정리 & `v0.7.1` 패치 릴리스**: `spec.md` §8 디렉터리 트리 주석 4줄(`L129, 134, 188, 221`) 동기화 및 `0.7.1` 버전 범프·`v0.7.1` 태그 릴리스 발행.
 
 ### Phase 5 후보 (추후 진행 예정)
 - [ ] 실기기 Windows에서 릴리스 ZIP(`VoxelFrontier.exe`) 실행·한글 폰트(`malgun.ttf`)·OpenAL 오디오·마우스 피킹 검증

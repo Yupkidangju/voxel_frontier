@@ -574,7 +574,7 @@ def test_turn9_dbg_f033_npc_loaded_chunk_guard_and_ground_shadow_cache() -> None
 # ---------------------------------------------------------------------------
 
 
-def test_turn9_dbg_f034_minimap_road_cache_performance() -> None:
+def test_turn9_dbg_f034_minimap_road_cache_performance(monkeypatch: pytest.MonkeyPatch) -> None:
     fakes = _load_render_fakes()
 
     with fakes.load_with_render_stubs(("voxel_frontier.render.hud",)) as (loaded, _env):
@@ -599,15 +599,32 @@ def test_turn9_dbg_f034_minimap_road_cache_performance() -> None:
         hud.show_playing()
         # 워밍업
         hud._refresh_minimap(sim)
-        assert len(getattr(hud, "_minimap_road_cache", {})) > 0
+        road_cache_len = len(getattr(hud, "_minimap_road_cache", {}))
+        assert road_cache_len > 0
 
-        # 베이스 재구축 10회(캐시 키 강제 무효화, 지형/도로 캐시 웜 상태) 평균 시간 측정
+        # 베이스 재구축 10회(캐시 키 강제 무효화, 지형/도로 캐시 웜 상태):
+        # 1) road_cell_kind() 9,216회 호출 경로를 거치지 않고 캐시 재사용 확인
+        # 2) 공유 CI 러너 지터를 고려한 합리적 상한(< 8.5 ms, 미캐시 11+ ms 대비 단축)
+        plan = sim.world.settlement_plan
+        plan_cls = type(plan)
+        orig_road_cell_kind = plan_cls.road_cell_kind
+        road_kind_calls = 0
+
+        def _counting_road_cell_kind(self, wx: int, wz: int):
+            nonlocal road_kind_calls
+            road_kind_calls += 1
+            return orig_road_cell_kind(self, wx, wz)
+
+        monkeypatch.setattr(plan_cls, "road_cell_kind", _counting_road_cell_kind)
         t0 = time.perf_counter()
         for _ in range(10):
             hud._minimap_cache_key = None
             hud._refresh_minimap(sim)
         avg_ms = (time.perf_counter() - t0) * 1000.0 / 10.0
-        assert avg_ms < 5.0, f"Expected fast cached minimap rebuild, got {avg_ms:.2f} ms"
+
+        assert road_kind_calls == 0
+        assert len(getattr(hud, "_minimap_road_cache", {})) == road_cache_len
+        assert avg_ms < 8.5, f"Expected fast cached minimap rebuild, got {avg_ms:.2f} ms"
 
         hud.clear_transient_state()
         assert len(getattr(hud, "_minimap_road_cache", {})) == 0

@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 마스터 명세서 (`spec.md`)
 
-> 문서 버전: `0.7.0` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Final F16 + Turn 7·8 감사 보완 반영) | 작성일: `2026-12-21` (최신 동기화: `2026-12-27`) | 언어: 한국어 (`ko`)
+> 문서 버전: `0.7.1` (거점·도로·다리·포탈·상점·안전지대 업그레이드 + Final F16 + Turn 7~10 감사 `PASS` 반영) | 작성일: `2026-12-21` (최신 동기화: `2026-12-29`) | 언어: 한국어 (`ko`)
 > 준수 기준: `GHack/AGENTS.md` (D3D Protocol v1.4), `GHack/AI_IMPLEMENTATION_DOC_STANDARD.md`  
 > 표기 규칙: 사용자 인터뷰로 확정된 항목은 **확정**, 에이전트가 보완한 기본값은 **[Assumption]** 으로 표기합니다.
 
@@ -14,7 +14,7 @@
 ## 2. 프로젝트 식별 정보
 - **프로젝트명 [Assumption]**: 복셀 프론티어 (`Voxel Frontier`)
 - **패키지 경로**: `src/voxel_frontier` (`45` `.py` 모듈, `ko.json` 포함 `46`, `31,856` LOC)
-- **버전**: `0.7.0` (`v0.6.0` `85d30a3` 이후 Turn 7·8 감사 보완 + `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드 + `[Unreleased]` Turn 9 전 기능 실실행 감사 보완)
+- **버전**: `0.7.1` (`v0.7.0` `fb722ef` 이후 Turn 9 전 기능 실실행 종합 감사 보완 `9aacac2` + Turn 10 독립 재감사 `PASS` `1c07310` 반영)
 - **런타임**: Python `3.11+` (검증 환경: `3.12.16`)
 - **플랫폼**: 데스크톱 (Windows / macOS / Linux; Windows 배포판 PyInstaller `--onedir` + 원격 Linux 검증은 `xvfb-run` 오프스크린 포함)
 - **기본 언어**: 한국어 (`ko`), 문자열 테이블 분리(`data/i18n/ko.json`, `536`키)로 다국어 확장 가능
@@ -126,12 +126,14 @@ voxel_frontier/
 │   ├── audit_report_5.md         # Turn 5 감사 리포트 (HOLD — 그래픽·물리 Turn 5 보완 완료)
 │   ├── audit_report_6.md         # Turn 6 재감사 리포트 (PASS — 지적 0건)
 │   ├── audit_report_7.md         # Turn 7 Windows 10 집중 감사 리포트 (HOLD — Turn 8 재감사 7/7 Verified)
-│   └── audit_report_8.md         # Turn 8 전 기능 실실행 종합 감사 리포트 (HOLD — 전량 보완)
+│   ├── audit_report_8.md         # Turn 8 전 기능 실실행 종합 감사 리포트 (HOLD — 전량 보완)
+│   ├── audit_report_9.md         # Turn 9 v0.7.0 전 기능 실실행 종합 감사 리포트 (HOLD — 전량 보완)
+│   └── audit_report_10.md        # Turn 10 v0.7.1 재감사 리포트 (PASS — 12/12 Verified, 결함 0건)
 ├── saves/                        # 런타임 생성 월드 슬롯 (gitignore)
 ├── logs/                         # 런타임 회전 로그 (심볼릭 링크 거부, gitignore)
 ├── .cache/                       # 런타임 생성 오디오/아틀라스 캐시 (gitignore)
 ├── src/
-│   └── voxel_frontier/           # 45개 .py 모듈 (ko.json 포함 46, 31,530 LOC)
+│   └── voxel_frontier/           # 45개 .py 모듈 (ko.json 포함 46, 31,856 LOC)
 │       ├── __init__.py
 │       ├── __main__.py
 │       ├── app.py                # Ursina 엔트리포인트, 34 EventKind, SHOP/PORTAL/INN 배선, 제로-롤 2.5D 카메라·수평면 조준·실엔진 스모크 단언·품질 연동
@@ -185,7 +187,7 @@ voxel_frontier/
 │           ├── entity_renderer.py# npc_nodes(5역할 호흡·시선·16m 이름표·그림자), 다관절 엔티티·장비 dirty-check·플로팅 텍스트 풀·이벤트 FX
 │           ├── audio_player.py   # set_ambient/stop_ambient(60Hz setVolume dirty-check), SFX/BGM 볼륨 채널, Filename.fromOsSpecific
 │           └── hud.py            # 안전지대 배지·골드·거점 나침반·미니맵 도로/거점/외곽 핍·show_shop/show_portal/show_inn·전수 dirty-check·비네트·품질 토글
-└── tests/                        # 48 테스트 모듈, 800 수집 항목
+└── tests/                        # 49 테스트 모듈, 811 수집 항목
     ├── test_world_generation.py
     ├── test_chunk_and_mesher.py
     ├── test_physics_and_raycast.py
@@ -219,6 +221,7 @@ voxel_frontier/
     ├── test_s3_render_settlements_npcs.py
     ├── test_s4_hud_modals_app_smoke.py
     ├── test_settlement_tier5_hardening.py
+    ├── test_turn9_audit_regressions.py
     └── e2e/                      # Tier 1~4(기존 + gfx-phys-v1 94건 + settlement 114건), 콘텐츠 무결성, 계약/AST 보안, 렌더 스텁
 ```
 

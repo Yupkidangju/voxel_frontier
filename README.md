@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier)
 
-> Python + Ursina(Panda3D) 기반 **2.5D 쿼터뷰 복셀 핵&슬래시 · 채집 · 건축 생존 게임** (`v0.7.0` — 거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 7·8 감사 보완 반영)
+> Python + Ursina(Panda3D) 기반 **2.5D 쿼터뷰 복셀 핵&슬래시 · 채집 · 건축 생존 게임** (`v0.7.1` — 거점·도로·다리·포탈·상점·안전지대 업그레이드 + Turn 9~10 전 기능 실실행 감사 `PASS` 반영)
 > 현재 규모: `21` 블록 · `20` 구조물 · `79` 아이템 · `57` 레시피 · `8` 몬스터/보스 · `8` 개척 마일스톤 · 절차적 거점(도시·마을·길가 여관)/도로/다리/포탈/상점 · `29` 절차적 WAV · `536` 한국어 i18n 키
 
 ## 주요 기능
@@ -90,8 +90,8 @@ python3 -m pip wheel --no-deps -w dist .
 - [designs.md](designs.md) — UI/UX, 화면 흐름, 토큰, CTA, 34종 `EventKind` 매핑
 - [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) — 핵심 기술 의사결정 기록 (ADR-001~014)
 - [BUILD_GUIDE.md](BUILD_GUIDE.md) — 설치, 실행, `--no-save`, `--self-check`, 패키징, Windows/GitLab CI/CD 가이드
-- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, Turn 1~8 감사 보완, `v0.5.0`·`v0.6.0` 배포 및 `v0.7.0` 업그레이드 이력
-- [CHANGELOG.md](CHANGELOG.md) — 상세 변경 이력 (`[0.7.0]`~`[0.1.0]`)
+- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, Turn 1~10 감사 보완, `v0.5.0`·`v0.6.0`·`v0.7.0`·`v0.7.1` 배포 이력
+- [CHANGELOG.md](CHANGELOG.md) — 상세 변경 이력 (`[0.7.1]`~`[0.1.0]`)
 - [IMPLEMENTATION_SUMMARY.md](IMPLEMENTATION_SUMMARY.md) — 구현 요약 및 검증 증거
 - [LESSONS_LEARNED.md](LESSONS_LEARNED.md) — 엔지니어링 회고 및 교훈
 - [SECURITY.md](SECURITY.md) — 보안 모델, 경로/역직렬화/AST 검증 경계 및 잔여 리스크
@@ -104,3 +104,4 @@ python3 -m pip wheel --no-deps -w dist .
 - [docs/audit/audit_report_7.md](docs/audit/audit_report_7.md) — Turn 7 Windows 10 실기기 집중 감사 리포트 (`HOLD` — 카메라·BGM·성능 전량 보완 완료)
 - [docs/audit/audit_report_8.md](docs/audit/audit_report_8.md) — Turn 8 전 기능 실실행 종합 감사 리포트 (`HOLD` — 전 항목 보완 완료)
 - [docs/audit/audit_report_9.md](docs/audit/audit_report_9.md) — Turn 9 `v0.7.0` 전 기능 실실행 종합 감사 리포트 (`HOLD` — Turn 8 `11/11 Verified`, `v0.7.0` 신규 항목 전량 보완 완료)
+- [docs/audit/audit_report_10.md](docs/audit/audit_report_10.md) — Turn 10 `v0.7.1` 재감사 리포트 (`PASS` — Turn 9 `12/12 Verified`, 회귀·결함 0건)
