@@ -179,6 +179,13 @@ class WorldMap:
                     key_cz, lz = floor_div_mod(wz, CHUNK_SIZE)
                     if key_cx != cx or key_cz != cz:
                         continue
+                    plan = self.settlement_plan
+                    if (
+                        plan is not None
+                        and plan.is_protected_block(wx, wy, wz)
+                        and chunk.get(lx, wy, lz) != BlockId.AIR
+                    ):
+                        continue
                     chunk.set(lx, wy, lz, block_id)
         self.chunks[coord] = chunk
         for ncoord in ((cx - 1, cz), (cx + 1, cz), (cx, cz - 1), (cx, cz + 1)):

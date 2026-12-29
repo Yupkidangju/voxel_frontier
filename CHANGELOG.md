@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Turn 9 전 기능 실실행 종합 감사 보완 (`docs/audit/audit_report_9.md`, `a4db2ce`)
+- **`IMP-F020` (새벽 직전 안전지대 이탈 습격 무임승차 차단)**: `game/bosses.py:handle_day_cycle_events()`에서 야간(`NIGHT`) 안전지대 대피로 습격이 유예되거나 야간 중 안전지대에 머무른 경우 `_raid_sheltered_in_safe_zone = True`를 유지하고(유예 후 외곽 이탈 시 리셋 금지, 새벽 임박 `tod >= 0.87` 유예 스폰 생략), `game/persistence.py:restore_snapshot()`에서도 `DayPhase.NIGHT` 재로드 시 대피 플래그를 보존해 새벽 `raids_survived`/무피해 보상 우회를 원천 차단했습니다.
+- **`DBG-F029` (포탈 이동 후 언로드 청크 포탑·함정·투사체 스래싱 & 원격 AFK 보스 킬 차단)**: `game/defense.py`(`has_turret_los`, `update_turrets`, `update_traps`)에 `is_chunk_loaded_at()` 가드를 추가해 언로드 청크의 벽 투시(X-ray LOS)·원격 사격·함정 발동을 차단했고, `game/bosses.py:update_projectiles()`에서 미로드 청크 진입 투사체를 즉시 정리하며 `is_water_if_loaded`/`get_water_surface_y_if_loaded`/`is_solid_if_loaded`/`get_block_if_loaded`로 전환해 `ensure_chunk()` 재생성 루프를 제거했습니다.
+- **`DBG-F030` (0 HP 사망 틱 자동저장/재로드 & 웨이포인트·포탈·상점 이중 사망 방지)**: `app.py:_update()`에서 `mode == GameMode.PLAYING and sim.player.hp > 0.0`일 때만 자동저장을 허용하고, `persistence.py:restore_snapshot()`이 복원 `hp <= 0.0` 시 `GameMode.DEAD`를 유지하며(`app.py:_enter_world()` `show_dead(sim)` 연동), `transport.py:teleport_to_waypoint()`·`settlements_runtime.py:teleport_to_portal()`·`economy.py:find_nearby_shop_settlement()`에 `mode`/`hp > 0.0` 가드를 통일했습니다.
+- **`DBG-F031` (`start_city` 진입 지선·다리 강 한가운데 절단 해소)**: `world/settlements.py` `spur:start_city:spawn` 종점 탐색에 스폰 보호 구역 직전 건조 강둑(`z = -6` 등 4방위 외곽 + 스폰 측 건조 보행·`|dy| <= 1` 검증)을 포함하고 `allow_wet_end=False`로 전환해 다리가 수면 위에서 끊기지 않고 건조 강둑에 완전 접지되도록 수정했습니다.
+- **`DBG-F032` (도로/다리 2D 4-인접 `|dy| <= 1` 절벽 제거)**: `world/settlements.py:_prepare_deck_maps_and_finalize_piers()`에 거점 게이트·스폰 지선 상한을 보존하는 O(|V|) 버킷 큐 2D 4-인접 1-Lipschitz(`|dy| <= 1`) 완화를 추가하고 중심선·교량 셀·연석·교각 상단을 일괄 동기화해 다중 차선 및 인접 도로의 `2~6`블록 수직 절벽을 `0`건으로 제거했습니다.
+- **`IMP-F021` / `IMP-F022` / `DBG-F033` / `DBG-F034` / `DBG-F035` / `SEC-F008`**:
+  - `world/settlements.py`: 도로변 여관 본채를 북서 사분면 `[-4..-2, -4..-2]`로 배치하고 4방위 3폭 중앙 십자 입구 헤드룸을 개방했으며, `start_city:signpost_approach` 받침·이정표 셀을 `SettlementPlan._facility_protected_cells`(`is_protected_block`)에 등록했습니다(`IMP-F021`).
+  - `BUILD_GUIDE.md:94,119-120` 릴리스 태그 예시를 `v0.7.0`으로 갱신하고 `hud.py:show_storage`/`show_waypoint` 닫기 버튼에 `**_click_kw(...)`를 통일했습니다(`IMP-F022`).
+  - `render/entity_renderer.py`: `_sync_npcs()`에 `is_chunk_loaded_at(nx, nz)` 가드를 추가하고 `_cached_ground_y()`가 미로드 청크 폴백(`y - 12.0`)을 캐시하지 않도록 수정해 NPC/정지 탈것 접지 그림자 영구 소실을 해소했습니다(`DBG-F033`).
+  - `render/hud.py` `_refresh_minimap()` 도로/다리 오버레이 직접 dict 조회 + `_minimap_road_cache` 캐싱(`clear_transient_state()` 초기화) 및 `world/settlements.py:dilate_no_foliage()` 2-패스 분리 중복 제거로 프레임 스파이크와 콜드 플랜 생성 시간을 단축했습니다(`DBG-F034`).
+  - `app.py:select_hotbar()`에 `PLAYING` 및 마일스톤/승리 오버레이 가드를 추가하고 `game/economy.py:shop_sell()`에서 `cur_gold + revenue > MAX_GOLD` 초과 판매를 아이템 미소비 `toast.gold_limit`로 거부하도록 보강했습니다(`DBG-F035`).
+  - `world/chunk.py:ensure_chunk()`에서 `settlement_plan.is_protected_block()` 보호 블록에 대한 변조 `world_delta.json` 덮어쓰기를 필터링하고(`SEC-F008`), `game/lifestyle.py:_near_settlement_hearth()` 거점 중앙 화로 회복에 수직 `|dy| <= 4.0` 경계를 추가했습니다.
+- **신규 회귀 테스트**: `tests/test_turn9_audit_regressions.py` (`11`건: `IMP-F020`~`F022`, `DBG-F029`~`F035`, `SEC-F008`, `XPF-F007`) 추가 (전체 `49` 모듈 `811` 테스트).
+
 ## [0.7.0] - 2026-12-27
 
 > `v0.6.0`(`85d30a3`) 이후 수행된 **Turn 7 Windows 10 실기기 집중 감사 보완(`84ed3c2`)**, **Turn 8 전 기능 실실행 종합 감사 보완(`15692f2`)**, 그리고 **절차적 거점(도시·마을·길가 여관)·A* 도로·아치형 다리·도시↔마을 무료 포탈·상점 경제(`gold`)·14점 안전지대·우호 NPC 업그레이드(`S1~S4` + E2E + Final `F16` Tier 5 화이트박스 강화 + 독립 Victory Audit `VICTORY CONFIRMED`)**를 확정해 발행하는 릴리스입니다. 전체 테스트 스위트는 `800 passed, 0 warnings`(`48` 모듈), 한국어 i18n은 `536`키로 확장되었습니다.

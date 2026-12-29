@@ -433,6 +433,8 @@ def teleport_to_portal(
     evs = events if events is not None else []
     if sim.mode not in (GameMode.PLAYING, GameMode.PORTAL):
         return ActionResult(False, "toast.portal_not_nearby"), evs
+    if not _is_finite_real_y(sim.player.hp) or float(sim.player.hp) <= 0.0:
+        return ActionResult(False, "toast.portal_not_nearby"), evs
 
     plan = sim.world.settlement_plan
     if not isinstance(settlement_id, str) or not settlement_id.strip():

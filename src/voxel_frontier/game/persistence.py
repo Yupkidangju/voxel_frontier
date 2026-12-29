@@ -687,6 +687,9 @@ def restore_snapshot(sim: SimulationEngine, snap: WorldSnapshot) -> None:
 
     # 제단 가호가 포함된 유효 최대 체력 범위로 원본 HP를 최종 클램프
     sim.player.hp = min(raw_hp, sim.effective_max_hp())
+    if sim.player.hp <= 0.0:
+        sim.player.hp = 0.0
+        sim.mode = GameMode.DEAD
 
     raw_vid = snap.riding_vehicle_id.strip() if isinstance(snap.riding_vehicle_id, str) else ""
     if raw_vid and raw_vid in sim.vehicles:
@@ -704,7 +707,7 @@ def restore_snapshot(sim: SimulationEngine, snap: WorldSnapshot) -> None:
     sim._last_safe_zone_id = cur_sz.settlement_id if cur_sz is not None else None
     raid_ongoing = bool(
         sim.clock.raid_active
-        or (sim.clock.raid_spawned_today and sim.clock.phase == DayPhase.NIGHT)
+        or sim.clock.phase == DayPhase.NIGHT
     )
     sim._raid_sheltered_in_safe_zone = bool(
         raid_ongoing and (restored_sheltered or cur_sz is not None)

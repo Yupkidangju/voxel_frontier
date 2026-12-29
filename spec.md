@@ -13,8 +13,8 @@
 
 ## 2. 프로젝트 식별 정보
 - **프로젝트명 [Assumption]**: 복셀 프론티어 (`Voxel Frontier`)
-- **패키지 경로**: `src/voxel_frontier` (`45` `.py` 모듈, `ko.json` 포함 `46`, `31,530` LOC)
-- **버전**: `0.7.0` (`v0.6.0` `85d30a3` 이후 Turn 7·8 감사 보완 및 `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드 S1~S4 + E2E + Final F16 + 독립 Victory Audit `VICTORY CONFIRMED`)
+- **패키지 경로**: `src/voxel_frontier` (`45` `.py` 모듈, `ko.json` 포함 `46`, `31,856` LOC)
+- **버전**: `0.7.0` (`v0.6.0` `85d30a3` 이후 Turn 7·8 감사 보완 + `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드 + `[Unreleased]` Turn 9 전 기능 실실행 감사 보완)
 - **런타임**: Python `3.11+` (검증 환경: `3.12.16`)
 - **플랫폼**: 데스크톱 (Windows / macOS / Linux; Windows 배포판 PyInstaller `--onedir` + 원격 Linux 검증은 `xvfb-run` 오프스크린 포함)
 - **기본 언어**: 한국어 (`ko`), 문자열 테이블 분리(`data/i18n/ko.json`, `536`키)로 다국어 확장 가능
@@ -32,7 +32,7 @@ Ursina(Panda3D) 기반 2.5D 쿼터뷰 직교 카메라와 진짜 3D 복셀 청�
 5. **제작·생존·사망/부활**: `I` 또는 시설 `F` 연동 인벤토리/제작 패널(**8개 탭**: `전체`/`기초`/`시설`/`건축`/`제련`/`요리`/`연금`/`장비`, `보유/필요` 비율, 비활성 사유, 상세 툴팁, 장비 장착/해제·`+0~+5` 강화 비용 미리보기)과 `STORAGE` 패널(상자 `18`칸 + 백팩 `27`칸 + 핫바 `9`칸 + `백팩 모두 넣기`)을 제공하며, HP/스태미나/허기 및 소프트코어 묘비 드랍(보스 증표 면제)·모닥불 부활이 작동한다.
 6. **멀티 슬롯 델타 저장 (`v3`)**: 월드 생성(이름·결정론적 시드)·불러오기·페이지네이션(`>5`)·자동 저장(`60s`)·수동 저장(`F5`)이 2단계 3파일 원자적 교체(`.tmp` `fsync → os.replace`), 심볼릭 링크 차단, 손상/변조 데이터 상한 검증과 함께 동작한다(`--no-save` 시 `saves/` 미생성; 신규 운동학 필드는 비직렬화).
 7. **절차적 에셋 · 다관절 3D · 거점/도로/경제/안전지대 · 한국어 UI**: `SYNTH_VERSION=3` 순수 파이썬 합성 WAV **`29`종**(멀티바 음악 앰비언트 `6` + SFX `23`)과 `ATLAS_VERSION=3` 복셀 아틀라스(`32×32×2` = `256×256` RGBA + 순수 PIL 그림자/비네트), 다관절 영웅/몬스터/보스·우호 NPC 5역할·3D 거점 시설·물리 VFX, 절차적 도시·마을·길가 여관·도로/다리·포탈·상점·14점 안전지대, 한국어 UI(`536`키, 안전지대 배지·골드·거점 나침반·미니맵 도로/거점·상점/포탈/여관 모달·방사형 화면 비네트·FIFO 토스트 큐·일시정지 `그래픽 품질` 토글)가 연동된다.
-8. **자동 검증**: 헤드리스 `pytest` 테스트(`48` 모듈 `800` 수집 항목: 기존 + M1~M5 + G1~G5 + S1~S4 + Final F16 Tier 5 단위/통합 + `tests/e2e/` 티어 1~4/무결성/AST 보안/렌더 스텁), `compileall`, `--self-check`, `xvfb-run --no-save` 오프스크린 스모크(`STDERR=0`, `test -s`), 휠 패키징 검증.
+8. **자동 검증**: 헤드리스 `pytest` 테스트(`49` 모듈 `811` 수집 항목: 기존 + M1~M5 + G1~G5 + S1~S4 + Final F16 Tier 5 + Turn 9 회귀 + `tests/e2e/` 티어 1~4/무결성/AST 보안/렌더 스텁), `compileall`, `--self-check`, `xvfb-run --no-save` 오프스크린 스모크(`STDERR=0`, `test -s`), 휠 패키징 검증.
 
 ## 4. 비목표 (Non-Goals)
 - 멀티플레이 / LAN 협동 / 원격 서버 연동 (싱글플레이 전용)
@@ -278,13 +278,13 @@ PAUSED -> TITLE (저장 시도 → 상태/오디오 초기화 → 타이틀)
 - **물리 · 운동학 & 레이캐스트**: 플레이어 충돌 박스 `width=0.62`, `height=1.75`. `move_and_collide_detailed`는 고속 대시 서브스테핑과 `wood_stairs` 전용 자동 스텝업(1블록 `STONE` 벽 차단 유지)을 지원한다. 표면 마찰 해제 감속(`SURFACE_MATERIALS`), `0.12s` 점프 버퍼, 가변 점프 컷(`vel.y <= 4.2`), 아르키메데스 스프링 감쇠 부력(`compute_submersion`, `sample_water_wave`), 무피해 착지 충격 텔레메트리(`land_impact`)를 제공하며 첫 틱 지상 이동 `6.0 ±5%` 및 `dt=0.01` `2.0x` 버프 비율 계약을 보존한다. 직교 마우스 레이 원점은 `compute_ortho_ray_origin(...)`으로 계산하며, `raycast_voxel`은 `extra_targets`(`structures | crops`) 및 `include_water=True`를 지원한다.
 - **채집/채굴/보존**: 반경 `6.0` 블록 내 DDA 레이캐스트, `equipment["tool"]` 폴백(`effective_tool()`), 사거리 초과 시 잔류 `mining_*` 상태 초기화. `BRIDGE_PLANK`는 파괴 시 `bridge_plank`×1을 드랍해 `craft_bridge` 판자 무한 복사 루프를 차단한다.
 - **제작**: 기본 제작 + 반경 `4.5` 블록 내 `is_station=True` 구조물(`workbench`→`gear`, `furnace`→`smelt`, `cooking_pot`→`cook`, `alchemy_bench`→`alchemy`) 연동. 공간 부족(`toast.inv_full`) 시 원본 슬롯 배치를 100% 보존한다.
-- **방어 포탑·벽·문**: `arrow_turret`은 반경 `9.0` 블록 내 적대 몬스터에게 `raycast_voxel` LOS 확인 후 `1.35s` 주기로 **고정 피해 `18`**(`apply_defense=False`) 사격. `DESTRUCTIBLE_DEFENSE_TYPES = {"wood_door", "wood_wall", "stone_wall"}`는 실시간 `StructureInstance.hp`로 적 공격 피해를 입는다(`structure_damaged`).
+- **방어 포탑·벽·문**: `arrow_turret`은 로드된 청크 내에서 반경 `9.0` 블록 내 적대 몬스터에게 `raycast_voxel` LOS 확인 후 `1.35s` 주기로 **고정 피해 `18`**(`apply_defense=False`) 사격(언로드 청크 포탑·함정 휴면 및 미로드 투사체 즉시 정리). `DESTRUCTIBLE_DEFENSE_TYPES = {"wood_door", "wood_wall", "stone_wall"}`는 실시간 `StructureInstance.hp`로 적 공격 피해를 입는다(`structure_damaged`).
 - **보관함(`chest`)**: 인스턴스당 `18`슬롯(`chests[struct_id]`). `deposit_all_to_chest()`는 백팩(`hotbar`·장착 슬롯 제외)만 일괄 이동하며 결과 건수/잔여 칸/`chest_full` 상태를 반환한다. 철거 시 내부 아이템 전량 드랍 및 고아 키 정리.
 - **모닥불(`campfire`)**: 신규 배치 시 미활성(`activated=False`)으로 놓이며, 최초 `F` 상호작용 시 점화(`activated=True`)·`respawn_anchor` 지정과 함께 **1회 한정 즉시 회복(`HP +20`, `toast.campfire_healed`)**을 제공한다(이후 `F`는 부활 지점 갱신 `toast.campfire_set`, 반경 `4.5` 온기 `+2.2 HP/s`). 철거 시 앵커 자동 복구.
-- **사망/부활**: 장착 슬롯, 레벨/XP, `potion`/`seed`/`structure`/`vehicle`/`summon`/장비 및 **`kind == "trophy"`(보스 증표)**는 보존. `ItemDef.kind ∈ {"resource", "block", "food"}` 및 `quantity >= 2` 스택의 `floor(qty * 0.35)`(최소 `1`)만 `gravestone`에 보관하고 `respawn_anchor`로 부활한다.
+- **사망/부활**: 장착 슬롯, 레벨/XP, `potion`/`seed`/`structure`/`vehicle`/`summon`/장비 및 **`kind == "trophy"`(보스 증표)**는 보존. `ItemDef.kind ∈ {"resource", "block", "food"}` 및 `quantity >= 2` 스택의 `floor(qty * 0.35)`(최소 `1`)만 `gravestone`에 보관하고 `respawn_anchor`로 부활한다. 사망 상태(`DEAD` 또는 `hp <= 0.0`)에서는 자동저장을 건너뛰고, `hp <= 0.0` 스냅샷 복원 시 `GameMode.DEAD`를 유지하며 웨이포인트·포탈·상점·여관 호출을 일관 거부해 2중 사망 페널티를 원천 차단한다.
 - **탈것 회수**: 배치된 `minecart`/`rowboat`는 반경 `VEHICLE_RECLAIM_RANGE=6.0` 내(또는 탑승 중)에서 `reclaim_vehicle()`로 원자적 회수(`toast.inv_full` 시 엔티티 보존).
-- **거점·도로·다리 (`world/settlements.py`)**: 시작 도시(`start_city`, `dist 22..30`, 스폰 보호 구역 `x ∈ [-12, 18], z ∈ [-5, 17]` 제외), 링 1 마을 2곳(`dist 92..130`), 링 2 변경 도시 1곳 + 마을 2곳(`dist 175..235`), 길가 여관 `2~4`곳을 밀집 방지 최소 거리(`150/85/45/60`, 안전지대 `+6.0`)로 결정론적 배치한다. MST + 루프 6블록 A* 도로(`|dy| ≤ 1`, `+4` 머리 위 여유)와 강바닥 접지 교각·나룻배 통항(`y=15, 16`) 아치형 `BRIDGE_PLANK` 다리를 생성한다.
-- **포탈·상점 경제·여관·14점 안전지대**: 도시·마을 무료 포탈(`0G`, `1.5s` 쿨타임, `list_waypoints()` 분리), 도시 상점(`PlayerState.gold=50`, `MAX_GOLD=1_000_000_000`, 구매 22/판매 73/보호 6, 수학적 제로-차익거래, 사망 시 골드 보존), 여관 무료 회복·귀환지 지정·아침 스킵(습격 무임승차 차단), 14개 경로 안전지대 봉쇄(스폰·습격·보스·어그로·경계·공격/스킬·피해·투사체 2D 선분-원 차단·포탑·함정·공성), 거점/다리 보호 블록(`is_protected_block`) 채굴·배치·경작 차단, 안전지대 아사 HP 클램프 및 화로 회복(`+1.2 HP/s`), 유적 6블록 회피를 적용한다.
+- **거점·도로·다리 (`world/settlements.py`)**: 시작 도시(`start_city`, `dist 22..30`, 스폰 보호 구역 `x ∈ [-12, 18], z ∈ [-5, 17]` 제외, 건조 강둑 완전 접지 진입로·환영 이정표 보호), 링 1 마을 2곳(`dist 92..130`), 링 2 변경 도시 1곳 + 마을 2곳(`dist 175..235`), 길가 여관 `2~4`곳(4방위 3폭 입구 개방)을 밀집 방지 최소 거리(`150/85/45/60`, 안전지대 `+6.0`)로 결정론적 배치한다. MST + 루프 6블록 A* 도로(2D 4-인접 `|dy| ≤ 1` 완화, `+4` 머리 위 여유)와 강바닥 접지 교각·나룻배 통항(`y=15, 16`) 아치형 `BRIDGE_PLANK` 다리를 생성한다.
+- **포탈·상점 경제·여관·14점 안전지대**: 도시·마을 무료 포탈(`0G`, `1.5s` 쿨타임, `list_waypoints()` 분리), 도시 상점(`PlayerState.gold=50`, `MAX_GOLD=1_000_000_000`, 구매 22/판매 73/보호 6, 수학적 제로-차익거래, `cur_gold + revenue > MAX_GOLD` 초과 판매 미소비 거부, 사망 시 골드 보존), 여관 무료 회복·귀환지 지정·아침 스킵 및 야간(`NIGHT`) 안전지대 대피 시 그날 새벽 습격 생존·무피해 보상 및 새벽 임박(`tod >= 0.87`) 유예 스폰 차단, 14개 경로 안전지대 봉쇄(스폰·습격·보스·어그로·경계·공격/스킬·피해·투사체 2D 선분-원 차단·포탑·함정·공성), 거점/다리/환영 이정표 보호 블록(`is_protected_block`) 채굴·배치·경작·델타 덮어쓰기 차단, 안전지대 아사 HP 클램프 및 화로 회복(`+1.2 HP/s`, `|dy| <= 4.0`), 유적 6블록 회피를 적용한다.
 
 ## 11. 경계 타입 및 계약 (`core/types.py`, `core/events.py`)
 

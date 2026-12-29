@@ -958,17 +958,26 @@ def test_s_t2_econ_shop_proximity_and_city_only_gating() -> None:
 
 
 def test_s_t2_econ_gold_ceiling_cap_1_billion_no_overflow() -> None:
-    """골드 상한(1_000_000_000) 근처에서 판매해도 오버플로 없이 정확히 클램프된다."""
+    """골드 상한(1_000_000_000) 초과 판매는 아이템 손실 없이 거부되고 상한 이내 판매는 정확히 합산된다."""
     sim = make_sim()
     sc = sim.world.settlement_plan.settlement_by_id["start_city"]
     _place_near_facility(sim, sc, "shop")
 
     sim.player.gold = 999_999_995
     give_items(sim, {"crystal_sword": 1})
+    before_cnt = sim.inventory.count_item("crystal_sword")
     res, _ = sim.shop_sell("crystal_sword", 1)
-    assert res.ok is True
+    assert res.ok is False
+    assert res.reason == "toast.gold_limit"
+    assert sim.player.gold == 999_999_995
+    assert sim.inventory.count_item("crystal_sword") == before_cnt
+
+    price = sim.shop_sell_price("crystal_sword")
+    sim.player.gold = 1_000_000_000 - price
+    res2, _ = sim.shop_sell("crystal_sword", 1)
+    assert res2.ok is True
     assert isinstance(sim.player.gold, int) and not isinstance(sim.player.gold, bool)
-    assert 0 <= sim.player.gold <= 1_000_000_000
+    assert sim.player.gold == 1_000_000_000
 
 
 def test_s_t2_econ_economy_constants_positive_integers_and_protected_frozen() -> None:

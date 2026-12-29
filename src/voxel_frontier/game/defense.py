@@ -132,6 +132,10 @@ def has_turret_los(
     los_blockers: set[tuple[int, int, int]],
 ) -> bool:
     """포탑에서 목표까지의 직선 시야선(지형 및 고체 구조물 차단 여부)을 검사한다."""
+    is_loaded = getattr(sim.world, "is_chunk_loaded_at", None)
+    if callable(is_loaded):
+        if not is_loaded(origin.x, origin.z) or not is_loaded(target.x, target.z):
+            return False
     dx = target.x - origin.x
     dy = target.y - origin.y
     dz = target.z - origin.z
@@ -157,6 +161,8 @@ def update_turrets(sim: SimulationEngine, dt: float, events: list[GameEvent]) ->
         return
     prune_proj_ignore_cells(sim)
     blocked = sim._blocked_structure_cells()
+    is_loaded = getattr(sim.world, "is_chunk_loaded_at", None)
+    check_loaded = callable(is_loaded)
     for st in sim.structures.values():
         sdef = STRUCTURES.get(st.structure_type)
         if not sdef or not sdef.is_turret:
@@ -167,14 +173,19 @@ def update_turrets(sim: SimulationEngine, dt: float, events: list[GameEvent]) ->
             continue
         if not _is_valid_struct_coords(st):
             continue
-        if _is_in_safe_zone(sim, float(st.x) + 0.5, float(st.z) + 0.5):
+        st_cx, st_cz = float(st.x) + 0.5, float(st.z) + 0.5
+        if check_loaded and not is_loaded(st_cx, st_cz):
             continue
-        origin = Vec3(float(st.x) + 0.5, float(st.y) + 1.15, float(st.z) + 0.5)
+        if _is_in_safe_zone(sim, st_cx, st_cz):
+            continue
+        origin = Vec3(st_cx, float(st.y) + 1.15, st_cz)
         los_blockers = blocked - {(st.x, st.y, st.z)}
         nearest: MonsterEntity | None = None
         best_d = sdef.turret_range
         for mob in sim.monsters:
             if not _is_finite_vec3(mob.pos):
+                continue
+            if check_loaded and not is_loaded(mob.pos.x, mob.pos.z):
                 continue
             if _is_in_safe_zone(sim, mob.pos.x, mob.pos.z):
                 continue
@@ -218,6 +229,8 @@ def update_traps(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> N
     safe_dt = _clamp_dt(dt)
     if safe_dt is None:
         return
+    is_loaded = getattr(sim.world, "is_chunk_loaded_at", None)
+    check_loaded = callable(is_loaded)
     for st in sim.structures.values():
         sdef = STRUCTURES.get(st.structure_type)
         if not sdef or (sdef.trap_damage <= 0 and sdef.slow_duration <= 0.0):
@@ -229,11 +242,15 @@ def update_traps(sim: SimulationEngine, dt: float, events: list[GameEvent]) -> N
         if not _is_valid_struct_coords(st):
             continue
         cx, cy, cz = float(st.x) + 0.5, float(st.y), float(st.z) + 0.5
+        if check_loaded and not is_loaded(cx, cz):
+            continue
         if _is_in_safe_zone(sim, cx, cz):
             continue
         triggered = False
         for mob in list(sim.monsters):
             if not _is_finite_vec3(mob.pos):
+                continue
+            if check_loaded and not is_loaded(mob.pos.x, mob.pos.z):
                 continue
             if _is_in_safe_zone(sim, mob.pos.x, mob.pos.z):
                 continue

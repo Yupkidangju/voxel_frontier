@@ -103,3 +103,4 @@ python3 -m pip wheel --no-deps -w dist .
 - [docs/audit/audit_report_6.md](docs/audit/audit_report_6.md) — Turn 6 재감사 리포트 (`PASS`, 지적 0건)
 - [docs/audit/audit_report_7.md](docs/audit/audit_report_7.md) — Turn 7 Windows 10 실기기 집중 감사 리포트 (`HOLD` — 카메라·BGM·성능 전량 보완 완료)
 - [docs/audit/audit_report_8.md](docs/audit/audit_report_8.md) — Turn 8 전 기능 실실행 종합 감사 리포트 (`HOLD` — 전 항목 보완 완료)
+- [docs/audit/audit_report_9.md](docs/audit/audit_report_9.md) — Turn 9 `v0.7.0` 전 기능 실실행 종합 감사 리포트 (`HOLD` — Turn 8 `11/11 Verified`, `v0.7.0` 신규 항목 전량 보완 완료)

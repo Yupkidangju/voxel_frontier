@@ -226,6 +226,8 @@ def find_nearby_shop_settlement(sim: SimulationEngine) -> Any | None:
     """플레이어가 거래 가능한 도시 상점(시설/상인 NPC 또는 열린 SHOP 모달의 도시 안전지대)에 있는지 판정한다."""
     if sim.mode not in (GameMode.PLAYING, GameMode.SHOP):
         return None
+    if not _is_finite_real(sim.player.hp) or float(sim.player.hp) <= 0.0:
+        return None
     p = sim.player.pos
     if not (_is_finite_real(p.x) and _is_finite_real(p.y) and _is_finite_real(p.z)):
         return None
@@ -363,15 +365,15 @@ def shop_sell(
 
     cur_gold = _safe_gold(sim.player.gold)
     sim.player.gold = cur_gold
-    if cur_gold >= MAX_GOLD:
-        return ActionResult(False, "toast.gold_limit"), events
     revenue = unit_price * valid_qty
+    if cur_gold >= MAX_GOLD or cur_gold + revenue > MAX_GOLD:
+        return ActionResult(False, "toast.gold_limit"), events
 
     if not sim.inventory.remove_item(item_id, valid_qty):
         return ActionResult(False, "toast.shop_not_enough_items"), events
 
-    sim.player.gold = min(MAX_GOLD, cur_gold + revenue)
-    actual_revenue = sim.player.gold - cur_gold
+    sim.player.gold = cur_gold + revenue
+    actual_revenue = revenue
     events.append(
         make_event(
             EventKind.TOAST,

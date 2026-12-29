@@ -485,6 +485,11 @@ class EntityRenderer:
     def _cached_ground_y(self, key: object, world: Any, x: float, y: float, z: float) -> float:
         """정지 엔티티의 접지 그림자 지면 스캔 결과를 world.edit_version 기준으로 캐시한다."""
         cache = getattr(self, "_shadow_ground_cache", None)
+        is_loaded_fn = getattr(world, "is_chunk_loaded_at", None)
+        if callable(is_loaded_fn) and not is_loaded_fn(x, z):
+            if isinstance(cache, dict):
+                cache.pop(key, None)
+            return _find_ground_y_below(world, x, y, z)
         if not isinstance(cache, dict):
             return _find_ground_y_below(world, x, y, z)
         wid = id(world) if world is not None else 0
@@ -1454,6 +1459,8 @@ class EntityRenderer:
         else:
             npc_iter = ()
 
+        is_loaded_fn = getattr(world, "is_chunk_loaded_at", None)
+        check_loaded = callable(is_loaded_fn)
         active_npcs: dict[str, tuple[Any, float, float, float, float]] = {}
         for npc in npc_iter:
             if npc is None:
@@ -1475,6 +1482,8 @@ class EntityRenderer:
                 nx, ny, nz = ox, oy, oz
             dist_xz = math.hypot(px - nx, pz - nz)
             if not math.isfinite(dist_xz) or dist_xz > _NPC_RENDER_RADIUS:
+                continue
+            if check_loaded and not is_loaded_fn(nx, nz):
                 continue
             active_npcs[nid] = (npc, nx, ny, nz, dist_xz)
 

@@ -553,12 +553,21 @@ class VoxelFrontierApp:
         self._drain_sim_physics_cues()
         progress = self.sim.boss_progress()
         self._victory_shown = bool(progress) and all(b.defeated for b in progress)
-        self.mode = GameMode.PLAYING
-        self.sim.mode = GameMode.PLAYING
+        is_dead = self.sim.mode == GameMode.DEAD or self.sim.player.hp <= 0.0
+        if is_dead:
+            self.sim.mode = GameMode.DEAD
+            self.mode = GameMode.DEAD
+        else:
+            self.mode = GameMode.PLAYING
+            self.sim.mode = GameMode.PLAYING
         self._update_camera(0.0, snap=True)
         self.world_renderer.cam_yaw = self.cam_yaw
         self.world_renderer.sync(self.sim, initial_burst=True)
         self.hud.show_playing()
+        if is_dead:
+            show_dead = getattr(self.hud, "show_dead", None)
+            if callable(show_dead):
+                show_dead(self.sim)
         self.audio.set_ambient(self.sim.active_ambient_track())
 
     def manual_save(self) -> None:
@@ -733,8 +742,13 @@ class VoxelFrontierApp:
             self.hud.show_toast(reason)
 
     def select_hotbar(self, index: int) -> None:
-        if self.sim is not None:
-            self.sim.select_hotbar(index)
+        sim = getattr(self, "sim", None)
+        if sim is None or getattr(self, "mode", None) != GameMode.PLAYING:
+            return
+        hud = getattr(self, "hud", None)
+        if getattr(hud, "_milestones_open", False) or getattr(hud, "_victory_open", False):
+            return
+        sim.select_hotbar(index)
 
     def handle_unequip(self, slot_key: str) -> None:
         if self.sim is None or getattr(self, "mode", GameMode.INVENTORY) != GameMode.INVENTORY:
@@ -1756,7 +1770,13 @@ class VoxelFrontierApp:
             if callable(er_sync):
                 er_sync(sim, dt, target_block, place_block)
 
-            if not getattr(self, "no_save", True) and sim.should_autosave():
+            if (
+                not getattr(self, "no_save", True)
+                and getattr(self, "mode", None) == GameMode.PLAYING
+                and sim.mode == GameMode.PLAYING
+                and sim.player.hp > 0.0
+                and sim.should_autosave()
+            ):
                 self.manual_save()
 
         cur_sim = getattr(self, "sim", None)

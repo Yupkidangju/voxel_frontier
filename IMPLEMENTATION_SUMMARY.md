@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 구현 요약 (`IMPLEMENTATION_SUMMARY.md`)
 
-> 문서 버전: `0.7.0` (거점·도로·다리·포탈·상점·안전지대 업그레이드 S1~S4 + E2E + Final F16 + Turn 7·8 감사 보완 반영) | 최신 동기화: `2026-12-27` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/audit/audit_report_1.md`~`audit_report_8.md`, `SECURITY.md`
+> 문서 버전: `0.7.0` (거점·도로·다리·포탈·상점·안전지대 업그레이드 S1~S4 + E2E + Final F16 + Turn 7·8·9 감사 보완 반영) | 최신 동기화: `2026-12-29` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/audit/audit_report_1.md`~`audit_report_9.md`, `SECURITY.md`
 
 ## 1. 전체 런타임 흐름
 1. `python3 -m voxel_frontier` (또는 설치형 `voxel-frontier`, Windows 번들 `VoxelFrontier/VoxelFrontier.exe` → `packaging/pyinstaller_entry.py`) → `voxel_frontier.app.main()` 실행
@@ -12,18 +12,18 @@
 7. 매 프레임 `_update_camera(dt)` 선행 → 직교 마우스 수평면(`y = p.y + 0.9`) 전투 조준 + 로드 전용 블록 피킹(`compute_ortho_ray_origin`, `raycast_voxel`) → 시각 `self.cam_yaw` 전달 → `F` 입력 시 `step()` 직전 예비 시설 탭(`pending_station_tab`) 확보(`X` 키 입력 시 `reclaim_nearest_vehicle()`로 반경 `6.0` 탈것 회수) 후 `SimulationEngine.step(dt, InputState)` 실행 → `consume_physics_cues()` 드레인(틱당 상한 `64`) → `entity_renderer.handle_events()` / `entity_renderer.handle_physics_cues(cues, world=sim.world)` & `app._dispatch_events()`(`34`종 `EventKind` 전수 처리, 거리 감쇠 오디오, 방향성 트라우마 쉐이크, 원거리 억제) & `app._handle_physics_cues()`(착지 딥·기존 `29` WAV 감쇠 재사용) → `SHOP`/`PORTAL`/`INN`/`STORAGE`/`INVENTORY`/`WAYPOINT`/`DEAD` 모달 동기화(포탈 이동 시 카메라 스냅 + `initial_burst=True` + `"waypoint"` SFX + 환경음 갱신) → `step()` 이후 `_station_tab_from_events(events)` 우선 적용 → 동적 앰비언트 전환(`active_ambient_track()`, 볼륨 dirty-check) → `world_renderer.cam_yaw`/`hud.cam_yaw` 전파 및 `world_renderer.sync(sim)`(`settlement_nodes`·6슬롯 광원 통합 포함) / `entity_renderer.sync(sim, dt, tb, pb)`(`npc_nodes`·이름표·접지 그림자 포함) / `hud.update_hud(sim, dt)`(전수 dirty-check, 안전지대 배지·골드·최인접 거점 나침반·미니맵 도로/다리/거점/포탈 오버레이·방사형 비네트·시야 화살표·탈것 `[X] 회수` 힌트 포함) → `not no_save` 시 `60s` 자동 저장
 8. `return_to_title()` 시 저장 시도(실패 사유는 로그만 기록, 토스트는 원문 비노출 안내), `stop_ambient()`, 입력/카메라/FX/승리 플래그 초기화, `clear_transient_state()`(비네트·미니맵 캐시·상점/포탈 탭·페이지 초기화 포함, 그래픽 품질 설정 유지) 선행 호출
 
-## 2. `src/voxel_frontier/` 아키텍처 및 실측 LOC (`45` `.py` 파일 / `ko.json` 포함 `46`, `31,530` LOC)
+## 2. `src/voxel_frontier/` 아키텍처 및 실측 LOC (`45` `.py` 파일 / `ko.json` 포함 `46`, `31,856` LOC)
 
 | 패키지 | 파일 수 | 패키지 LOC | 주요 모듈 및 책임 (`파일: LOC`) |
 |---|---:|---:|---|
-| `(root)` | 3 | 2,125 | `__init__.py` (`3`), `__main__.py` (`6`), `app.py` (`2,116`: Ursina 루프, 34 `EventKind`, `SHOP`/`PORTAL`/`INN` 모달·콜백·포탈 카메라 스냅/환경음/오디오 배선, 제로-롤 2.5D 카메라·`clip_plane_near/far`·수평면 조준·시각 `cam_yaw`·실엔진 스모크 단언, `X` 탈것 회수, `PhysicsCue` 브리지, 품질 연동, `--no-save`/`--self-check`, 회전·심링크 차단 로깅, Win32 `MessageBoxW`) |
+| `(root)` | 3 | 2,145 | `__init__.py` (`3`), `__main__.py` (`6`), `app.py` (`2,136`: Ursina 루프, 34 `EventKind`, `SHOP`/`PORTAL`/`INN` 모달·콜백·포탈 카메라 스냅/환경음/오디오 배선, 제로-롤 2.5D 카메라·`clip_plane_near/far`·수평면 조준·시각 `cam_yaw`·실엔진 스모크 단언, `DEAD` 복원/자동저장 차단, `select_hotbar` 모달 가드, `X` 탈것 회수, `PhysicsCue` 브리지, 품질 연동, `--no-save`/`--self-check`, 회전·심링크 차단 로깅, Win32 `MessageBoxW`) |
 | `audio` | 2 | 1,057 | `__init__.py` (`1`), `synth.py` (`1,056`: `SYNTH_VERSION=3`, 멀티바 음악 BGM 6종 + SFX 23종 = `29` WAV, 인프로세스 결정론적 WAV 캐시, 심볼릭 링크 거부) |
 | `core` | 5 | 612 | `__init__.py` (`1`), `config.py` (`47`), `events.py` (`64`: `EventKind` 34종), `math_utils.py` (`169`: 정수 `divmod`·`normalize_2d` 유한 방어 포함), `types.py` (`331`: `GameMode.SHOP`/`PORTAL`/`INN` 추가, `CURRENT_SCHEMA_VERSION=3`, `MAX_DAY_NUMBER=1_000_000`, `PhysicsCue`, `SurfaceMaterial`) |
 | `data` | 2 | 735 | `__init__.py` (`1`), `catalog.py` (`734`: 21 블록/20 구조물/79 아이템/57 레시피/8 적/3 스킬/4 바이옴/8 마일스톤/`UPGRADE_COSTS`/`SURFACE_MATERIALS`/`MOB_PHYSICS`, `_LANG_RE` `\A...\Z`) + `i18n/ko.json` (`536`키) |
-| `game` | 17 | 9,226 | `__init__.py` (`1`), `bosses.py` (`1,930`: 14점 안전지대 가드·`_clamp_dt`/`_is_finite_vec3`·토템 보존/방향 정규화·`spawn_monster` 엄격 정수·습격 지상 재시도·보스 AoE/2페이즈 수직 `Y` 제한·보스 AABB 안전 소환·언로드 휴면), `combat.py` (`123`), `crafting.py` (`169`: 원자적 슬롯 스냅샷 롤백), `day_night.py` (`193`: `advance_to_morning()` 습격 무임승차 차단), `defense.py` (`370`: 안전지대 포탑/함정/공성 차단·구조물/몬스터 유한 좌표 가드), `economy.py` (`387`, 신규 S2: 제로-차익거래 22구매/73판매/6보호·원자적 롤백·`MAX_GOLD`/`MAX_TRADE_QTY`), `entities.py` (`381`: `PlayerState.gold`/`discovered_settlements`·`NpcEntity`·`CropState` `1e7` 상한·`SEC-F007`), `inventory.py` (`313`: `bool`/비양수 수량 거부), `landmarks.py` (`273`: 안전지대/도로 6블록 회피·유한 발견/`radius` 가드·횃불/상자 HP 불변식), `lifestyle.py` (`637`: 안전지대 아사 클램프/화로 유한 좌표 회복·실거리 낚시·수분 캐시), `milestones.py` (`91`), `persistence.py` (`711`: v3 `gold`/`discovered_settlements`·`1e7` 좌표 상한 일치·`GameMode.PLAYING` 복원·복원 보스 재배치·고아 상자 정리), `save_store.py` (`354`: `saves_root` 심볼릭 링크 거부), `settlements_runtime.py` (`782`, 신규 S2: 포탈/여관/NPC/거점 발견·유한 거리/비수치·0-HP 거부/`max_dist`·Y `1e7` 정합·부유 몹 Y 정제 리프 모듈), `simulation.py` (`1,660`: 거점·상점·포탈·여관·안전지대·공용 제작 시설·도로 스텝업·블록/구조물 보호·`_in_reach` 엄격 정수·전 조회 헬퍼 유한/`1e7` 가드·`PhysicsCue`), `transport.py` (`851`: 공유 `_teleport_player_to()` 탑승물 정지/하차 이벤트·웨이포인트 좌표 검증·나룻배/수레 고체 여유·탈것 회수) |
-| `render` | 10 | 12,425 | `__init__.py` (`1`), `atlas.py` (`839`: `ATLAS_VERSION=3` `32×32×2` + 순수 PIL 그림자/비네트 + 심볼릭 링크 거부), `audio_player.py` (`224`: 60Hz `setVolume()` dirty-check 포함), `entity_renderer.py` (`2,159`: `npc_nodes`/`_npc_shadows` 5역할 NPC 호흡·시선·16m 이름표·다관절 모델/장비 dirty-check/정지 그림자/플로팅 텍스트 풀/`knock_dir` 스파크), `hud.py` (`3,453`: 안전지대 배지·골드·최인접 거점 나침반·미니맵 도로/다리/거점/포탈/외곽 핍·`show_shop`/`show_portal`/`show_inn`·전 모달 `_click_kw()`·`>4,300`자리 정수/`MAX_GOLD`/XP/`±1e308` 방어·전수 dirty-check·방사형 비네트·Pause 품질 토글), `mesh_builders.py` (`1,116`: `build_npc_model` 5역할 추가, 지연 import), `shaders.py` (`779`: GLSL 130 + `panda3d.core` 벡터 캐시 + `pow(..., 1e-5)`), `ui_theme.py` (`141`: 거점/안전지대/골드/포탈/여관·미니맵 도로/다리/거점/포탈 토큰 11종 추가), `vfx.py` (`1,414`: 엔티티 풀링·바운스 3D 파편·슬래시·충격파·예고 링·현수선 낚싯줄), `world_renderer.py` (`2,299`: `settlement_nodes`/`_settlement_anim` 9종 시설·포탈 소용돌이·결계 링·float32 `[-1e6, 1e6]` 좌표 클램프·6슬롯 `PointLight` 통합·`double_sided=False`·`cam_yaw` 구름/하늘·`flatten_strong`·선형 안개·셰이더·입자) |
-| `world` | 6 | 5,350 | `__init__.py` (`1`), `chunk.py` (`416`: `settlement_plan` 노출·`Chunk` `biomes`/`surfaces` 캐시·`edit_version`·`max_new_chunks` 버짓·`floor` 정렬·델타 정제), `generator.py` (`318`: 지연 `settlement_plan`·4-레이어 `ChunkOverlay`·`no_foliage_mask`·`sample_column()` 비트 동일 유지), `mesher.py` (`851`: Panda3D 전면 와인딩·컬링 후 미세 변주·6면 매립 스킵·경량 식생 `-84%`), `physics.py` (`622`: 로드 전용 `raycast_voxel` + `extra_targets_2`, `CollisionResult`, `compute_submersion`, `sample_water_wave`), `settlements.py` (`3,142`, 신규 S1: 결정론적 `SettlementPlan` LRU-32·다중 링 배치·밀집 방지·6블록 A* 도로·아치형 다리·오픈 안뜰 복셀 블루프린트·안전지대/보호 블록/도로 스텝) |
-| **합계** | **45** | **31,530** | *(Turn 8 `15692f2`: `42` `.py`, `24,010` LOC / `v0.6.0` `85d30a3`: `42` `.py`, `22,540` LOC / `v0.5.0` `76e338d`: `39` `.py`, `12,730` LOC / `v0.4.0` `c799600`: `32` `.py`, `7,062` LOC)* |
+| `game` | 17 | 9,278 | `__init__.py` (`1`), `bosses.py` (`1,952`: 14점 안전지대·야간 대피 유지/새벽 임박 유예 차단·언로드 투사체 즉시 정리/`*_if_loaded`·`_clamp_dt`/`_is_finite_vec3`·토템 보존/방향 정규화·습격 지상 재시도·보스 AoE/2페이즈 수직 `Y` 제한·보스 AABB 안전 소환), `combat.py` (`123`), `crafting.py` (`169`: 원자적 슬롯 스냅샷 롤백), `day_night.py` (`193`: `advance_to_morning()` 습격 무임승차 차단), `defense.py` (`387`: 로드 청크 포탑/LOS/함정 가드·안전지대 차단·유한 좌표 가드), `economy.py` (`389`: 제로-차익거래 22구매/73판매/6보호·원자적 롤백·`hp > 0`·`MAX_GOLD` 초과 판매 거부/`MAX_TRADE_QTY`), `entities.py` (`381`: `PlayerState.gold`/`discovered_settlements`·`NpcEntity`·`CropState` `1e7` 상한·`SEC-F007`), `inventory.py` (`313`: `bool`/비양수 수량 거부), `landmarks.py` (`273`: 안전지대/도로 6블록 회피·유한 발견/`radius` 가드·횃불/상자 HP 불변식), `lifestyle.py` (`639`: 안전지대 아사 클램프/화로 유한+수직 `|dy| <= 4.0` 회복·실거리 낚시·수분 캐시), `milestones.py` (`91`), `persistence.py` (`714`: v3 `gold`/`discovered_settlements`·`1e7` 상한·`hp <= 0` 시 `GameMode.DEAD` 복원·야간 대피 보존·복원 보스 재배치·고아 상자 정리), `save_store.py` (`354`: `saves_root` 심볼릭 링크 거부), `settlements_runtime.py` (`784`: 포탈/여관 `hp > 0` 가드·NPC/거점 발견·유한 거리/Y `1e7` 정합·부유 몹 Y 정제), `simulation.py` (`1,660`: 거점·상점·포탈·여관·안전지대·공용 제작 시설·도로 스텝업·블록/구조물 보호·`_in_reach` 엄격 정수·`PhysicsCue`), `transport.py` (`855`: 공유 `_teleport_player_to()`·`teleport_to_waypoint` `mode`/`hp > 0` 가드·나룻배/수레 고체 여유·탈것 회수) |
+| `render` | 10 | 12,465 | `__init__.py` (`1`), `atlas.py` (`839`: `ATLAS_VERSION=3` `32×32×2` + 순수 PIL 그림자/비네트 + 심볼릭 링크 거부), `audio_player.py` (`224`: 60Hz `setVolume()` dirty-check 포함), `entity_renderer.py` (`2,168`: `_sync_npcs` 로드 청크 가드·`_cached_ground_y` 미로드 비캐시·5역할 NPC·다관절 모델/장비 dirty-check/정지 그림자/플로팅 텍스트 풀/`knock_dir` 스파크), `hud.py` (`3,484`: 안전지대 배지·골드·거점 나침반·미니맵 도로/다리 캐시(`_minimap_road_cache`)·`show_shop`/`show_portal`/`show_inn`·전 모달 `_click_kw()`·전수 dirty-check·방사형 비네트·Pause 품질 토글), `mesh_builders.py` (`1,116`: `build_npc_model` 5역할, 지연 import), `shaders.py` (`779`: GLSL 130 + `panda3d.core` 벡터 캐시 + `pow(..., 1e-5)`), `ui_theme.py` (`141`: 거점/안전지대/미니맵 토큰 11종), `vfx.py` (`1,414`: 엔티티 풀링·바운스 3D 파편·슬래시·충격파·예고 링·현수선 낚싯줄), `world_renderer.py` (`2,299`: `settlement_nodes`/`_settlement_anim` 9종 시설·포탈 소용돌이·결계 링·float32 클램프·6슬롯 `PointLight`·`double_sided=False`·`cam_yaw` 구름/하늘·`flatten_strong`·선형 안개·셰이더·입자) |
+| `world` | 6 | 5,564 | `__init__.py` (`1`), `chunk.py` (`423`: `settlement_plan` 노출·`ensure_chunk` 보호 블록 델타 필터(`SEC-F008`)·`Chunk` `biomes`/`surfaces` 캐시·`edit_version`·`max_new_chunks` 버짓·`floor` 정렬), `generator.py` (`318`: 지연 `settlement_plan`·4-레이어 `ChunkOverlay`·`no_foliage_mask`·`sample_column()` 비트 동일 유지), `mesher.py` (`851`: Panda3D 전면 와인딩·컬링 후 미세 변주·6면 매립 스킵·경량 식생 `-84%`), `physics.py` (`622`: 로드 전용 `raycast_voxel` + `extra_targets_2`, `CollisionResult`, `compute_submersion`, `sample_water_wave`), `settlements.py` (`3,349`: 결정론적 `SettlementPlan` LRU-32·다중 링 배치·밀집 방지·건조 강둑 `start_city` 진입로·2D 4-인접 1-Lipschitz(`|dy| <= 1`) 완화·6블록 A* 도로·아치형 다리·4방위 개방 여관·`_facility_protected_cells`·2-패스 분리 `dilate_no_foliage`) |
+| **합계** | **45** | **31,856** | *(v0.7.0 `fb722ef`: `45` `.py`, `31,530` LOC / Turn 8 `15692f2`: `42` `.py`, `24,010` LOC / `v0.6.0` `85d30a3`: `42` `.py`, `22,540` LOC / `v0.5.0` `76e338d`: `39` `.py`, `12,730` LOC / `v0.4.0` `c799600`: `32` `.py`, `7,062` LOC)* |
 
 ## 3. 완료된 마일스톤 및 감사 이력
 
@@ -58,11 +58,23 @@
 | **S3** 3D 거점 시설·우호 NPC 모델·조명 | `v0.7.0` | `render/{mesh_builders,world_renderer,entity_renderer}.py`: `build_npc_model` 5역할, `settlement_nodes`/`_settlement_anim` 9종 시설·6슬롯 `PointLight` 통합, `npc_nodes`/`_npc_shadows` 16m 이름표·접지 그림자, `test_s3_render_settlements_npcs.py`(`10`), Xvfb 스모크 PASS, 감사 `CLEAN` | **`99/99` 렌더 + `3/3` S3 E2E** |
 | **E2E (`SETTLEMENT_E2E_READY: v0.7.0`)** | `v0.7.0` | `tests/e2e/test_settlement_tier{1..4}.py` `114` 수집 항목(Tier 1 `48`, Tier 2 `48`, Tier 3 `12`, Tier 4 `6`, `758` 단언), 감사 `CLEAN` | **`114/114 PASS`** |
 | **S4** HUD·미니맵·모달·앱 배선·i18n·문서 | `v0.7.0` | `render/{ui_theme,hud}.py`(11토큰, 안전지대 배지·골드·거점 나침반·미니맵 도로/다리/거점/포탈/외곽 핍·`show_shop`/`show_portal`/`show_inn`), `app.py`(4콜백·Esc/단축키 격리·포탈 스냅·29 WAV 재사용), `ko.json`(`536`키), `test_s4_hud_modals_app_smoke.py`(`10`), 루트 D3D 문서 10종 동기화 | **`775/775 PASS`** |
-| **Final (`F16`)** Phase 1~2 Tier 5 화이트박스 강화 | `v0.7.0` | 21건 화이트박스 결함 전량 수정(`simulation.py` 구조물 보호·`_in_reach` 엄격 정수·조회/근접/지표 `1e7` 유한 가드, `lifestyle.py` 정착지 화로 유한 좌표 가드, `settlements_runtime.py` 유한 거리/비수치·0-HP 거부/`max_dist`·Y `1e7` 정합/부유 몹 Y 정제, `persistence.py`/`entities.py` `1e7` 상한 일치·`GameMode.PLAYING` 복원, `bosses.py`/`defense.py`/`landmarks.py`/`transport.py` 토템 보존·방향 정규화·직접 호출 `10**400` 방어·웨이포인트 좌표·하차 동기화, `hud.py` 실엔진 Ursina 8.3 `_click_kw()` 전 모달 확장·`>4,300`자리 정수/`MAX_GOLD`/XP/`±1e308`/공격력/부분 스텁 방어, `world_renderer.py` float32 `[-1e6, 1e6]` 클램프, 미사용 import `12`건 제거) + `test_settlement_tier5_hardening.py`(`25`) | **`800/800 PASS`** |
+| **Final (`F16`)** Phase 1~2 Tier 5 화이트박스 강화 | `v0.7.0` (`fb722ef`) | 21건 화이트박스 결함 전량 수정(`simulation.py` 구조물 보호·`_in_reach` 엄격 정수·조회/근접/지표 `1e7` 유한 가드, `lifestyle.py` 정착지 화로 유한 좌표 가드, `settlements_runtime.py` 유한 거리/비수치·0-HP 거부/`max_dist`·Y `1e7` 정합/부유 몹 Y 정제, `persistence.py`/`entities.py` `1e7` 상한 일치·`GameMode.PLAYING` 복원, `bosses.py`/`defense.py`/`landmarks.py`/`transport.py` 토템 보존·방향 정규화·직접 호출 `10**400` 방어·웨이포인트 좌표·하차 동기화, `hud.py` 실엔진 Ursina 8.3 `_click_kw()` 전 모달 확장·`>4,300`자리 정수/`MAX_GOLD`/XP/`±1e308`/공격력/부분 스텁 방어, `world_renderer.py` float32 `[-1e6, 1e6]` 클램프, 미사용 import `12`건 제거) + `test_settlement_tier5_hardening.py`(`25`) | **`800/800 PASS`** |
+| **Turn 9 전 기능 실실행 감사 보완** | `v0.7.0` `[Unreleased]` | `audit_report_9.md`(`HOLD`, `a4db2ce`): `DBG-F029`(로드 청크 포탑/LOS/함정 가드·언로드 투사체 즉시 정리/`*_if_loaded`), `IMP-F020`(새벽 임박 안전지대 습격 무임승차 차단·야간 대피 유지), `DBG-F030`(0 HP `GameMode.DEAD` 복원·사망 자동저장 차단·포탈/웨이포인트/상점 `hp > 0` 가드), `DBG-F031`(`start_city` 진입로 건조 강둑 확장·수면 종단 제거), `DBG-F032`(2D 4-인접 1-Lipschitz `|dy| <= 1` 도로·다리 완화), `IMP-F021`(여관 4방위 3폭 개방·이정표 보호), `IMP-F022`(`BUILD_GUIDE.md` `v0.7.0`·HUD `_click_kw()`), `DBG-F033`(`_sync_npcs` 로드 청크 가드·미로드 그림자 비캐시), `DBG-F034`(미니맵 도로 오버레이 캐시·2-패스 `dilate_no_foliage`), `DBG-F035`(`select_hotbar` 모달 가드·`MAX_GOLD` 초과 판매 거부), `SEC-F008`(보호 블록 변조 델타 차단·화로 수직 `Y` 경계) + `test_turn9_audit_regressions.py`(`11`) | **`811/811 PASS`** |
 
 ## 4. 최신 검증 증거 (실측 명령 및 출력 요약)
 
-### 4.1 `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드 실측 검증 (S1~S4 + E2E + Final F16 + Victory Audit)
+### 4.1 Turn 9 전 기능 실실행 감사 보완 실측 검증 (`v0.7.0` `[Unreleased]`, 기준 `audit_report_9.md` `a4db2ce`)
+1. **전체 테스트 스위트 (총 `811` 수집 항목, `49` 모듈: `v0.7.0` `800` + Turn 9 회귀 `11`)**
+   - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider -q`: **`811 passed in 507.75s (0:08:27)`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
+2. **25시드 결정론적 거점/도로/다리/여관 스트레스 · 컴파일 · YAML · `--self-check` · `git diff --check`**
+   - 25시드(`4242` 외 24종) 검증: `cold_4242 = 608.8 ms`, `spur_wet = 0`, `cliffs = 0`, `inn_walls = 0`, `sign_unprot = 0`
+   - `PYTHONDONTWRITEBYTECODE=1 python3 -m compileall -q src tests packaging`: 종료 코드 `0`
+   - Ruby `YAML.safe_load_file` (`.github/workflows/windows-release.yml`, `.gitlab-ci.yml`): 2건 모두 `OK`
+   - 격리 `VOXEL_FRONTIER_HOME` `--self-check`: `self-check OK: i18n=536 wavs=29 atlas=25110 bytes frozen=False` (`saves/` 미생성)
+   - `git diff --check`: 종료 코드 `0`
+3. **GitHub Actions CI 실측**: *(푸시 후 CI 런 ID·잡 결과 기록 예정)*
+
+### 4.2 `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드 실측 검증 (`fb722ef`, 태그 `v0.7.0`, CI 런 `52063236755`)
 1. **전체 테스트 스위트 (총 `800` 수집 항목, `48` 모듈: 기존 `595` + S1 `37` + S2 `9` + S3 `10` + S4 `10` + Settlement E2E `114` + Tier 5 강화 `25`)**
    - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider -v`: **`800/800 PASS`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
 2. **바이트코드 컴파일 · `--self-check` · `git diff --check`**
@@ -73,7 +85,7 @@
    - `xvfb-run -a python3 -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --no-save --screenshot <tmp>/smoke.png`: 종료 코드 `0`, `1280×720` RGBA PNG 비어 있지 않음, `STDERR=0B`, `saves/` 미생성
    - 실엔진 Ursina 8.3.0 프로브(`show_inventory` `I` 키 + `show_shop`/`show_portal`/`show_inn` + 한글 `--screenshot` 경로): 전량 종료 코드 `0`
 
-### 4.2 `v0.7.0` 포함 Turn 8 전 기능 실실행 감사 보완 실측 검증 (`15692f2`)
+### 4.3 `v0.7.0` 포함 Turn 8 전 기능 실실행 감사 보완 실측 검증 (`15692f2`)
 1. **전체 테스트 스위트 (총 `595` 수집 항목, `39` 모듈: `v0.6.0` `580` + Turn 7 `6` + Turn 8 `9`)**
    - 로컬 `PYTHONPATH=src pytest -q` + 보정 2건 재실행: **`595/595 PASS`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
 2. **바이트코드 컴파일 · YAML 파싱 · `--self-check` · `IMP-F019` · 저장소 전체 `git diff --check`**
@@ -89,7 +101,7 @@
      - `Self-check frozen Windows executable`: `self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True` (`110` bytes 로그, 종료 코드 `0`, 오류/트레이스백/`saves/` 부재)
      - 아티팩트: `VoxelFrontier-v0.6.0-windows-x64.zip` (`71,673,390` bytes) + `.sha256`, 최상위 단일 폴더 `VoxelFrontier/`, Node.js 20 deprecated 경고 `0`건
 
-### 4.3 `v0.7.0` 포함 Turn 7 Windows 10 집중 감사 보완 실측 검증 (`a63fcf1` / `84ed3c2` — Turn 8 `7/7 Verified`)
+### 4.4 `v0.7.0` 포함 Turn 7 Windows 10 집중 감사 보완 실측 검증 (`a63fcf1` / `84ed3c2` — Turn 8 `7/7 Verified`)
 1. **전체 테스트 스위트 (총 `586` 수집 항목, `38` 모듈: `v0.6.0` `580` + Turn 7 `6`)**
    - 로컬 `PYTHONPATH=src pytest -q`: **`586 passed in 262.81s (0:04:22)`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
 2. **바이트코드 컴파일 · YAML 파싱 · `--self-check` · 저장소 전체 `git diff --check`**
@@ -107,7 +119,7 @@
      - `Self-check frozen Windows executable`: `self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True` (`110` bytes 로그, 종료 코드 `0`, 오류/트레이스백/`saves/` 부재)
      - 아티팩트: `VoxelFrontier-v0.6.0-windows-x64.zip` (`71,668,681` bytes) + `.sha256`, 최상위 단일 폴더 `VoxelFrontier/`, Node.js 20 deprecated 경고 `0`건
 
-### 4.4 `v0.6.0` (그래픽·물리 업그레이드 + Turn 4~6 감사 `PASS`) 실측 이력
+### 4.5 `v0.6.0` (그래픽·물리 업그레이드 + Turn 4~6 감사 `PASS`) 실측 이력
 1. **전체 테스트 스위트 (총 `580` 수집 항목, `37` 모듈)**
    - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider`: **`580 passed in 369.43s (0:06:09)`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
 2. **GitHub Actions CI 실측 (커밋 `9a311c8`, 런 ID `51787438900` / 릴리스 태그 `v0.6.0`, 커밋 `85d30a3`, 런 ID `51795618242`)**
@@ -115,7 +127,7 @@
    - `Offscreen Smoke (Linux)`: `success` (`ci-smoke-screenshot` 업로드)
    - `Build Windows Desktop App (.exe zip)`: `success` (`self-check OK: i18n=430 wavs=29 atlas=24729 bytes frozen=True`)
 
-### 4.5 `v0.5.0` GitHub Actions CI 실측 이력 (태그 `v0.5.0`, 커밋 `76e338d`, 런 ID `51718255962`)
+### 4.6 `v0.5.0` GitHub Actions CI 실측 이력 (태그 `v0.5.0`, 커밋 `76e338d`, 런 ID `51718255962`)
 - `Headless Tests (Linux)`: `success` (`331 passed`)
 - `Offscreen Smoke (Linux)`: `success` (`ci-smoke-screenshot` 업로드)
 - `Build Windows Desktop App (.exe zip)`: `success`

@@ -251,12 +251,18 @@ def test_s2_shop_transactions_atomicity_proximity_and_security() -> None:
     assert sim.inventory.count_item("iron_ingot") == 1
     assert any(e.kind == EventKind.TOAST for e in evs)
 
-    # 상한 미만에서는 클램프 판매 허용, 상한 도달 시에는 아이템 미소비 거부
+    # 상한 초과 판매는 아이템 미소비로 거부하고, 상한 이내 정확 판매만 허용
     sim.player.gold = economy.MAX_GOLD - 5
+    res, _ = sim.shop_sell("iron_ingot", 1)
+    assert not res.ok and res.reason == "toast.gold_limit"
+    assert sim.player.gold == economy.MAX_GOLD - 5
+    assert sim.inventory.count_item("iron_ingot") == 1
+
+    sim.player.gold = economy.MAX_GOLD - 20
     res, evs_cap = sim.shop_sell("iron_ingot", 1)
     assert res.ok
     assert sim.player.gold == economy.MAX_GOLD
-    assert res.data["revenue"] == 5
+    assert res.data["revenue"] == 20
     assert sim.inventory.count_item("iron_ingot") == 0
     assert any(e.kind == EventKind.TOAST for e in evs_cap)
 

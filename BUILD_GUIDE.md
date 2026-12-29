@@ -51,7 +51,7 @@ xvfb-run -a -s "-screen 0 1280x720x24" env PYTHONPATH=src LIBGL_ALWAYS_SOFTWARE=
 
 ### 단위/통합 및 E2E 테스트 실행
 ```bash
-# 전체 테스트 (총 48 모듈, 800 수집 항목: 기존 + M1~M5 + G1~G5 + S1~S4 + Final F16 Tier 5 + tests/e2e/)
+# 전체 테스트 (총 49 모듈, 811 수집 항목: 기존 + M1~M5 + G1~G5 + S1~S4 + Final F16 Tier 5 + Turn 9 회귀 + tests/e2e/)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider
 
 # 빠른 단위/통합 테스트 전용 (E2E 제외)
@@ -91,7 +91,7 @@ python3 -m build --outdir dist
 
 ```bash
 # 현재 저장소는 GitHub(origin)에 연결되어 있으며, GitLab 미러링 시 아래처럼 태그 푸시 가능
-git tag v0.6.0
+git tag v0.7.0
 git push gitlab main --tags
 ```
 
@@ -116,8 +116,8 @@ $env:VF_BUILD_CONSOLE="1"; pyinstaller --noconfirm --clean voxel_frontier.spec
 
 ```bash
 # GitHub Release 발행 (pyproject.toml 버전과 일치하는 태그를 main 반영 후 푸시)
-git tag v0.6.0
-git push origin v0.6.0
+git tag v0.7.0
+git push origin v0.7.0
 ```
 - **참고 (오류 로그·대화상자 폴백)**: 로그는 `<runtime_root>/logs/voxel_frontier.log`(`RotatingFileHandler`, `2 MB × 3` 백업, 심볼릭 링크 거부)에 기록됩니다. 번들 실행(`sys.frozen`, `win32`) 중 대화형 모드에서 치명적 오류 발생 시 `tkinter` 대신 `ctypes.windll.user32.MessageBoxW`로 예외 클래스명과 로그 경로만 안내하고 종료 코드 `1`을 반환하며, `--smoke-frames`/`--self-check` 실행 시에는 대화상자를 억제합니다.
 - **참고 (압축 구조)**: `VoxelFrontier-<version>-windows-x64.zip`은 단일 루트 폴더 `VoxelFrontier/` 아래에 실행 파일과 `_internal/`을 담아 배포합니다.

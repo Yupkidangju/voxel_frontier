@@ -829,6 +829,10 @@ def _teleport_player_to(
 def teleport_to_waypoint(sim: SimulationEngine, struct_id: str) -> tuple[ActionResult, list[GameEvent]]:
     """안전한 착지 지점을 찾아 웨이포인트 석상으로 순간이동한다."""
     events: list[GameEvent] = []
+    if sim.mode not in (GameMode.PLAYING, GameMode.WAYPOINT):
+        return ActionResult(False, "toast.out_of_range"), events
+    if not _is_finite_real(sim.player.hp) or float(sim.player.hp) <= 0.0:
+        return ActionResult(False, "toast.out_of_range"), events
     target = next((st for st in list_waypoints(sim) if st.struct_id == struct_id), None)
     if target is None:
         return ActionResult(False, "toast.out_of_range"), events

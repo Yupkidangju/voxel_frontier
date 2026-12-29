@@ -911,6 +911,9 @@ class HudController:
         col_cache = getattr(self, "_minimap_col_cache", None)
         if isinstance(col_cache, dict):
             col_cache.clear()
+        road_cache = getattr(self, "_minimap_road_cache", None)
+        if isinstance(road_cache, dict):
+            road_cache.clear()
         self._last_sim = None
 
     def flash_hurt(self) -> None:
@@ -1953,7 +1956,7 @@ class HudController:
         used = sum(1 for slot in chest if slot is not None)
         cap = max(CHEST_SIZE, len(chest))
         Text(parent=self.modal_root, text=f"{tr('label.storage')} ({used}/{cap})", position=(-0.62, 0.32), scale=1.10, color=BORDER_GOLD)
-        Button(parent=self.modal_root, text="X", scale=(0.055, 0.05), position=(0.63, 0.32), color=ACCENT_DANGER, text_color=TEXT_PRIMARY, on_click=self.on_resume)
+        Button(parent=self.modal_root, text="X", scale=(0.055, 0.05), position=(0.63, 0.32), color=ACCENT_DANGER, text_color=TEXT_PRIMARY, **_click_kw(getattr(self, "on_resume", None)))
 
         # 좌측: 보관함 18슬롯 (6×3)
         for idx in range(min(CHEST_SIZE, len(chest))):
@@ -2032,7 +2035,7 @@ class HudController:
         self._clear_children(self.modal_root)
         _make_panel(self.modal_root, (0.76, 0.64), (0, 0.02))
         Text(parent=self.modal_root, text=tr("label.waypoint_title"), position=(-0.33, 0.28), scale=1.12, color=BORDER_GOLD)
-        Button(parent=self.modal_root, text="X", scale=(0.055, 0.05), position=(0.32, 0.28), color=ACCENT_DANGER, text_color=TEXT_PRIMARY, on_click=self.on_resume)
+        Button(parent=self.modal_root, text="X", scale=(0.055, 0.05), position=(0.32, 0.28), color=ACCENT_DANGER, text_color=TEXT_PRIMARY, **_click_kw(getattr(self, "on_resume", None)))
 
         waypoints = sim.list_waypoints()
         if not waypoints:
@@ -3132,25 +3135,53 @@ class HudController:
             # 결정론적 도로·다리 오버레이 (플레이어 블록 델타보다 먼저 그려 사용자 건축이 우선 표시되도록 유지)
             plan_base = _safe_getattr(world, "settlement_plan", None)
             road_kind_fn = _safe_getattr(plan_base, "road_cell_kind", None)
-            if callable(road_kind_fn):
+            raw_road_map = _safe_getattr(plan_base, "_road_cells_xz", None)
+            use_fast_map = isinstance(raw_road_map, dict)
+            if use_fast_map or callable(road_kind_fn):
+                road_cache = _safe_getattr(self, "_minimap_road_cache", None)
+                if not isinstance(road_cache, dict):
+                    road_cache = {}
+                    self._minimap_road_cache = road_cache
+                plan_key = id(plan_base)
+                road_get = raw_road_map.get if use_fast_map else None
                 for my in range(32):
                     wz = qcz + (16 - my) * 3
                     for mx in range(32):
                         wx = qcx + (mx - 16) * 3
-                        cell_kind: str | None = None
-                        for oz in (-1, 0, 1):
-                            for ox in (-1, 0, 1):
-                                try:
-                                    rk = road_kind_fn(wx + ox, wz + oz)
-                                except Exception:  # noqa: BLE001
-                                    rk = None
-                                if rk == "bridge":
-                                    cell_kind = "bridge"
-                                    break
-                                if rk == "road" and cell_kind is None:
-                                    cell_kind = "road"
-                            if cell_kind == "bridge":
-                                break
+                        rck = (plan_key, wx, wz)
+                        if rck in road_cache:
+                            cell_kind = road_cache[rck]
+                        else:
+                            cell_kind = None
+                            if road_get is not None:
+                                for oz in (-1, 0, 1):
+                                    rz = wz + oz
+                                    for ox in (-1, 0, 1):
+                                        rk = road_get((wx + ox, rz))
+                                        if rk == "bridge":
+                                            cell_kind = "bridge"
+                                            break
+                                        if rk == "road" and cell_kind is None:
+                                            cell_kind = "road"
+                                    if cell_kind == "bridge":
+                                        break
+                            else:
+                                for oz in (-1, 0, 1):
+                                    for ox in (-1, 0, 1):
+                                        try:
+                                            rk = road_kind_fn(wx + ox, wz + oz)
+                                        except Exception:  # noqa: BLE001
+                                            rk = None
+                                        if rk == "bridge":
+                                            cell_kind = "bridge"
+                                            break
+                                        if rk == "road" and cell_kind is None:
+                                            cell_kind = "road"
+                                    if cell_kind == "bridge":
+                                        break
+                            if len(road_cache) >= 4096:
+                                road_cache.clear()
+                            road_cache[rck] = cell_kind
                         if cell_kind == "bridge":
                             bpx[mx, my] = MINIMAP_BRIDGE_RGBA
                         elif cell_kind == "road":

@@ -60,8 +60,10 @@ def _near_settlement_hearth(rec: object, px: float, py: float, pz: float) -> boo
     fpx, fpy, fpz = float(px), float(py), float(pz)
     cx = getattr(rec, "center_x", None)
     cz = getattr(rec, "center_z", None)
+    by = getattr(rec, "base_y", None)
     if _is_finite_real(cx) and _is_finite_real(cz):
-        if math.hypot(fpx - float(cx), fpz - float(cz)) <= _SETTLEMENT_HEARTH_RADIUS:
+        y_ok = (not _is_finite_real(by)) or abs(fpy - float(by)) <= 4.0
+        if y_ok and math.hypot(fpx - float(cx), fpz - float(cz)) <= _SETTLEMENT_HEARTH_RADIUS:
             return True
     for fac in getattr(rec, "facilities", ()):
         if getattr(fac, "kind", "") == "inn":

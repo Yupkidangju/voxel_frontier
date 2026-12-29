@@ -498,9 +498,13 @@ def handle_day_cycle_events(
         if not _is_finite_vec3(p.pos) or _is_in_safe_zone(sim, p.pos.x, p.pos.z):
             sim.clock.raid_active = False
             sim.clock.raid_spawned_today = False
-            sim._raid_sheltered_in_safe_zone = False
+            if _is_finite_vec3(p.pos) and _is_in_safe_zone(sim, p.pos.x, p.pos.z):
+                sim._raid_sheltered_in_safe_zone = True
+        elif getattr(sim, "_raid_sheltered_in_safe_zone", False) and sim.clock.time_of_day >= 0.87:
+            # 야간 중 안전지대 대피 후 새벽 직전(tod >= 0.87) 이탈 시 유예 습격 스폰 자체 생략
+            sim.clock.raid_active = False
+            sim.clock.raid_spawned_today = False
         else:
-            sim._raid_sheltered_in_safe_zone = False
             wave = compute_raid_composition(sim.clock.day_number)
             use_anchor = (
                 _is_finite_vec3(p.respawn_anchor)
@@ -542,7 +546,7 @@ def handle_day_cycle_events(
                 sim.clock.raid_active = False
                 sim.clock.raid_spawned_today = False
 
-    if sim.clock.raid_active and _is_in_safe_zone(sim, p.pos.x, p.pos.z):
+    if (sim.clock.raid_active or sim.clock.phase == DayPhase.NIGHT) and _is_in_safe_zone(sim, p.pos.x, p.pos.z):
         sim._raid_sheltered_in_safe_zone = True
 
     if dawn_trigger:
@@ -1560,6 +1564,12 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
     blocked = sim._blocked_structure_cells()
     ignore_map = getattr(sim, "_proj_ignore_cells", None)
     has_ignore_map = isinstance(ignore_map, dict)
+    is_loaded = getattr(sim.world, "is_chunk_loaded_at", None)
+    check_loaded = callable(is_loaded)
+    is_water_fn = getattr(sim.world, "is_water_if_loaded", sim.world.is_water)
+    water_y_fn = getattr(sim.world, "get_water_surface_y_if_loaded", sim.world.get_water_surface_y)
+    is_solid_fn = getattr(sim.world, "is_solid_if_loaded", sim.world.is_solid)
+    get_block_fn = getattr(sim.world, "get_block_if_loaded", sim.world.get_block)
     for proj in list(sim.projectiles):
         proj_key = id(proj)
         if (
@@ -1572,6 +1582,12 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
             or abs(float(proj.drag)) > 1e3
             or max(abs(proj.vel.x), abs(proj.vel.y), abs(proj.vel.z)) > 256.0
         ):
+            if has_ignore_map:
+                ignore_map.pop(proj_key, None)
+            if proj in sim.projectiles:
+                sim.projectiles.remove(proj)
+            continue
+        if check_loaded and not is_loaded(proj.pos.x, proj.pos.z):
             if has_ignore_map:
                 ignore_map.pop(proj_key, None)
             if proj in sim.projectiles:
@@ -1604,6 +1620,12 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
             if proj in sim.projectiles:
                 sim.projectiles.remove(proj)
             continue
+        if check_loaded and not is_loaded(proj.pos.x, proj.pos.z):
+            if has_ignore_map:
+                ignore_map.pop(proj_key, None)
+            if proj in sim.projectiles:
+                sim.projectiles.remove(proj)
+            continue
         if _segment_enters_safe_zone(sim, prev_pos.x, prev_pos.z, proj.pos.x, proj.pos.z):
             if has_ignore_map:
                 ignore_map.pop(proj_key, None)
@@ -1623,8 +1645,8 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
 
         prev_cell = (math.floor(prev_pos.x), math.floor(prev_pos.y), math.floor(prev_pos.z))
         cell = (math.floor(proj.pos.x), math.floor(proj.pos.y), math.floor(proj.pos.z))
-        if sim.world.is_water(*cell) and not sim.world.is_water(*prev_cell):
-            wy = sim.world.get_water_surface_y(*cell)
+        if is_water_fn(*cell) and not is_water_fn(*prev_cell):
+            wy = water_y_fn(*cell)
             splash_y = wy if wy is not None else float(cell[1]) + WATER_SURFACE_OFFSET
             spd_now = math.hypot(proj.vel.x, proj.vel.y, proj.vel.z)
             _emit_cue(
@@ -1654,7 +1676,7 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
             if move_dist > 1e-6
             else None
         )
-        solid_hit = (ray_hit is not None) or sim.world.is_solid(*cell) or (cell in check_blocked)
+        solid_hit = (ray_hit is not None) or is_solid_fn(*cell) or (cell in check_blocked)
         hit = (proj.ttl <= 0.0) or solid_hit
         if solid_hit:
             if ray_hit is not None and move_dist > 1e-6:
@@ -1684,7 +1706,7 @@ def update_projectiles(sim: SimulationEngine, dt: float, events: list[GameEvent]
                     BlockId.STONE if ("stone" in st_hit.structure_type or st_hit.structure_type == "furnace") else BlockId.PLANKS
                 )
             else:
-                smat = get_surface_material(sim.world.get_block(*hit_cell))
+                smat = get_surface_material(get_block_fn(*hit_cell))
             _emit_cue(
                 sim,
                 PhysicsCue(

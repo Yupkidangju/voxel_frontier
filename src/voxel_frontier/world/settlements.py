@@ -234,6 +234,7 @@ class SettlementPlan:
         "_road_cells_xz",
         "_road_step_cells",
         "_bridge_protected_cells",
+        "_facility_protected_cells",
         "_portal_settlements",
     )
 
@@ -249,6 +250,7 @@ class SettlementPlan:
         road_cells_xz: dict[tuple[int, int], str],
         road_step_cells: frozenset[tuple[int, int, int]],
         bridge_protected_cells: frozenset[tuple[int, int, int]],
+        facility_protected_cells: frozenset[tuple[int, int, int]] = frozenset(),
     ) -> None:
         self.seed = int(seed)
         self.settlements = settlements
@@ -262,6 +264,7 @@ class SettlementPlan:
         self._road_cells_xz = road_cells_xz
         self._road_step_cells = road_step_cells
         self._bridge_protected_cells = bridge_protected_cells
+        self._facility_protected_cells = facility_protected_cells
         self._portal_settlements = tuple(
             s for s in settlements if s.has_portal and s.portal_pos is not None
         )
@@ -291,6 +294,8 @@ class SettlementPlan:
         if iy < 1 or iy >= WORLD_HEIGHT:
             return False
         if (ix, iy, iz) in self._bridge_protected_cells:
+            return True
+        if (ix, iy, iz) in self._facility_protected_cells:
             return True
         for rec in self.settlements:
             if (
@@ -1987,16 +1992,33 @@ class _OverlayAccumulator:
 
     def dilate_no_foliage(self, radius: int = 2) -> None:
         """모든 편집 열에 대해 _place_tree 최대 수관 반경(2)만큼 수목 생성을 억제한다."""
+        if not self.touched_xz:
+            return
+        r_range = range(-radius, radius + 1)
+        horiz: set[tuple[int, int]] = set()
         for wx, wz in self.touched_xz:
-            for dz in range(-radius, radius + 1):
-                nz = wz + dz
-                for dx in range(-radius, radius + 1):
-                    nx = wx + dx
-                    if _in_sanctuary(nx, nz):
-                        continue
-                    cx, lx = floor_div_mod(nx, CHUNK_SIZE)
-                    cz, lz = floor_div_mod(nz, CHUNK_SIZE)
-                    self.no_foliage.setdefault((cx, cz), set()).add(lz * CHUNK_SIZE + lx)
+            for dx in r_range:
+                horiz.add((wx + dx, wz))
+        dilated: set[tuple[int, int]] = set()
+        for hx, hz in horiz:
+            for dz in r_range:
+                dilated.add((hx, hz + dz))
+        min_x, max_x = SPAWN_SANCTUARY_MIN_X, SPAWN_SANCTUARY_MAX_X
+        min_z, max_z = SPAWN_SANCTUARY_MIN_Z, SPAWN_SANCTUARY_MAX_Z
+        no_fol = self.no_foliage
+        for nx, nz in dilated:
+            if min_x <= nx <= max_x and min_z <= nz <= max_z:
+                continue
+            cx = nx >> 4
+            lx = nx & 15
+            cz = nz >> 4
+            lz = nz & 15
+            ckey = (cx, cz)
+            bucket = no_fol.get(ckey)
+            if bucket is None:
+                bucket = set()
+                no_fol[ckey] = bucket
+            bucket.add((lz << 4) | lx)
 
     def freeze(self) -> dict[tuple[int, int], ChunkOverlay]:
         self.dilate_no_foliage(radius=2)
@@ -2252,9 +2274,9 @@ def _stamp_settlement(
                 acc.set_voxel(2, wx, by + 1, wz, bid)
 
     else:
-        # 길가 여관 (11x11 마당 + 북서 아담한 본채 [-4..0, -4..-1])
+        # 길가 여관 (11x11 마당 + 북서 아담한 본채 [-4..-2, -4..-2], 4방위 3폭 진입로 상시 개방)
         _stamp_open_building(
-            acc, cx, cz, by, -4, 0, -4, -1,
+            acc, cx, cz, by, -4, -2, -4, -2,
             back_west=True, back_east=False, back_north=True, back_south=False,
             roof_z_range=(-4, -3),
             floor_bid=int(BlockId.PLANKS),
@@ -2266,9 +2288,8 @@ def _stamp_settlement(
     clear_tiles: set[tuple[int, int]] = set()
     for d in range(-r, r + 1):
         for off in (-1, 0, 1):
-            if rec.kind in ("city", "village"):
-                clear_tiles.add((cx + off, cz + d))
-                clear_tiles.add((cx + d, cz + off))
+            clear_tiles.add((cx + off, cz + d))
+            clear_tiles.add((cx + d, cz + off))
     if rec.portal_pos is not None:
         clear_tiles.add((rec.portal_pos[0], rec.portal_pos[2]))
     clear_tiles.add((math.floor(rec.inn_respawn_pos[0]), math.floor(rec.inn_respawn_pos[2])))
@@ -2484,6 +2505,88 @@ def _prepare_deck_maps_and_finalize_piers(
                 bridge_deck_xz.add((wx, wz))
                 water_cleared_xz.add((wx, wz))
 
+    # 2.5) 2D 4-인접 1-Lipschitz(|dy| <= 1) 완화: 거점 게이트·스폰 지선 상한을 보존하며 전 차선 수직 절벽 제거
+    if top_deck_xz:
+        max_cap = WORLD_HEIGHT - 6
+        ub_xz: dict[tuple[int, int], int] = {cell: max_cap for cell in top_deck_xz}
+        for wx, wz in top_deck_xz:
+            for nx, nz in ((wx + 1, wz), (wx - 1, wz), (wx, wz + 1), (wx, wz - 1)):
+                for s in sites:
+                    if (
+                        abs(nx - s.center_x) <= s.footprint_radius
+                        and abs(nz - s.center_z) <= s.footprint_radius
+                        and (abs(nx - s.center_x) <= 1 or abs(nz - s.center_z) <= 1)
+                    ):
+                        cap_y = min(max_cap, s.base_y + 1)
+                        if cap_y < ub_xz[(wx, wz)]:
+                            ub_xz[(wx, wz)] = cap_y
+                        break
+        for edge, _ in edges_with_spans:
+            if edge.edge_id == "spur:start_city:spawn" and edge.centerline:
+                ex, _, ez = edge.centerline[-1]
+                if (ex, ez) in top_deck_xz:
+                    cap_y = min(max_cap, top_deck_xz[(ex, ez)])
+                    if cap_y < ub_xz[(ex, ez)]:
+                        ub_xz[(ex, ez)] = cap_y
+
+        ub_buckets: dict[int, list[tuple[int, int]]] = {}
+        min_ub = max_cap
+        for cell_xz, uval in ub_xz.items():
+            if uval < max_cap:
+                ub_buckets.setdefault(uval, []).append(cell_xz)
+                if uval < min_ub:
+                    min_ub = uval
+        cur_u = min_ub
+        while cur_u < max_cap:
+            layer = ub_buckets.pop(cur_u, None)
+            if not layer:
+                cur_u += 1
+                continue
+            nxt_u = cur_u + 1
+            nxt_bucket = ub_buckets.setdefault(nxt_u, [])
+            for cx_i, cz_i in layer:
+                if ub_xz[(cx_i, cz_i)] != cur_u:
+                    continue
+                for nx, nz in ((cx_i + 1, cz_i), (cx_i - 1, cz_i), (cx_i, cz_i + 1), (cx_i, cz_i - 1)):
+                    prev_nu = ub_xz.get((nx, nz))
+                    if prev_nu is not None and prev_nu > nxt_u:
+                        ub_xz[(nx, nz)] = nxt_u
+                        nxt_bucket.append((nx, nz))
+            cur_u += 1
+
+        for cell_xz, y_val in list(top_deck_xz.items()):
+            cap_y = ub_xz[cell_xz]
+            if y_val > cap_y:
+                top_deck_xz[cell_xz] = cap_y
+
+        deck_buckets: dict[int, list[tuple[int, int]]] = {}
+        max_h = 0
+        for cell_xz, y_val in top_deck_xz.items():
+            deck_buckets.setdefault(y_val, []).append(cell_xz)
+            if y_val > max_h:
+                max_h = y_val
+        cur_y = max_h
+        while cur_y > 1:
+            layer = deck_buckets.pop(cur_y, None)
+            if not layer:
+                cur_y -= 1
+                continue
+            nxt_y = cur_y - 1
+            nxt_bucket = deck_buckets.setdefault(nxt_y, [])
+            for cx_i, cz_i in layer:
+                if top_deck_xz[(cx_i, cz_i)] != cur_y:
+                    continue
+                for nx, nz in ((cx_i + 1, cz_i), (cx_i - 1, cz_i), (cx_i, cz_i + 1), (cx_i, cz_i - 1)):
+                    ny = top_deck_xz.get((nx, nz))
+                    if ny is not None and ny < nxt_y:
+                        top_deck_xz[(nx, nz)] = nxt_y
+                        nxt_bucket.append((nx, nz))
+            cur_y -= 1
+
+        for cell_xz in list(centerline_y_xz.keys()):
+            if cell_xz in top_deck_xz:
+                centerline_y_xz[cell_xz] = top_deck_xz[cell_xz]
+
     # 3) 교량 연석(off in {-2, 2}) 확정 고도 및 하부 정리 대상 수집
     curb_deck_xz: dict[tuple[int, int], int] = {}
     for edge, spans in edges_with_spans:
@@ -2498,20 +2601,45 @@ def _prepare_deck_maps_and_finalize_piers(
                     wx, wz = x + px * off, z + pz * off
                     if _in_sanctuary(wx, wz) or _in_any_site(wx, wz) or (wx, wz) in walkable_xz:
                         continue
+                    inner_off = 1 if off > 0 else -1
+                    lane_y = top_deck_xz.get(
+                        (x + px * inner_off, z + pz * inner_off),
+                        top_deck_xz.get((x, z), deck_y),
+                    )
                     prev_c = curb_deck_xz.get((wx, wz))
-                    if prev_c is None or deck_y > prev_c:
-                        curb_deck_xz[(wx, wz)] = deck_y
+                    if prev_c is None or lane_y > prev_c:
+                        curb_deck_xz[(wx, wz)] = lane_y
                     if is_wb and span_len >= 4 and s_idx < m < e_idx:
                         water_cleared_xz.add((wx, wz))
 
-    # 4) 모든 BridgeSpan.pier_columns 상단을 확정 상판(top_deck_xz/curb_deck_xz) - 1 로 동기화
+    # 4) 모든 중심선·교량 셀 및 BridgeSpan.pier_columns 상단을 확정 상판(top_deck_xz/curb_deck_xz)에 동기화
     finalized: list[tuple[RoadEdge, list[tuple[int, int, bool]]]] = []
     for edge, spans in edges_with_spans:
+        new_cl = tuple(
+            (cx_c, top_deck_xz.get((cx_c, cz_c), cy_c), cz_c)
+            for cx_c, cy_c, cz_c in edge.centerline
+        )
         if not edge.bridges:
-            finalized.append((edge, spans))
+            if new_cl == edge.centerline:
+                finalized.append((edge, spans))
+            else:
+                finalized.append(
+                    (
+                        RoadEdge(
+                            edge_id=edge.edge_id,
+                            from_id=edge.from_id,
+                            to_id=edge.to_id,
+                            centerline=new_cl,
+                            bridges=edge.bridges,
+                        ),
+                        spans,
+                    )
+                )
             continue
         new_bridges: list[BridgeSpan] = []
-        for bspan, (_, _, is_wb) in zip(edge.bridges, spans):
+        for bspan, (s_idx, e_idx, is_wb) in zip(edge.bridges, spans):
+            new_cells = tuple(new_cl[m] for m in range(s_idx, e_idx + 1))
+            new_min_y = min((c[1] for c in new_cells), default=bspan.min_deck_y)
             new_piers: list[tuple[int, int, int, int]] = []
             seen_pier_xz: set[tuple[int, int]] = set()
             for p_x, _bot_y, _top_y, p_z in bspan.pier_columns:
@@ -2541,8 +2669,8 @@ def _prepare_deck_maps_and_finalize_piers(
             new_bridges.append(
                 BridgeSpan(
                     edge_id=bspan.edge_id,
-                    cells=bspan.cells,
-                    min_deck_y=bspan.min_deck_y,
+                    cells=new_cells,
+                    min_deck_y=new_min_y,
                     pier_columns=tuple(new_piers),
                 )
             )
@@ -2552,7 +2680,7 @@ def _prepare_deck_maps_and_finalize_piers(
                     edge_id=edge.edge_id,
                     from_id=edge.from_id,
                     to_id=edge.to_id,
-                    centerline=edge.centerline,
+                    centerline=new_cl,
                     bridges=tuple(new_bridges),
                 ),
                 spans,
@@ -2843,63 +2971,133 @@ def _compute_settlement_plan(seed: int, generator: WorldGenerator) -> Settlement
         )
         main_edges_with_spans.append((edge, spans))
 
-    # 5) 시작 도시 -> 스폰 보호 구역 가장자리 진입 도로 지선 (dist <= 12m, 성벽 직진 진출 + 건조 종점 우선)
+    # 5) 시작 도시 -> 스폰 보호 구역 가장자리 진입 도로 지선 (dist <= 12m, 건조 강둑 완전 접지 보장)
     sgx, sgz, sox, soz = _settlement_gate_facing(start_city, 0.0, 0.0)
     if sgz <= -10:
-        base_tx = int(clamp(sgx, -5, 5))
-        base_tz = SPAWN_SANCTUARY_MIN_Z - 3  # -8 (보호 구역 및 (2,17,-4) 나무 3블록 이상 이격)
+        base_tx = int(clamp(sgx, -6, 6))
+        base_tz = SPAWN_SANCTUARY_MIN_Z - 1  # -6 (스폰 보호 구역 z=-5 직전 건조 강둑 우선)
+        step_dx, step_dz = 0, 1
+        dx_order = sorted(range(-10, 11), key=lambda x: (abs(x - base_tx), abs(x)))
         cand_targets = [
-            (base_tx + dx, base_tz + dz)
-            for dz in (0, -1, 1)
-            for dx in (0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5)
-            if (base_tz + dz) <= SPAWN_SANCTUARY_MIN_Z - 2
-            and not _in_site_box(base_tx + dx, base_tz + dz, start_city, 1)
-            and math.hypot(base_tx + dx, base_tz + dz) <= 11.5
+            (cx_t, cz_t)
+            for cz_t in (
+                SPAWN_SANCTUARY_MIN_Z - 1,
+                SPAWN_SANCTUARY_MIN_Z - 2,
+                SPAWN_SANCTUARY_MIN_Z - 3,
+            )
+            for cx_t in dx_order
+            if not _in_sanctuary(cx_t, cz_t)
+            and not _in_site_box(cx_t, cz_t, start_city, 1)
+            and math.hypot(cx_t, cz_t) <= 11.8
         ]
     elif sgz >= 12:
-        base_tx = int(clamp(sgx, -3, 3))
-        base_tz = SPAWN_SANCTUARY_MAX_Z + 3  # 20
+        base_tx = int(clamp(sgx, -4, 4))
+        base_tz = SPAWN_SANCTUARY_MAX_Z + 1  # 18
+        step_dx, step_dz = 0, -1
+        dx_order = sorted(range(-6, 7), key=lambda x: (abs(x - base_tx), abs(x)))
         cand_targets = [
-            (base_tx + dx, base_tz + dz)
-            for dz in (0, 1, -1)
-            for dx in (0, -1, 1, -2, 2, -3, 3)
-            if (base_tz + dz) >= SPAWN_SANCTUARY_MAX_Z + 2
-            and not _in_site_box(base_tx + dx, base_tz + dz, start_city, 1)
+            (cx_t, cz_t)
+            for cz_t in (
+                SPAWN_SANCTUARY_MAX_Z + 1,
+                SPAWN_SANCTUARY_MAX_Z + 2,
+                SPAWN_SANCTUARY_MAX_Z + 3,
+            )
+            for cx_t in dx_order
+            if not _in_sanctuary(cx_t, cz_t)
+            and not _in_site_box(cx_t, cz_t, start_city, 1)
         ]
     elif sox >= 0:
-        base_tx = SPAWN_SANCTUARY_MIN_X - 3  # -15
-        base_tz = int(clamp(sgz, -2, 2))
+        base_tx = SPAWN_SANCTUARY_MIN_X - 1  # -13
+        base_tz = int(clamp(sgz, -4, 4))
+        step_dx, step_dz = 1, 0
+        dz_order = sorted(range(-5, 6), key=lambda z: (abs(z - base_tz), abs(z)))
         cand_targets = [
-            (base_tx + dx, base_tz + dz)
-            for dx in (0, -1, 1)
-            for dz in (0, -1, 1, -2, 2)
-            if (base_tx + dx) <= SPAWN_SANCTUARY_MIN_X - 2
-            and not _in_site_box(base_tx + dx, base_tz + dz, start_city, 1)
+            (cx_t, cz_t)
+            for cx_t in (
+                SPAWN_SANCTUARY_MIN_X - 1,
+                SPAWN_SANCTUARY_MIN_X - 2,
+                SPAWN_SANCTUARY_MIN_X - 3,
+            )
+            for cz_t in dz_order
+            if not _in_sanctuary(cx_t, cz_t)
+            and not _in_site_box(cx_t, cz_t, start_city, 1)
         ]
     else:
-        base_tx = SPAWN_SANCTUARY_MAX_X + 3  # 21
-        base_tz = int(clamp(sgz, -2, 2))
+        base_tx = SPAWN_SANCTUARY_MAX_X + 1  # 19
+        base_tz = int(clamp(sgz, -4, 4))
+        step_dx, step_dz = -1, 0
+        dz_order = sorted(range(-5, 6), key=lambda z: (abs(z - base_tz), abs(z)))
         cand_targets = [
-            (base_tx + dx, base_tz + dz)
-            for dx in (0, 1, -1)
-            for dz in (0, -1, 1, -2, 2)
-            if (base_tx + dx) >= SPAWN_SANCTUARY_MAX_X + 2
-            and not _in_site_box(base_tx + dx, base_tz + dz, start_city, 1)
+            (cx_t, cz_t)
+            for cx_t in (
+                SPAWN_SANCTUARY_MAX_X + 1,
+                SPAWN_SANCTUARY_MAX_X + 2,
+                SPAWN_SANCTUARY_MAX_X + 3,
+            )
+            for cz_t in dz_order
+            if not _in_sanctuary(cx_t, cz_t)
+            and not _in_site_box(cx_t, cz_t, start_city, 1)
         ]
 
+    def _eval_spawn_landing(cx_t: int, cz_t: int, sdx: int, sdz: int) -> tuple[bool, bool, int]:
+        """종점 (cx_t, cz_t)에서 스폰 보호 구역 경계까지 물·절벽 없이 보행 가능한지 평가한다."""
+        _, h0, riv0 = sample(cx_t, cz_t)
+        if h0 < SEA_LEVEL:
+            return False, False, h0
+        clean = not riv0
+        prev_h = h0
+        next_h = h0
+        px_i, pz_i = cx_t, cz_t
+        for step_k in range(1, 6):
+            px_i += sdx
+            pz_i += sdz
+            _, hk, rivk = sample(px_i, pz_i)
+            if hk < SEA_LEVEL or abs(hk - prev_h) > 1:
+                return False, False, hk
+            if step_k == 1:
+                next_h = hk
+            if rivk:
+                clean = False
+            prev_h = hk
+            if _in_sanctuary(px_i, pz_i):
+                break
+        # 종점 목표 고도(>= SEA_LEVEL+1)와 스폰 측 인접 지면 단차 <= 1 확인
+        goal_y = max(SEA_LEVEL + 1, min(WORLD_HEIGHT - 8, next_h))
+        if abs(goal_y - next_h) > 1:
+            return False, False, next_h
+        return clean, True, next_h
+
     tx, tz = base_tx, base_tz
+    landing_bank_h: int | None = None
     picked_dry = False
-    for cx_t, cz_t in cand_targets:
-        _, h_t, is_riv_t = sample(cx_t, cz_t)
-        if h_t >= SEA_LEVEL and not is_riv_t:
-            tx, tz = cx_t, cz_t
-            picked_dry = True
+    for require_clean in (True, False):
+        for cx_t, cz_t in cand_targets:
+            is_clean, is_walkable, bank_h = _eval_spawn_landing(cx_t, cz_t, step_dx, step_dz)
+            if is_walkable and (is_clean or not require_clean):
+                tx, tz = cx_t, cz_t
+                landing_bank_h = bank_h
+                picked_dry = True
+                break
+        if picked_dry:
             break
+    if not picked_dry:
+        # 2차 폴백: 보호 구역 북측 직전(z=-6) 전체 범위 확장 탐색
+        for cx_t in sorted(range(SPAWN_SANCTUARY_MIN_X, SPAWN_SANCTUARY_MAX_X + 1), key=lambda x: abs(x - sgx)):
+            cz_t = SPAWN_SANCTUARY_MIN_Z - 1
+            if _in_site_box(cx_t, cz_t, start_city, 1) or math.hypot(cx_t, cz_t) > 12.0:
+                continue
+            _, is_walkable, bank_h = _eval_spawn_landing(cx_t, cz_t, 0, 1)
+            if is_walkable:
+                tx, tz = cx_t, cz_t
+                landing_bank_h = bank_h
+                picked_dry = True
+                break
     if not picked_dry:
         for cx_t, cz_t in cand_targets:
             _, h_t, _ = sample(cx_t, cz_t)
             if h_t >= SEA_LEVEL:
                 tx, tz = cx_t, cz_t
+                landing_bank_h = h_t
                 picked_dry = True
                 break
 
@@ -2919,12 +3117,15 @@ def _compute_settlement_plan(seed: int, generator: WorldGenerator) -> Settlement
 
     spur_pts = _upsample_4conn(spur_wps)
     _, target_nat_h, _ = sample(tx, tz)
+    goal_end_h = target_nat_h
+    if landing_bank_h is not None and landing_bank_h >= SEA_LEVEL:
+        goal_end_h = int(clamp(target_nat_h, max(SEA_LEVEL + 1, landing_bank_h - 1), landing_bank_h + 1))
     max_spur_step = max(1, len(spur_pts) - 1)
     spur_end_y = max(
         SEA_LEVEL + 1,
         min(
             WORLD_HEIGHT - 8,
-            max(start_city.base_y - max_spur_step, min(start_city.base_y + max_spur_step, target_nat_h)),
+            max(start_city.base_y - max_spur_step, min(start_city.base_y + max_spur_step, goal_end_h)),
         ),
     )
     start_spur, start_spur_spans = _grade_and_bridge(
@@ -2935,7 +3136,7 @@ def _compute_settlement_plan(seed: int, generator: WorldGenerator) -> Settlement
         start_city.base_y,
         spur_end_y,
         sample,
-        allow_wet_end=not picked_dry,
+        allow_wet_end=False,
     )
 
     # 주 도로 + 시작 지선을 먼저 고도 정렬하여 여관 배치 시 최종 주 도로 고도 반영
@@ -3095,6 +3296,11 @@ def _compute_settlement_plan(seed: int, generator: WorldGenerator) -> Settlement
         for dy in range(1, 5):
             acc.set_voxel(3, sign_x, sign_y + dy, sign_z, int(BlockId.AIR))
 
+    facility_protected_cells: set[tuple[int, int, int]] = set()
+    if not _in_sanctuary(sign_x, sign_z):
+        for py_sign in range(max(1, sign_y), min(WORLD_HEIGHT, sign_y + 3)):
+            facility_protected_cells.add((sign_x, py_sign, sign_z))
+
     affected_chunks = acc.freeze()
 
     all_bridges: list[BridgeSpan] = []
@@ -3113,6 +3319,7 @@ def _compute_settlement_plan(seed: int, generator: WorldGenerator) -> Settlement
         road_cells_xz=road_cells_xz,
         road_step_cells=frozenset(road_step_cells),
         bridge_protected_cells=frozenset(bridge_protected_cells),
+        facility_protected_cells=frozenset(facility_protected_cells),
     )
 
 
