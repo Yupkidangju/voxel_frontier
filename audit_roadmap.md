@@ -150,11 +150,18 @@
 - [x] **`IMP-F023` `Verified` & `v0.7.1` 6중 교차 일치**: `pyproject.toml == __version__ == "0.7.1"`, `tag v0.7.1 == 9854cf1`, 10종 루트 문서·`BUILD_GUIDE.md` 태그(`0.7.0` `0`건)·`spec.md` §8 수치(`45` `.py`/`31,856` LOC, `49` 모듈/`811` 테스트) 100% 일치, 강화된 `test_turn9_dbg_f034` (`road_kind_calls == 0`) 포함 `33/33` 로컬 회귀·콘텐츠·AST 보안 PASS.
 - [x] **CI/CD & 릴리스 ZIP 포렌식 무결성 최종 승인**: GitHub Actions `52443606883`(`v0.7.1`, 4/4 `success`) & `52443603300`(`main`, 3/3 `success`) 전량 `811 passed, 0 warnings` · `Offscreen Smoke` PASS · `VoxelFrontier.exe --self-check OK`; 발행된 `VoxelFrontier-v0.7.1-windows-x64.zip` (`71,830,831 B`) `sha256sum -c OK` (`2cbcdf370eafc6ba412c955f07d83f9f56ff7a8cfe50770171090bd45b8d836d`), 단일 루트 `VoxelFrontier/` `500` 엔트리, 금지 항목 `0`건, `PYZ.pyz` `44/44` 모듈 + 바이트코드 `__version__ == '0.7.1'` 확인. 신규 결함 **`0`건**.
 
+### `v0.8.0` 컨텐츠 5배 확장 & 풀리깅 `.glb` 호환 준비 (`docs/design/v0.8.0_expansion_spec.md`, `ADR-015`~`ADR-018`)
+- [x] **마스터 설계 확정 (`docs/design/v0.8.0_expansion_spec.md`, `ADR-015`~`ADR-018`)**: 채집·내부 시스템 소요 계산, 5배 컨텐츠 매트릭스(`380` 아이템 / `285` 레시피 / `15` 스킬 / `40` 몬스터: 중간보스 `8` + 레어보스 `5` 혼합 부하 편대), 3단계 몬스터 리쉬·원점복귀·원거리 디스폰, **Opt-in 전용** 100만+ 폴리곤 `.glb` 변환 CLI(`tools/import_glb.py`, 기본 미적용·`registry.json` 초기 비움) 및 `128×128` 텍스처 통일 명세 완료.
+- [ ] **Phase 1 — 내부 시스템 · 채집 기반 · 몬스터 리쉬 AI**: `data/catalog/` 분할(100% 재수출), `BlockId` `21→40` & `ATLAS_VERSION=4`(`8×8`), 작물 `6`종·낚시 `12`종, 장비 `7`슬롯+세트효과, 공용 `StatusEffect` `9`종, 스킬 `4`슬롯(`R/V/C/X`) 로드아웃, `54`칸 가방/`36`칸 상자, `schema_version=4`(`v1~v3` 마이그레이션), 전 몬스터 3단계 리쉬/원점복귀/원거리 디스폰 + `elite_camps` + `MAX_ACTIVE_MOBS=36`.
+- [ ] **Phase 2 — 5배 컨텐츠 & 중간보스(`8`)·레어보스(`5`) 부하 편대**: `380` 아이템, `285` 레시피(`8`제작대), `15` 스킬, `40` 몬스터(일반 `24` + 중간보스 `8` + 레어보스 `5` + 메인 `3`, 혼합 부하 편대·전용 패턴·보상), `ko.json` 전수 번역(`~1,800+`키), `380`아이템 Bellman-Ford 제로-차익거래 자동 검증.
+- [ ] **Phase 3 — 100만+ `.glb` 준비 인프라 & `128×128` 시각 통일 (기본 `.glb` 미적용)**: `tools/import_glb.py`(순수 Python+Pillow 스트리밍 클러스터링 리깅·클립 보존 + `128×128` 베이크 + `--verify` + Blender 선택 가속), `data/models/registry.json`(초기 `{}`), `render/model_loader.py`(Opt-in `Actor` 로더 + 무해 폴백), 절차적 모델 `128×128` 텍스처 통일, `voxel_frontier.spec` 연동, 합성 `.glb` E2E 검증.
+- [ ] **Phase 4 — UI/HUD 개편 · 성능 튜닝 · 종합 D3D 감사 (`v0.8.0`)**: 7슬롯 장비창·54칸 탭/정렬 가방·카테고리/검색 제작&상점·4스킬 로드아웃·중간/레어보스 보스바/미니맵 핍, Win10 프로파일링, 문서 전수 동기화, 전체 CI & D3D 3-Pass 종합 감사 `PASS`.
+
 ### Phase 5 후보 (추후 진행 예정)
 - [ ] 실기기 Windows에서 릴리스 ZIP(`VoxelFrontier.exe`) 실행·한글 폰트(`malgun.ttf`)·OpenAL 오디오·마우스 피킹 검증
 - [ ] `windows-latest` 러너의 GDI Generic OpenGL 1.1 제약 하에서 `.exe` 스모크 단계 실측 검증
 - [ ] 필요 시 `packaging/icon.ico`, 오픈 라이선스 한글 `.ttf` 내장, Inno Setup 설치파일 또는 GitLab 미러링(`release.assets.links`) 확장
-- [ ] `WorldSnapshot` v4 후보: 비보스 일반 습격자 개체 영속화 및 `O_NOFOLLOW`/하드링크 검사
+- [ ] `O_NOFOLLOW`/하드링크 검사 및 사용자 제공 `.glb` 실에셋 선택 적용
 
 ## 2. 핵심 리스크 및 완화
 | 리스크 | 심각도 | 완화 전략 |
@@ -165,5 +172,7 @@
 | 비보스 습격자 `WorldSnapshot` v3 미저장 | 하 | 습격 플래그(`raid_spawned_today`, `raid_active`, `raid_damage_taken`, `dusk_warned_today`) 및 활성 보스/드랍/탑승 탈것은 v3에 보존 |
 | 무한 청크 생성/메싱 프레임 드랍 | 중 | 노출면 컬링 + LUT/지연 바이옴 캐시 + 인접 청크 `dirty` 전파 + 프레임당 리빌드 `2`청크 제한 + 미니맵 캐싱 |
 | 절차적 거점·도로 생성 지연 | 중 | `SettlementPlan` 시드별 LRU-32 캐시 + 6블록 거친 A* 탐색 + 4-레이어 `ChunkOverlay` 지연 적용(`sample_column()` 무손상) |
-| 상점 경제 차익거래 · 안전지대 우회 | 하 | 정확 유리수(`Fraction`) 제로-차익거래 검증 + 원자적 스냅샷 롤백 + 14개 경로 안전지대 봉쇄 + 2D 선분-원 투사체 차단 |
-| 세이브 손상 및 경로 트래버설 | 하 | `SLOT_ID_RE` `\A...\Z` + 심볼릭 링크 거부 + `meta.slot_id` 일치 + `persistence.py` 상한 검증 + 정규 ASCII 델타 검증 + AST 보안 테스트 |
+| 상점 경제 차익거래 · 안전지대 우회 (`v0.8.0` 380아이템 확장 포함) | 하 | 정확 유리수(`Fraction`) 제로-차익거래 전수 자동 검증 + 원자적 스냅샷 롤백 + 14개 경로 안전지대 봉쇄 + 2D 선분-원 투사체 차단 |
+| 세이브 손상 및 경로 트래버설 (`schema_version=4` 마이그레이션 포함) | 하 | `SLOT_ID_RE` `\A...\Z` + 심볼릭 링크 거부 + `meta.slot_id` 일치 + `persistence.py` 상한 검증 + `v1~v3 → v4` 무손실 마이그레이션 + AST 보안 테스트 |
+| 40종 몬스터·중간/레어보스 부하 편대 누적에 의한 성능 저하 | 중 | 전 몬스터 3단계 리쉬·원점복귀·원거리 디스폰(`64/96/120/128m`) + 경량 `elite_camps` 재방문 복원 + `MAX_ACTIVE_MOBS = 36` 하드 캡 |
+| 100만+ 폴리곤 `.glb` 변환 부하·런타임 용량/보안 오염 | 중 | `tools/import_glb.py`를 `src/` 외부 개발 도구로 격리(`numpy` 런타임 배제), `1,000~2,500` tris + `128×128` PNG 사전 베이크, `registry.json` 초기 비움(Opt-in) 및 절차적 모델 무해 폴백 강제 |
