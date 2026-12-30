@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-> **`v0.8.0` 컨텐츠 5배 확장 · 3단계 몬스터 리쉬 AI · Opt-in `.glb` 인프라 & `128×128` 텍스처 통일 · UI/HUD 전면 개편 + Turn 12 감사 보완 (Phases 1~4 구현 및 Turn 12 `2 Critical + 17 Major + 11 Minor` 전량 수정, `ADR-015`~`ADR-018`; Turn 13 재감사 `PASS` 승인 전 버전 `0.7.1` 유지)**
+## [0.8.0] - 2026-12-30
 
-### Turn 12 전수 실실행 종합 감사 보완 (`docs/audit/audit_report_12.md`, `eb219cd` — `2 Critical + 17 Major + 11 Minor + XPF-F008` 전량 수정)
+> **`v0.8.0` 컨텐츠 5배 확장 · 3단계 몬스터 리쉬 AI · Opt-in `.glb` 인프라 & `128×128` 텍스처 통일 · UI/HUD 전면 개편 (`ADR-015`~`ADR-018`)** — Phases 1~4 구현(`977ca97`), Turn 12 전수 실실행 종합 감사 보완(`7bad685`, `2 Critical + 17 Major + 11 Minor + XPF-F008` 전량 수정), 그리고 **Turn 13 독립 재감사 `PASS`(`docs/audit/audit_report_13.md`, `a588469` — Turn 12 `31/31` + 보너스 `5`건 전량 `Verified`, 회귀 및 잔여 결함 `0`건, CI `52595384383`/`52597132871` `858 passed, 0 warnings`, Windows `.exe --self-check OK: i18n=1280 wavs=29 atlas=75499 bytes models=0 frozen=True`, `PYZ.pyz` `57/57` 모듈)**를 확정해 발행하는 메이저 릴리스입니다.
+
+### Turn 12~13 전수 실실행 종합 감사 보완 및 최종 승인 (`docs/audit/audit_report_12.md` → `audit_report_13.md` `PASS`)
 - **`DBG-F036` (`Critical`, `harvest_yield_bonus` 배치 블록 무한 복제 & 34개 차익거래 차단)**: `game/simulation.py:_mine_block()`에서 채굴 직전 `world.deltas` 배치 셀 여부를 확인해 플레이어 배치 블록의 `harvest_yield_bonus`를 0으로 차단하고, `game/economy.py:HARVEST_YIELD_ELIGIBLE_BLOCKS`(천연 비설치 광석·약초·덤불/꽃 `22`종) 화이트리스트와 `hyb=0.0`/`1.0` 양 구간 `Fraction` Bellman-Ford `verify_zero_arbitrage()`(차익 `0`건, 중앙 마진 `1.2797`)를 강제했습니다.
 - **`DBG-F037` (`Critical`, `large_chest` 저장/재로드 데이터 손실 수정)**: `game/persistence.py:restore_snapshot()`의 `valid_chest_ids`에 `_CHEST_STRUCTURE_TYPES = frozenset({"chest", "large_chest"})`를 적용해 `large_chest` 36칸 전체가 `SaveStore` 디스크 왕복 후에도 100% 보존되도록 수정했습니다.
 - **`IMP-F024`~`F026` (`Major`, 도달성 380/380 · 특수 화살/폭탄 9종 · 원거리 투사체 시너지)**:

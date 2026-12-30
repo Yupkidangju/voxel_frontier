@@ -1,8 +1,8 @@
 # 복셀 프론티어 (Voxel Frontier) — 교훈 및 엔지니어링 회고 (`LESSONS_LEARNED.md`)
 
-> 문서 버전: `0.7.1` + `v0.8.0` `[Unreleased]` (Phases 1~4 구현 및 Turn 12 감사 보완 완료) | 기준 문서: `spec.md`, `DESIGN_DECISIONS.md`, `CHANGELOG.md`
+> 문서 버전: `0.8.0` (Phases 1~4 구현 및 Turn 12~13 재감사 `PASS` 승인 완료) | 기준 문서: `spec.md`, `DESIGN_DECISIONS.md`, `CHANGELOG.md`
 
-본 문서는 Phase 1~4 개발, Turn 1~12 독립 감사(`docs/audit/audit_report_1.md`~`audit_report_12.md`), Windows PyInstaller 패키징(`c799600`), `v0.5.0` 유기적 연결성·완성도 업그레이드(M1~M5 + E2E + Final F22), `v0.6.0` 그래픽·물리 표현 업그레이드(G1~G5 + E2E `gfx-phys-v1` + Final `F18`), `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드(S1~S4 + E2E + Final `F16`), `v0.7.1` Turn 9~11 감사 보완(`PASS` 최종 승인), 그리고 `v0.8.0` `[Unreleased]` Phases 1~4 및 Turn 12 감사 보완 과정에서 실제로 발견·해결한 핵심 엔지니어링 교훈을 정리합니다.
+본 문서는 Phase 1~4 개발, Turn 1~13 독립 감사(`docs/audit/audit_report_1.md`~`audit_report_13.md`), Windows PyInstaller 패키징(`c799600`), `v0.5.0` 유기적 연결성·완성도 업그레이드(M1~M5 + E2E + Final F22), `v0.6.0` 그래픽·물리 표현 업그레이드(G1~G5 + E2E `gfx-phys-v1` + Final `F18`), `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드(S1~S4 + E2E + Final `F16`), `v0.7.1` Turn 9~11 감사 보완(`PASS` 최종 승인), 그리고 `v0.8.0` Phases 1~4 및 Turn 12~13 감사 보완(`PASS` 최종 승인) 과정에서 실제로 발견·해결한 핵심 엔지니어링 교훈을 정리합니다.
 
 ---
 
@@ -111,7 +111,7 @@
 - **릴리스 아티팩트 6중 포렌식 교차 검증**:
   - `pyproject.toml` · `__version__` · Git 태그 · 10종 루트 문서 · GitHub Actions CI(`--self-check OK`) · 발행된 ZIP의 `sha256sum -c` 및 `PYZ.pyz` 바이트코드 버전/모듈 TOC(`44/44`)까지 확인해야 배포 패키지 무결성이 완전히 닫힙니다.
 
-## 12. `v0.8.0` (`[Unreleased]`) 5배 확장 · 3단계 리쉬 · Opt-in `.glb` · HUD 개편 교훈
+## 12. `v0.8.0` 5배 확장 · 3단계 리쉬 · Opt-in `.glb` · HUD 개편 교훈
 - **패키지 분할 시 `i18n` 상대 경로 & 100% 재수출 패리티**:
   - `data/catalog.py`를 `data/catalog/` 12모듈 패키지로 분할할 때 `Path(__file__).parent / "i18n"`은 한 단계 깊어지므로 `parent.parent / "i18n"`으로 교정해야 하며, `_DEFAULT_SURFACE_MATERIAL`/`_DEFAULT_MOB_PHYSICS`/`_LANG_RE` 같은 내부 심볼까지 `__init__.py`에서 재수출해야 기존 테스트 회귀를 0건으로 유지할 수 있습니다.
 - **380아이템 규모의 `n=3,4,5` 한국어 약어 충돌 & 2계층 자동 경제 검증**:
@@ -123,7 +123,7 @@
 - **Phase 4 HUD 정상 프레임 `0`회 `.text` 쓰기 & `K` 스킬 모달 격리**:
   - 7슬롯 장비·54칸 배낭·8제작대·4스킬바·9상태이상·중간/레어보스 보스바·미니맵 정예 핍을 추가하면서도 모든 상시 `play_root` 위젯에 dirty-check를 일관 적용해 정상 프레임 `.text` 쓰기를 `0`회로 유지하고, 전 모달 버튼에 `**_click_kw(...)`를 강제해 Ursina 8.3 호환성을 보존했습니다.
 
-## 13. Turn 12 종합 실실행 감사 보완 교훈 (`docs/audit/audit_report_12.md`)
+## 13. Turn 12~13 종합 실실행 감사 보완 및 최종 승인 교훈 (`docs/audit/audit_report_12.md` → `audit_report_13.md` `PASS`)
 - **`harvest_yield_bonus` 보존 불변식 & `large_chest` 상자 유형 단일 원천 (`DBG-F036`, `DBG-F037`)**:
   - `harvest_yield_bonus = 0` 기준 경제 검증만으로는 초반 `bronze_pickaxe`(+5%)부터 성립하는 배치→채굴 무한 블록 복제(`34`개 골드 차익거래 루프)를 발견할 수 없습니다. `_mine_block()`에서 `world.deltas` 배치 셀을 사전 검사해 보너스를 차단하고 `HARVEST_YIELD_ELIGIBLE_BLOCKS`(천연 비설치 22종) 화이트리스트와 `hyb=1.0` Bellman-Ford 검증을 상시 강제해야 합니다.
   - 또한 `simulation.py`와 `persistence.py`가 상자 구조물 유형을 따로 열거하면 신규 `large_chest`의 36칸 내용물이 재로드 시 조용히 삭제되므로 공용 상수 `_CHEST_STRUCTURE_TYPES = frozenset({"chest", "large_chest"})`와 디스크 왕복 테스트로 묶어야 합니다.

@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 구현 요약 (`IMPLEMENTATION_SUMMARY.md`)
 
-> 문서 버전: `0.7.1` + `v0.8.0` `[Unreleased]` (Phases 1~4 구현 및 Turn 12 감사 보완 완료, `ADR-015`~`ADR-018`) | 최신 동기화: `2026-12-29` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/design/v0.8.0_expansion_spec.md`, `docs/audit/audit_report_1.md`~`audit_report_12.md`, `SECURITY.md`
+> 문서 버전: `0.8.0` (Phases 1~4 구현 및 Turn 12~13 재감사 `PASS` 승인 완료, `ADR-015`~`ADR-018`) | 최신 동기화: `2026-12-30` | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `docs/design/v0.8.0_expansion_spec.md`, `docs/audit/audit_report_1.md`~`audit_report_13.md`, `SECURITY.md`
 
 ## 1. 전체 런타임 흐름
 1. `python3 -m voxel_frontier` (또는 설치형 `voxel-frontier`, Windows 번들 `VoxelFrontier/VoxelFrontier.exe` → `packaging/pyinstaller_entry.py`) → `voxel_frontier.app.main()` 실행
@@ -60,33 +60,35 @@
 | **S4** HUD·미니맵·모달·앱 배선·i18n·문서 | `v0.7.0` | `render/{ui_theme,hud}.py`, `app.py`, `ko.json`(`536`키), `test_s4_hud_modals_app_smoke.py`(`10`) | **`775/775 PASS`** |
 | **Final (`F16`)** Phase 1~2 Tier 5 화이트박스 강화 | `v0.7.0` (`fb722ef`) | 21건 화이트박스 결함 전량 수정 + `test_settlement_tier5_hardening.py`(`25`) | **`800/800 PASS`** |
 | **Turn 9~11 감사 보완 & `v0.7.1` 최종 승인** | `9aacac2` / `9854cf1` / `6cbc631` (`v0.7.1`) | `audit_report_9..11.md` **`PASS` (최종 승인)**: Turn 9 `12/12` + `IMP-F023` `Verified`, CI `52443606883` 4/4 `success`, ZIP 포렌식 승인 + `test_turn9_audit_regressions.py`(`11`) | **`811/811 PASS`** |
-| **`v0.8.0` Phase 1** 내부 기반·채집·리쉬 AI | `[Unreleased]` | `data/catalog/` 12모듈, `BlockId` 40 / `ATLAS_VERSION=4` (`8×8` `512×512`), 6작물·12낚시, 7슬롯 장비·54배낭·36상자·스키마 `v4`, `game/status.py` 9상태이상, 4스킬, 3단계 리쉬/`elite_camps`/`MAX_ACTIVE_MOBS=36` + `test_v080_phase1.py`(`11`) | **`822/822 PASS`** |
-| **`v0.8.0` Phase 2** 5배 컨텐츠·15스킬·40몬스터/16보스 | `[Unreleased]` | `ITEMS=380`, `RECIPES=285`(`8`제작대 DAG), `STRUCTURES=40`, `SKILLS=15`, `ENEMIES=40`/`MOB_PHYSICS=40`(중간 8·레어 5·메인 3), `SET_BONUSES=10`, `SELL_PRICES=374` Bellman-Ford `1.2800`, 40구조물/40몬스터 3D 렌더 + `test_v080_phase2.py`(`8`) | **`830/830 PASS`** |
-| **`v0.8.0` Phase 3** Opt-in `.glb` 인프라·`128×128` 통일 | `[Unreleased]` | `tools/import_glb.py`(`1,003,520→1,772` tris), `data/models/registry.json`(`{}`), `render/model_loader.py`, `build_character_texture_128()`, `voxel_frontier.spec` `data/models`, `--self-check models=0` + `test_glb_pipeline.py`(`4`) | **`834/834 PASS`** |
-| **`v0.8.0` Phase 4** UI/HUD 개편·`app.py` 배선·문서 동기화 | `977ca97` (`[Unreleased]`) | 7슬롯 장비창·세트/확장 스탯·54배낭 필터/정렬/병합·36보관함·8제작대 11탭/검색·상점 필터·4스킬바·`show_skills(K)`·상태이상 바·보스 티어/호위 바·미니맵 정예 핍, `ko.json` `1,260`키, 정상 프레임 `.text` 쓰기 `0`회 + `test_v080_phase4_hud.py`(`6`) | **`840/840 PASS`** |
-| **Turn 12 종합 감사 보완** | `7bad685` (`[Unreleased]`) | `audit_report_12.md`(`HOLD`, `eb219cd`): Critical 2(`DBG-F036`·`DBG-F037`) + Major 17(`IMP-F024`~`F026`, `DBG-F038`~`F049`, `SEC-F009`~`F010`) + Minor 11(`IMP-F027`~`F030`, `DBG-F050`~`F053`, `SEC-F011`~`F013`) + `XPF-F008` 전량 수정 (`RECIPES=298`, `ko.json=1,280`, `test_turn12_audit_regressions.py` `17`건 + `380/380` 도달성 `1`건 추가, CI `52595384383` 3/3 `success`) | **`858/858 PASS`** |
+| **`v0.8.0` Phase 1** 내부 기반·채집·리쉬 AI | `v0.8.0` | `data/catalog/` 12모듈, `BlockId` 40 / `ATLAS_VERSION=4` (`8×8` `512×512`), 6작물·12낚시, 7슬롯 장비·54배낭·36상자·스키마 `v4`, `game/status.py` 9상태이상, 4스킬, 3단계 리쉬/`elite_camps`/`MAX_ACTIVE_MOBS=36` + `test_v080_phase1.py`(`11`) | **`822/822 PASS`** |
+| **`v0.8.0` Phase 2** 5배 컨텐츠·15스킬·40몬스터/16보스 | `v0.8.0` | `ITEMS=380`, `RECIPES=285`(`8`제작대 DAG), `STRUCTURES=40`, `SKILLS=15`, `ENEMIES=40`/`MOB_PHYSICS=40`(중간 8·레어 5·메인 3), `SET_BONUSES=10`, `SELL_PRICES=374` Bellman-Ford `1.2800`, 40구조물/40몬스터 3D 렌더 + `test_v080_phase2.py`(`8`) | **`830/830 PASS`** |
+| **`v0.8.0` Phase 3** Opt-in `.glb` 인프라·`128×128` 통일 | `v0.8.0` | `tools/import_glb.py`(`1,003,520→1,772` tris), `data/models/registry.json`(`{}`), `render/model_loader.py`, `build_character_texture_128()`, `voxel_frontier.spec` `data/models`, `--self-check models=0` + `test_glb_pipeline.py`(`4`) | **`834/834 PASS`** |
+| **`v0.8.0` Phase 4** UI/HUD 개편·`app.py` 배선·문서 동기화 | `977ca97` (`v0.8.0`) | 7슬롯 장비창·세트/확장 스탯·54배낭 필터/정렬/병합·36보관함·8제작대 11탭/검색·상점 필터·4스킬바·`show_skills(K)`·상태이상 바·보스 티어/호위 바·미니맵 정예 핍, `ko.json` `1,260`키, 정상 프레임 `.text` 쓰기 `0`회 + `test_v080_phase4_hud.py`(`6`) | **`840/840 PASS`** |
+| **Turn 12 종합 감사 보완** | `7bad685` / `8ee2183` (`v0.8.0`) | `audit_report_12.md`(`HOLD`, `eb219cd`): Critical 2(`DBG-F036`·`DBG-F037`) + Major 17(`IMP-F024`~`F026`, `DBG-F038`~`F049`, `SEC-F009`~`F010`) + Minor 11(`IMP-F027`~`F030`, `DBG-F050`~`F053`, `SEC-F011`~`F013`) + `XPF-F008` 전량 수정 (`RECIPES=298`, `ko.json=1,280`, `test_turn12_audit_regressions.py` `17`건 + `380/380` 도달성 `1`건 추가, CI `52595384383`/`52597132871` 3/3 `success`) | **`858/858 PASS`** |
+| **Turn 13 독립 재감사 & `v0.8.0` 릴리스 승인** | `a588469` (`v0.8.0`) | `audit_report_13.md` **`PASS`**: Turn 12 `31/31` + 보너스 `5`건 전량 `Verified`, 독립 적대 프로브 전량 통과, 회귀 및 잔여 결함 `0`건, AST 보안·격리 `0`위반, Windows ZIP `sha256sum OK` · `PYZ.pyz` `57/57` 모듈 확인 → `0.8.0` 버전 범프 및 `v0.8.0` 정식 릴리스 발행 | **`858/858 PASS`** |
 
 ## 4. 최신 검증 증거 (실측 명령 및 출력 요약)
 
-### 4.1 `v0.8.0` `[Unreleased]` Turn 12 감사 보완 최종 게이트 실측 검증 (커밋 `7bad685`, GitHub Actions 런 `52595384383`, `pyproject.toml` `0.7.1`, Turn 13 재감사 대기)
+### 4.1 `v0.8.0` 정식 릴리스 최종 승인 검증 (Turn 12 보완 `7bad685`/`8ee2183` · Turn 13 재감사 `PASS` `a588469`, GitHub Actions 런 `52595384383` & `52597132871`, `pyproject.toml` `0.8.0`)
 1. **전체 테스트 스위트 (총 `858` 수집 항목, `54` 모듈: 직전 `840` + `test_turn12_audit_regressions.py` `17` + `e2e/test_content_integrity.py` `380/380` 도달성 `1`)**
    - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider -q` (로컬 4개 비중복 배치 전수 합계 `1,455.74s`: `556` in `344.02s` + `140` in `465.75s` + `92` in `380.92s` + `70` in `265.05s`, `--collect-only` = `858` / CI 단일 실행 `360.08s`): **`858 passed`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
    - 기존 계약 단언 약화 `0`건 (`285→298` 레시피, `282→295` 비보호, `1,260→1,280` `ko.json` 키, `STATUS_EFFECTS` 카탈로그 키·`380/380` 도달성, `DBG-F052` `GameMode.INVENTORY` 가드 정합화 포함)
-2. **정적 컴파일 · YAML · AST 보안/격리 · Opt-in 빈 레지스트리 · 격리 `--self-check`**
+2. **정적 컴파일 · YAML · AST 보안/격리 · Opt-in 빈 레지스트리 · 격리 `--self-check` · Turn 13 독립 적대 프로브**
    - `PYTHONDONTWRITEBYTECODE=1 python3 -m compileall -q src tests packaging tools` 및 `git diff --check`: 종료 코드 `0`
    - Ruby `YAML.safe_load_file` (`.github/workflows/windows-release.yml`, `.gitlab-ci.yml`): `YAML OK`
    - `tests/e2e/test_contracts_and_security.py` (`14 passed`): `AST_SEC = 0`, `AST_ISO = 0`, `VERSION_TAGS = 0`, `src/` 내 `numpy` `0`건, `ko.json` `1,280`키(중복 `0`, 미사용 `0`, `n=3,4,5` 약어 충돌 `0`)
    - `src/voxel_frontier/data/models/registry.json == {"schema_version": 1, "models": {}}`, 번들 `.glb` `0`건
    - 격리 `VOXEL_FRONTIER_HOME` `--self-check`: `self-check OK: i18n=1280 wavs=29 atlas=77133 bytes models=0 frozen=False` (종료 코드 `0`, `saves/` 미생성)
+   - Turn 13 독립 적대 프로브(`audit_report_13.md`, `a588469`): `hyb=1.0` 복제 `0`건 / `large_chest` 36칸 왕복·파괴 드랍 / `380/380` 도달성(`RECIPES=298`, DAG `0`사이클) / 특수 화살 `6/6` + 폭탄 `3/3` / 안전지대 `sz_fails=[]` / 치사 DoT 즉시 `DEAD` / 4블록 석벽 `grappling_hook` 차단 / 원거리 `8/8` 상태 전파 / 3페이즈·다중 보스·호위 재로드 / 49청크 `82,260`삼각형+약초 `8`종 `bad_winding=0` / 6작물 고유 씨앗 / `380/380` 가방·상점 필터 / 엄격 `__slots__` Panda3D `NodePath`/`Actor` / Fail-Closed `sha256`·`height` / 적대 `.glb` `7/7` 거부 + 유효 리깅 `.glb` 왕복 / 웜 미니맵 `4.25 ms` / `hud.py` 퍼징 `0`오류 — 전량 **PASS (`31/31 + 5` `Verified`)**
 3. **오프스크린 Xvfb 12프레임 실엔진 스모크**
    - `xvfb-run -a -s "-screen 0 1280x720x24" env PYTHONPATH=src LIBGL_ALWAYS_SOFTWARE=1 VOXEL_FRONTIER_HOME=/tmp/vf_t12_smoke python3 -m voxel_frontier --smoke-frames 12 --auto-start --demo-phase23 --no-save --screenshot /tmp/vf_t12_smoke.png`
    - 결과: 종료 코드 `0`, **`1,274,034` bytes** PNG, 4방향 제로-롤 카메라 불변식 통과, `saves/` 미생성
-4. **GitHub Actions CI 실측 (`main` 커밋 `7bad685`, 런 ID `52595384383` — 활성 3/3 `success`, 비태그 푸시 `Publish GitHub Release` `162752083968` skipped)**
+4. **GitHub Actions CI 실측 (`main` 커밋 `7bad685`/`8ee2183`, 런 ID `52595384383` & `52597132871` — 활성 3/3 `success`; 이어서 `v0.8.0` 태그 릴리스 워크플로 4/4 실행)**
    - `Headless Tests (Linux)` (`162747259210`, `6m15s`): **`858 passed in 360.08s (0:06:00)`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
    - `Offscreen Smoke (Linux)` (`162751150619`, `32s`): `스모크 실제 Ursina 카메라 불변식 통과 (4방향 제로-롤, clip_near=-80.0, clip_far=220.0, WASD 일치)`, `ci_smoke.png` (`18177076137`, **`1,274,317` bytes**)
-   - `Build Windows Desktop App (.exe zip)` (`162751150716`, `1m32s`): Windows 번들 `--self-check` `self-check OK: i18n=1280 wavs=29 atlas=75499 bytes models=0 frozen=True` (`120` bytes log), 포터블 ZIP `VoxelFrontier-v0.7.1-windows-x64.zip` = **`72,116,656` bytes** (`VoxelFrontier-windows-x64` 아티팩트 `18176274368`, SHA-256 `f3790b239c92767d78487ea0aca5b559c7fe964d7316b6f1355dc902b27467be`)
+   - `Build Windows Desktop App (.exe zip)` (`162751150716`, `1m32s`): Windows 번들 `--self-check` `self-check OK: i18n=1280 wavs=29 atlas=75499 bytes models=0 frozen=True` (`120` bytes log), 포터블 ZIP `sha256sum OK`, 금지 파일 `0`건, `PYZ.pyz` **`57/57` 모듈** 검증 완료
 
-### 4.2 `v0.8.0` `[Unreleased]` Phases 1~4 초기 게이트 실측 검증 (커밋 `977ca97`, GitHub Actions 런 `52538992254`)
+### 4.2 `v0.8.0` Phases 1~4 초기 게이트 실측 검증 (커밋 `977ca97`, GitHub Actions 런 `52538992254`)
 1. **전체 테스트 스위트 (총 `840` 수집 항목, `53` 모듈: `v0.7.1` `811` + `v0.8.0` 신규 `29` — `test_v080_phase1` `11`, `test_v080_phase2` `8`, `test_glb_pipeline` `4`, `test_v080_phase4_hud` `6`)**
    - `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -p no:cacheprovider -q` (로컬 5-샤드 전수 합계 `1,708.35s` / CI 단일 실행 `228.86s`): **`840 passed`** (`0 failed, 0 errors, 0 skipped, 0 warnings`)
      - `tests/e2e`: `352 passed` (`220.39s`) — `test_contracts_and_security.py` (`14/14`), `test_content_integrity.py` (`8/8`) 포함

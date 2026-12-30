@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier)
 
-> Python + Ursina(Panda3D) 기반 **2.5D 쿼터뷰 복셀 핵&슬래시 · 채집 · 건축 생존 게임** (`v0.7.1` 배포 안정판 + `v0.8.0` `[Unreleased]` 컨텐츠 5배 확장·3단계 몬스터 리쉬 AI·Opt-in `.glb` 인프라·HUD 전면 개편 및 Turn 12 감사 보완 반영)
+> Python + Ursina(Panda3D) 기반 **2.5D 쿼터뷰 복셀 핵&슬래시 · 채집 · 건축 생존 게임** (`v0.8.0` 정식 릴리스 — 컨텐츠 5배 확장·3단계 몬스터 리쉬 AI·Opt-in `.glb` 인프라·HUD 전면 개편, Turn 12~13 독립 재감사 `PASS` 승인)
 > 현재 규모: `40` 블록 (`ATLAS_VERSION=4` `8×8` `512×512`) · `40` 구조물 (`8` 제작대) · `380` 아이템 (`380/380` 전량 도달 가능 · `7`슬롯 장비 `120` · `10`종 3피스 세트) · `298` 레시피 · `15` 스킬 (`4`슬롯 `R/V/C/X`) · `40` 몬스터/보스 (일반 `24` + 중간보스 `8` + 레어보스 `5` + 메인보스 `3`) · `9` 상태이상 · `6` 작물 · `12` 어종/인양 · `8` 개척 마일스톤 · 절차적 거점/도로/다리/포탈/상점 · `29` 절차적 WAV · `1,280` 한국어 i18n 키
 
 ## 주요 기능
@@ -21,7 +21,7 @@
 - **40종 몬스터 & 16보스 (일반 24 + 중간보스 8 + 레어보스 5 + 메인보스 3)**: 혼합 부하 편대, 전 몬스터 3단계 리쉬/원점복귀/원거리 디스폰 + 경량 `elite_camps` 재방문 복원 + `MAX_ACTIVE_MOBS=36` 캡, `5`종 레어보스 소환 미끼(`lure_*`), `3`대 바이옴 메인보스 & 증표 제단(`forest_pedestal`/`mountain_pedestal`/`crystal_pedestal`).
 - **유적 랜드마크 & 장비 강화 (`+0 ~ +5`)**: 4바이옴 차별화 유적·전리품 상자(`claimed_landmarks`, 근접 발견), 슬롯형 장비 강화(비용/스탯 델타/스테이션 조건 미리보기).
 
-### 컨텐츠 5배 확장 · 3단계 리쉬 · Opt-in `.glb` 인프라 · UI/HUD 개편 (`v0.8.0` `[Unreleased]`)
+### 컨텐츠 5배 확장 · 3단계 리쉬 · Opt-in `.glb` 인프라 · UI/HUD 개편 (`v0.8.0`)
 - **모듈형 카탈로그 & 5배 스케일**: `data/catalog/` `12`모듈 분할, `380` 아이템(`380/380` 전량 도달 가능)·`298` 레시피(`8` 제작대: 맨손/작업대/용광로/대장간 모루/가죽 직조대/요리솥/연금대/룬 제단, `0` 미사용 자원, 엄격 비순환 DAG)·`15` 스킬(`9`종 스킬서 + 레벨 해금)·`40` 몬스터/보스·`10`종 3피스 방어구 세트·`374` 판매 품목 `Fraction` Bellman-Ford 제로-차익거래(`hyb=0.0`/`1.0` 모두 차익 `0`건, 중앙 마진 `1.2797`).
 - **Opt-in 100만+ `.glb` 준비 인프라 (`tools/import_glb.py`, `render/model_loader.py`)**: 기본 `data/models/registry.json`은 빈 상태(`{}` — 번들 `.glb` `0`건, `0ms` 절차적 폴백)를 유지하며, 향후 사용자가 `.glb`를 지정할 때 `tools/import_glb.py`로 `1,000~2,500` tris + `128×128` PNG로 사전 변환·원자적 `--verify` 등록 후 필수 64-hex SHA-256 검증·Panda3D `NodePath`/`Actor` 호환 무해 폴백으로 적용할 수 있습니다.
 - **UI/HUD 전면 개편**: `7`슬롯 장비창(전 슬롯 `[정보]` 툴팁·10종 확장 스탯·세트 효과), `54`칸 배낭(`380/380` 통일 필터·정렬·병합), `36`칸 보관함, `8`제작대 `11`카테고리/검색 제작창, 상점 카테고리 필터, `4`슬롯 스킬바(`R/V/C/X`)·`K` 스킬 로드아웃 모달, 활성 상태이상 바, 중간/레어보스 티어 보스바·미니맵 정예 캠프/레어보스 핍.
@@ -80,10 +80,11 @@ python3 -m pip wheel --no-deps -w dist .
 - [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) — 핵심 기술 의사결정 기록 (`ADR-001`~`ADR-018`)
 - [docs/design/v0.8.0_expansion_spec.md](docs/design/v0.8.0_expansion_spec.md) — `v0.8.0` 5배 컨텐츠 확장·3단계 리쉬·Opt-in `.glb` 마스터 설계 명세
 - [BUILD_GUIDE.md](BUILD_GUIDE.md) — 설치, 실행, `--no-save`, `--self-check`, `tools/import_glb.py`, 패키징, Windows/GitLab CI/CD 가이드
-- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, Turn 1~12 감사 보완, `v0.5.0`~`v0.8.0`(`[Unreleased]`) 이력
-- [CHANGELOG.md](CHANGELOG.md) — 상세 변경 이력 (`[Unreleased]` `v0.8.0` + Turn 12 보완, `[0.7.1]`~`[0.1.0]`)
+- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, Turn 1~13 감사 보완, `v0.5.0`~`v0.8.0` 이력
+- [CHANGELOG.md](CHANGELOG.md) — 상세 변경 이력 (`[0.8.0]`~`[0.1.0]`)
 - [IMPLEMENTATION_SUMMARY.md](IMPLEMENTATION_SUMMARY.md) — 구현 요약 및 실측 검증 증거
 - [LESSONS_LEARNED.md](LESSONS_LEARNED.md) — 엔지니어링 회고 및 교훈
 - [SECURITY.md](SECURITY.md) — 보안 모델, 경로/역직렬화/AST/Opt-in `.glb` 검증 경계 및 잔여 리스크
 - [docs/audit/audit_report_1.md](docs/audit/audit_report_1.md) ~ [docs/audit/audit_report_11.md](docs/audit/audit_report_11.md) — Turn 1~11 독립 감사 리포트 (`v0.7.1` 최종 승인 `PASS`)
 - [docs/audit/audit_report_12.md](docs/audit/audit_report_12.md) — Turn 12 `v0.8.0` 전수 실실행 종합 감사 리포트 (`HOLD` → 2 Critical + 17 Major + 11 Minor 전량 보완)
+- [docs/audit/audit_report_13.md](docs/audit/audit_report_13.md) — Turn 13 `v0.8.0` 독립 재감사 리포트 (**`PASS`**, Turn 12 `31/31` + 보너스 `5`건 `Verified`, `v0.8.0` 릴리스 최종 승인)

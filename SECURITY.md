@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 보안 정책 및 경계 명세 (`SECURITY.md`)
 
-> 문서 버전: `0.7.1` + `v0.8.0` `[Unreleased]` (Phases 1~4 구현 및 Turn 12 보안 보완 `SEC-F009`~`SEC-F013` 반영, `schema_version=4` · Opt-in `.glb` 경계) | 기준 문서: `spec.md` §17, `DESIGN_DECISIONS.md`
+> 문서 버전: `0.8.0` (Phases 1~4 구현 및 Turn 12~13 재감사 `PASS` · `SEC-F009`~`SEC-F013` 검증 완료, `schema_version=4` · Opt-in `.glb` 경계) | 기준 문서: `spec.md` §17, `DESIGN_DECISIONS.md`
 
 ---
 

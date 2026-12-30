@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 마스터 명세서 (`spec.md`)
 
-> 문서 버전: `0.7.1` + `v0.8.0` `[Unreleased]` (Phases 1~4 구현 및 Turn 12 감사 보완 완료, `ADR-015`~`ADR-018`) | 작성일: `2026-12-21` (최신 동기화: `2026-12-29`) | 언어: 한국어 (`ko`)
+> 문서 버전: `0.8.0` (Phases 1~4 구현 및 Turn 12~13 재감사 `PASS` 승인 완료, `ADR-015`~`ADR-018`) | 작성일: `2026-12-21` (최신 동기화: `2026-12-30`) | 언어: 한국어 (`ko`)
 > 준수 기준: `GHack/AGENTS.md` (D3D Protocol v1.4), `GHack/AI_IMPLEMENTATION_DOC_STANDARD.md`  
 > 표기 규칙: 사용자 인터뷰로 확정된 항목은 **확정**, 에이전트가 보완한 기본값은 **[Assumption]** 으로 표기합니다.
 
@@ -14,7 +14,7 @@
 ## 2. 프로젝트 식별 정보
 - **프로젝트명 [Assumption]**: 복셀 프론티어 (`Voxel Frontier`)
 - **패키지 경로**: `src/voxel_frontier` (`58` `.py` 모듈, `ko.json`·`registry.json` 포함 `60`, `44,006` LOC; 외부 개발 CLI `tools/import_glb.py` `3,263` LOC)
-- **버전**: `0.7.1` (배포 안정판) + `v0.8.0` `[Unreleased]` (Phases 1~4 구현 및 Turn 12 감사 보완 완료, Turn 13 재감사 승인 전 버전 `0.7.1` 유지)
+- **버전**: `0.8.0` (Phases 1~4 구현, Turn 12 감사 보완 및 Turn 13 재감사 `PASS` 최종 승인 릴리스)
 - **런타임**: Python `3.11+` (검증 환경: `3.12.16`)
 - **플랫폼**: 데스크톱 (Windows / macOS / Linux; Windows 배포판 PyInstaller `--onedir` + 원격 Linux 검증은 `xvfb-run` 오프스크린 포함)
 - **기본 언어**: 한국어 (`ko`), 문자열 테이블 분리(`data/i18n/ko.json`, `1,280`키)로 다국어 확장 가능
@@ -58,7 +58,7 @@ Ursina(Panda3D) 기반 2.5D 쿼터뷰 직교 카메라와 진짜 3D 복셀 청�
 | 저장 방식 | 싱글플레이 + 다중 월드 슬롯 로컬 델타 JSON 저장 (`schema_version: 4`, `v1~v3 → v4` 무손실 마이그레이션, `54`배낭/`36`상자 `chest`+`large_chest`/`7`슬롯/다중 보스 3페이즈·호위/`elite_camps` 포함) | 인터뷰 확정 + `v0.8.0` 확장 |
 | 언어/오디오 | 한국어 기본 UI(`i18n/ko.json`, `1,280`키) + 절차적 WAV `29`종(`SYNTH_VERSION=3`, `EventKind=34` 유지) | 인터뷰 확정 + `v0.5.0`~`v0.8.0` 확장 |
 | 사망 페널티 | 소프트 코어 (장비·레벨·증표·`gold` 면제, `resource`/`block`/`food` 35% 묘비 드랍, 모닥불/여관/스폰 부활) | 인터뷰 확정 |
-| 개발 단계 | Phase 1~4 → Turn 1~11 감사(`v0.7.1` 최종 승인) → `v0.8.0`(`[Unreleased]`) Phases 1~4 구현 및 Turn 12 감사 보완 완료 (`docs/design/v0.8.0_expansion_spec.md`, `ADR-015`~`ADR-018`) | 인터뷰 확정 |
+| 개발 단계 | Phase 1~4 → Turn 1~11 감사(`v0.7.1` 최종 승인) → `v0.8.0` Phases 1~4 구현 및 Turn 12~13 독립 재감사 `PASS` 최종 승인 (`docs/design/v0.8.0_expansion_spec.md`, `ADR-015`~`ADR-018`) | 인터뷰 확정 |
 | 타이틀/폰트 [Assumption] | `복셀 프론티어`, 시스템 한글 폰트 자동 탐색(`Noto Sans CJK KR` 등) | 보완 |
 
 ## 6. 기술 스택 및 아키텍처 원칙
@@ -125,7 +125,8 @@ voxel_frontier/
 │   │   └── v0.8.0_expansion_spec.md # v0.8.0 5배 확장·리쉬 AI·Opt-in .glb 마스터 설계 명세
 │   └── audit/
 │       ├── audit_report_1.md ~ audit_report_11.md # Turn 1~11 독립 감사 리포트 (v0.7.1 최종 승인 PASS)
-│       └── audit_report_12.md    # Turn 12 v0.8.0 전수 실실행 종합 감사 리포트 (HOLD → 2 Critical + 17 Major + 11 Minor 보완)
+│       ├── audit_report_12.md    # Turn 12 v0.8.0 전수 실실행 종합 감사 리포트 (HOLD → 2 Critical + 17 Major + 11 Minor 보완)
+│       └── audit_report_13.md    # Turn 13 v0.8.0 독립 재감사 리포트 (PASS — Turn 12 31/31 + 보너스 5건 Verified, 릴리스 최종 승인)
 ├── saves/                        # 런타임 생성 월드 슬롯 (gitignore)
 ├── logs/                         # 런타임 회전 로그 (심볼릭 링크 거부, gitignore)
 ├── .cache/                       # 런타임 생성 오디오/아틀라스 캐시 (gitignore)
@@ -522,12 +523,12 @@ class BlockId(IntEnum):  # 40종 (0..39)
 - **S4 (HUD·미니맵·상점/포탈/여관 모달·앱 배선·i18n·D3D 문서)**: `ui_theme.py` 11종 토큰, `hud.py` 안전지대 배지·골드·거점 나침반·미니맵 도로/다리/거점/포탈/외곽 핍·`show_shop`/`show_portal`/`show_inn`, `app.py` 4콜백·Esc/단축키 격리·포탈 스냅·29 WAV 재사용, `ko.json`(`536`키), D3D 문서 10종 동기화, E2E `114`건 포함 `775` 테스트 달성.
 - **Final (`F16`, Phase 1~2 Tier 5 화이트박스 적대적 강화)** & **Turn 9~11 (`v0.7.1` 최종 승인 `PASS`)**: 21건 화이트박스 결함 전량 수정 + `tests/test_settlement_tier5_hardening.py`(`25`건) + `tests/test_turn9_audit_regressions.py`(`11`건), 전체 `49` 모듈 `811` 테스트 통과.
 
-### `v0.8.0` (`[Unreleased]`) 5배 컨텐츠 확장 · 3단계 리쉬 · Opt-in `.glb` · HUD 개편 + Turn 12 감사 보완 (`docs/design/v0.8.0_expansion_spec.md`, `ADR-015`~`ADR-018`)
+### `v0.8.0` 5배 컨텐츠 확장 · 3단계 리쉬 · Opt-in `.glb` · HUD 개편 + Turn 12~13 감사 승인 (`docs/design/v0.8.0_expansion_spec.md`, `ADR-015`~`ADR-018`)
 - **Phase 1 (내부 시스템·채집 기반·리쉬 AI)**: `data/catalog/` `12`모듈 분할(100% 재수출), `BlockId` `40`종·`SURFACE_MATERIALS` `40`종·`ATLAS_VERSION=4`(`8×8` `512×512`)·`mesher.py` 약초 교차 쿼드, 작물 `6`종·낚시 `12`종, `7`슬롯 장비(`EquipmentMap` `"armor"↔"body"` 별칭)·`54`배낭/`36`상자·`schema_version=4`(`v1~v3 → v4` 마이그레이션), `game/status.py` `9`종 상태이상, `4`슬롯 스킬(`R/V/C/X`), 전 몬스터 3단계 리쉬·원점복귀·원거리 디스폰·`elite_camps`(상한 `256`)·`MAX_ACTIVE_MOBS=36`.
 - **Phase 2 (5배 컨텐츠 & 16보스)**: `ITEMS=380`, `RECIPES=298`(Phase 2 `285` + Turn 12 `13`, `8` 제작대, 엄격 DAG, `380/380` 전량 도달 가능), `STRUCTURES=40`, `SKILLS=15`(Lv3/4/6 해금 + `9`스킬서), `ENEMIES=40`/`MOB_PHYSICS=40`(일반 `24` + 중간보스 `8` + 레어보스 `5` + 메인보스 `3`, 혼합 부하 편대·`5`미끼·`MAIN_BOSS_IDS` 제단 분리), `SET_BONUSES=10`, `economy.py` `SELL_PRICES=374` + `PROTECTED_ITEMS=6` (`Fraction` Bellman-Ford `verify_zero_arbitrage()` `hyb=0.0`/`1.0` 차익 `0`건, 중앙 마진 `1.2797`), 전 `40`구조물/`40`몬스터 3D 렌더링.
 - **Phase 3 (Opt-in `.glb` 인프라 & `128×128` 통일)**: `tools/import_glb.py`(`src/` 외부 개발 도구, `1,024,000 → 1,382` tris `50.7 KB` 리깅 보존 + `128×128` PNG 베이크 + 원자적 스테이징 `--verify`/`--remove`), `data/models/registry.json`(초기 `{}` · 번들 `.glb` `0`건), `render/model_loader.py`(지연 엔진 import·심링크/경계/필수 64-hex SHA-256·`height`/`schema_version` Fail-Closed·SHA/템플릿 캐시·Panda3D `setPos`/`setColorScale` 호환·`0ms` 폴백), `voxel_frontier.spec` `data/models` 번들링, `--self-check` `models=0`, `render/atlas.py` `build_character_texture_128()` 기반 영웅·`40`몬스터·`5`역할 NPC `128×128` 텍스처 통일.
 - **Phase 4 (UI/HUD 전면 개편 & `ko.json` `1,280`키)**: `hud.py` `7`슬롯 장비(전 슬롯 `[정보]`·10종 확장 스탯 툴팁)·세트 요약·`54`배낭(`380/380` 통일 필터/정렬/병합)·`36`상자·`8`제작대 `11`탭/검색(포커스 시 전역 단축키 억제)·상점 카테고리 필터·`4`스킬바(`R/V/C/X`)·`show_skills(sim)`(`K`/`Esc`)·상태이상 바(`STATUS_NEG_BG`/`STATUS_POS_BG`)·보스 티어/호위 바·미니맵 정예/레어보스 핍(정상 프레임 `.text` 쓰기 `0`회, 전 모달 `**_click_kw`), `app.py` `5`종 신규 콜백·`K` 키·`_skills_open` 격리·`7`슬롯 해제·`7`제작대 탭, `ko.json` `1,280`키(약어 충돌 `0`건).
-- **Turn 12 종합 감사 보완 (`docs/audit/audit_report_12.md`, `eb219cd`)**: `Critical` 2건(`DBG-F036` `harvest_yield_bonus` 배치 블록 복제 차단, `DBG-F037` `large_chest` 영속화 보존) + `Major` 17건(`IMP-F024`~`F026`, `DBG-F038`~`F049`, `SEC-F009`~`F010`) + `Minor` 11건(`IMP-F027`~`F030`, `DBG-F050`~`F053`, `SEC-F011`~`F013`) + `XPF-F008`(`tests/test_turn12_audit_regressions.py`) 전량 수정.
+- **Turn 12~13 종합 감사 보완 및 최종 승인 (`docs/audit/audit_report_12.md` → `audit_report_13.md` `PASS`)**: `Critical` 2건(`DBG-F036` `harvest_yield_bonus` 배치 블록 복제 차단, `DBG-F037` `large_chest` 영속화 보존) + `Major` 17건(`IMP-F024`~`F026`, `DBG-F038`~`F049`, `SEC-F009`~`F010`) + `Minor` 11건(`IMP-F027`~`F030`, `DBG-F050`~`F053`, `SEC-F011`~`F013`) + `XPF-F008`(`tests/test_turn12_audit_regressions.py`) 전량 수정 및 Turn 13 독립 재감사 **`31/31 + 5` `Verified` (`PASS`)** 확정.
 
 ## 16. 명령 및 검증 기준
 - 런타임 의존성 설치: `pip install -r requirements.txt`
