@@ -241,6 +241,17 @@ def _sanitize_elite_camps(raw: Any) -> dict[str, dict[str, Any]]:
             rday = _safe_int(raw_entry["respawn_day"])
             if rday is not None and rday >= 0:
                 clean_entry["respawn_day"] = min(MAX_DAY_NUMBER, rday)
+        if "remaining_escorts" in raw_entry and isinstance(raw_entry["remaining_escorts"], (list, tuple)):
+            clean_escorts: list[str] = []
+            for raw_eid in raw_entry["remaining_escorts"][:12]:
+                ceid = _clean_id(raw_eid)
+                if ceid and ceid in ENEMIES and not ENEMIES[ceid].is_boss:
+                    clean_escorts.append(ceid)
+            clean_entry["remaining_escorts"] = clean_escorts
+        if "escorts_day" in raw_entry and raw_entry["escorts_day"] is not None:
+            eday = _safe_int(raw_entry["escorts_day"])
+            if eday is not None and eday >= 0:
+                clean_entry["escorts_day"] = min(MAX_DAY_NUMBER, eday)
         out[camp_id] = clean_entry
     return out
 
@@ -633,12 +644,22 @@ def _restore_player(sim: SimulationEngine, pd: dict[str, Any]) -> tuple[PlayerSt
         buff_spd_mult = 1.0
 
     raw_unlocked = pd.get("unlocked_skills")
-    if isinstance(raw_unlocked, (list, tuple, set, frozenset)):
+    is_legacy_skills = not isinstance(raw_unlocked, (list, tuple, set, frozenset))
+    if not is_legacy_skills:
         unlocked_skills = _sanitize_str_set(raw_unlocked, allow_set=SKILLS)
         if not unlocked_skills:
             unlocked_skills = set(DEFAULT_UNLOCKED_SKILLS)
+            is_legacy_skills = True
     else:
         unlocked_skills = set(DEFAULT_UNLOCKED_SKILLS)
+
+    # META-F009: 구버전(v1~v3) 고레벨 세이브의 v4 마이그레이션 시 레벨 해금 스킬(Lv3/4/6 등)을 즉시 소급 해금한다.
+    snap_schema = _safe_int(getattr(sim.meta, "schema_version", CURRENT_SCHEMA_VERSION), CURRENT_SCHEMA_VERSION)
+    if is_legacy_skills or (snap_schema is not None and snap_schema < CURRENT_SCHEMA_VERSION):
+        for sid, sdef in SKILLS.items():
+            req_lv = getattr(sdef, "unlock_level", 0)
+            if isinstance(req_lv, int) and not isinstance(req_lv, bool) and 0 < req_lv <= level:
+                unlocked_skills.add(sid)
 
     raw_equipped = pd.get("equipped_skills")
     if isinstance(raw_equipped, (list, tuple)):

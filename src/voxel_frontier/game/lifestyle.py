@@ -639,12 +639,41 @@ def _emit_cue(sim: SimulationEngine, cue: PhysicsCue) -> None:
         emit(cue)
 
 
+_MOUNTAIN_FISHING_BORDER_OFFSETS: tuple[tuple[int, int], ...] = (
+    (3, 0), (-3, 0), (0, 3), (0, -3),
+    (6, 0), (-6, 0), (0, 6), (0, -6),
+    (5, 5), (5, -5), (-5, 5), (-5, -5),
+    (9, 0), (-9, 0), (0, 9), (0, -9),
+    (7, 7), (7, -7), (-7, 7), (-7, -7),
+    (12, 0), (-12, 0), (0, 12), (0, -12),
+)
+
+
 def _resolve_fishing_biome(sim: SimulationEngine, pos: Vec3) -> BiomeId:
     get_biome = getattr(getattr(sim, "world", None), "get_biome", None)
     if callable(get_biome) and _is_finite_vec3(pos):
         try:
-            biome = get_biome(math.floor(pos.x), math.floor(pos.z))
+            bx = math.floor(pos.x)
+            bz = math.floor(pos.z)
+            biome = get_biome(bx, bz)
             if isinstance(biome, BiomeId):
+                if biome == BiomeId.ROCK_SNOW_MOUNTAIN:
+                    return biome
+                # META-F001: 설산 바이옴(min_h=21 > SEA_LEVEL=14) 자체에는 수면 타일이 없으므로
+                # 플레이어가 설산 강둑/능선에 서 있거나 스폰 외곽 설산 접경 강에 투척한 경우 설산 어종 풀을 허용한다.
+                player_pos = getattr(getattr(sim, "player", None), "pos", None)
+                if (
+                    _is_finite_vec3(player_pos)
+                    and math.hypot(float(player_pos.x) - float(pos.x), float(player_pos.z) - float(pos.z))
+                    <= _MAX_WATER_SEARCH_DIST + 2.0
+                ):
+                    pbiome = get_biome(math.floor(player_pos.x), math.floor(player_pos.z))
+                    if pbiome == BiomeId.ROCK_SNOW_MOUNTAIN:
+                        return BiomeId.ROCK_SNOW_MOUNTAIN
+                if math.hypot(float(pos.x), float(pos.z)) >= 24.0:
+                    for ox, oz in _MOUNTAIN_FISHING_BORDER_OFFSETS:
+                        if get_biome(bx + ox, bz + oz) == BiomeId.ROCK_SNOW_MOUNTAIN:
+                            return BiomeId.ROCK_SNOW_MOUNTAIN
                 return biome
         except (TypeError, ValueError, OverflowError):
             pass
@@ -777,7 +806,7 @@ def find_nearby_water(sim: SimulationEngine, max_dist: Any = _UNSET) -> Vec3 | N
             d = math.hypot(cx - p.x, cz - p.z)
             if d >= best_d or d > md:
                 continue
-            for dy in (-2, -1, 0, -3):
+            for dy in (-2, -1, 0, -3, -4, -5, -6, -7, -8, -9, -10, -11, -12):
                 if get_loaded(px + dx, py + dy, pz + dz) == BlockId.WATER:
                     best_d = d
                     surf_y = sim.world.get_water_surface_y(px + dx, py + dy, pz + dz)

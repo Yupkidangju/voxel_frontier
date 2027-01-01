@@ -48,6 +48,11 @@ class CollisionResult:
 
 
 def _is_finite_num(value: object) -> bool:
+    t = type(value)
+    if t is float:
+        return math.isfinite(value)  # type: ignore[arg-type]
+    if t is int and value.bit_length() <= 1000:  # type: ignore[attr-defined]
+        return True
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     try:
@@ -57,15 +62,30 @@ def _is_finite_num(value: object) -> bool:
 
 
 def _valid_aabb_args(pos: Vec3, half_w: float, height: float) -> bool:
+    px, py, pz = pos.x, pos.y, pos.z
+    if (
+        type(px) is float
+        and type(py) is float
+        and type(pz) is float
+        and type(half_w) is float
+        and type(height) is float
+    ):
+        return (
+            -_MAX_PHYSICS_COORD <= px <= _MAX_PHYSICS_COORD
+            and -_MAX_PHYSICS_COORD <= py <= _MAX_PHYSICS_COORD
+            and -_MAX_PHYSICS_COORD <= pz <= _MAX_PHYSICS_COORD
+            and 0.0 <= half_w <= _MAX_AABB_DIM
+            and 0.0 <= height <= _MAX_AABB_DIM
+        )
     return (
-        _is_finite_num(pos.x)
-        and _is_finite_num(pos.y)
-        and _is_finite_num(pos.z)
+        _is_finite_num(px)
+        and _is_finite_num(py)
+        and _is_finite_num(pz)
         and _is_finite_num(half_w)
         and _is_finite_num(height)
-        and abs(pos.x) <= _MAX_PHYSICS_COORD
-        and abs(pos.y) <= _MAX_PHYSICS_COORD
-        and abs(pos.z) <= _MAX_PHYSICS_COORD
+        and abs(px) <= _MAX_PHYSICS_COORD
+        and abs(py) <= _MAX_PHYSICS_COORD
+        and abs(pz) <= _MAX_PHYSICS_COORD
         and 0.0 <= half_w <= _MAX_AABB_DIM
         and 0.0 <= height <= _MAX_AABB_DIM
     )

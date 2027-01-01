@@ -1301,6 +1301,7 @@ class VoxelFrontierApp:
         elif key == "x":
             player = getattr(sim, "player", None)
             riding_vid = getattr(player, "riding_vehicle_id", None)
+            is_riding = isinstance(riding_vid, str) and bool(riding_vid)
             find_fn = getattr(sim, "nearest_reclaimable_vehicle", None)
             near_vid = find_fn() if callable(find_fn) else None
             eq_skills = getattr(player, "equipped_skills", ())
@@ -1310,7 +1311,46 @@ class VoxelFrontierApp:
                 and isinstance(eq_skills[3], str)
                 and bool(eq_skills[3])
             )
-            if (isinstance(riding_vid, str) and riding_vid) or (isinstance(near_vid, str) and near_vid):
+            # META-F008: 비탑승 전투 중(안전지대 외부 + 16m 이내 추적/습격/보스 몹 존재)에는 X 키가 4번 스킬을 우선 발동
+            in_combat = False
+            if has_slot4 and not is_riding and player is not None:
+                ppos = getattr(player, "pos", None)
+                px = getattr(ppos, "x", None)
+                pz = getattr(ppos, "z", None)
+                if (
+                    isinstance(px, (int, float))
+                    and not isinstance(px, bool)
+                    and isinstance(pz, (int, float))
+                    and not isinstance(pz, bool)
+                    and math.isfinite(px)
+                    and math.isfinite(pz)
+                ):
+                    sz_fn = getattr(sim, "current_safe_zone", None)
+                    in_safe = bool(sz_fn()) if callable(sz_fn) else False
+                    if not in_safe:
+                        for mob in getattr(sim, "monsters", ()) or ():
+                            mpos = getattr(mob, "pos", None)
+                            mx = getattr(mpos, "x", None)
+                            mz = getattr(mpos, "z", None)
+                            if (
+                                not isinstance(mx, (int, float))
+                                or isinstance(mx, bool)
+                                or not isinstance(mz, (int, float))
+                                or isinstance(mz, bool)
+                            ):
+                                continue
+                            if not (math.isfinite(mx) and math.isfinite(mz)):
+                                continue
+                            if math.hypot(mx - px, mz - pz) <= 16.0 and (
+                                getattr(mob, "ai_state", None) == "chase"
+                                or getattr(mob, "is_raider", False)
+                                or getattr(mob, "tier", "regular") in ("mid_boss", "rare_boss", "main_boss")
+                            ):
+                                in_combat = True
+                                break
+            if in_combat:
+                edges["x"] = True
+            elif is_riding or (isinstance(near_vid, str) and near_vid):
                 self.reclaim_nearest_vehicle()
             elif has_slot4:
                 edges["x"] = True
@@ -1870,8 +1910,6 @@ class VoxelFrontierApp:
             )
             if modal_open:
                 edges.clear()
-                ax, az, target_block, place_block = 0.0, 0.0, None, None
-                inp = InputState(camera_yaw_deg=yaw_deg)
             else:
                 ax, az, target_block, place_block = self._compute_mouse_aim_and_target()
                 inp = InputState(
@@ -1897,102 +1935,102 @@ class VoxelFrontierApp:
                     place_block=place_block,
                 )
 
-            # 시뮬레이션 step이 이동/상호작용을 수행하기 전 예비 탭 확보
-            pending_station_tab: str | None = None
-            if inp.interact_pressed:
-                prompt = sim.nearest_interactable()
-                if prompt is not None and prompt.target_kind == "station":
-                    pending_station_tab = prompt.station_tab or _STATION_TAB_BY_TYPE.get(prompt.label) or None
+                # 시뮬레이션 step이 이동/상호작용을 수행하기 전 예비 탭 확보
+                pending_station_tab: str | None = None
+                if inp.interact_pressed:
+                    prompt = sim.nearest_interactable()
+                    if prompt is not None and prompt.target_kind == "station":
+                        pending_station_tab = prompt.station_tab or _STATION_TAB_BY_TYPE.get(prompt.label) or None
 
-            events = sim.step(dt, inp)
-            cues = self._drain_sim_physics_cues()
-            er = getattr(self, "entity_renderer", None)
-            er_handle_events = getattr(er, "handle_events", None)
-            if callable(er_handle_events):
-                er_handle_events(events)
-            if cues:
-                er_handle_cues = getattr(er, "handle_physics_cues", None)
-                if callable(er_handle_cues):
-                    er_handle_cues(cues, world=getattr(sim, "world", None))
-            self._dispatch_events(events)
-            self._handle_physics_cues(cues, dt)
+                events = sim.step(dt, inp)
+                cues = self._drain_sim_physics_cues()
+                er = getattr(self, "entity_renderer", None)
+                er_handle_events = getattr(er, "handle_events", None)
+                if callable(er_handle_events):
+                    er_handle_events(events)
+                if cues:
+                    er_handle_cues = getattr(er, "handle_physics_cues", None)
+                    if callable(er_handle_cues):
+                        er_handle_cues(cues, world=getattr(sim, "world", None))
+                self._dispatch_events(events)
+                self._handle_physics_cues(cues, dt)
 
-            if sim.mode == GameMode.STORAGE:
-                self.mode = GameMode.STORAGE
-                edges.clear()
-                show_storage = getattr(hud, "show_storage", None)
-                if callable(show_storage):
-                    show_storage(sim)
-            elif sim.mode == GameMode.INVENTORY:
-                self.mode = GameMode.INVENTORY
-                edges.clear()
-                matched_tab = _station_tab_from_events(events)
-                station_tab = matched_tab if matched_tab is not None else pending_station_tab
-                if station_tab:
-                    open_inv = getattr(hud, "open_inventory", None)
-                    if callable(open_inv):
-                        open_inv(initial_category=station_tab, sim=sim)
-                else:
-                    show_inv = getattr(hud, "show_inventory", None)
-                    if callable(show_inv):
-                        show_inv(sim)
-            elif sim.mode == GameMode.WAYPOINT:
-                self.mode = GameMode.WAYPOINT
-                edges.clear()
-                show_wp = getattr(hud, "show_waypoint", None)
-                if callable(show_wp):
-                    show_wp(sim)
-            elif sim.mode == GameMode.SHOP:
-                self.mode = GameMode.SHOP
-                edges.clear()
-                show_shop = getattr(hud, "show_shop", None)
-                if callable(show_shop):
-                    show_shop(sim)
-            elif sim.mode == GameMode.PORTAL:
-                self.mode = GameMode.PORTAL
-                edges.clear()
-                show_portal = getattr(hud, "show_portal", None)
-                if callable(show_portal):
-                    show_portal(sim)
-            elif sim.mode == GameMode.INN:
-                self.mode = GameMode.INN
-                edges.clear()
-                show_inn = getattr(hud, "show_inn", None)
-                if callable(show_inn):
-                    show_inn(sim)
-            elif sim.mode == GameMode.DEAD:
-                self.mode = GameMode.DEAD
-                edges.clear()
-                show_dead = getattr(hud, "show_dead", None)
-                if callable(show_dead):
-                    show_dead(sim)
+                if sim.mode == GameMode.STORAGE:
+                    self.mode = GameMode.STORAGE
+                    edges.clear()
+                    show_storage = getattr(hud, "show_storage", None)
+                    if callable(show_storage):
+                        show_storage(sim)
+                elif sim.mode == GameMode.INVENTORY:
+                    self.mode = GameMode.INVENTORY
+                    edges.clear()
+                    matched_tab = _station_tab_from_events(events)
+                    station_tab = matched_tab if matched_tab is not None else pending_station_tab
+                    if station_tab:
+                        open_inv = getattr(hud, "open_inventory", None)
+                        if callable(open_inv):
+                            open_inv(initial_category=station_tab, sim=sim)
+                    else:
+                        show_inv = getattr(hud, "show_inventory", None)
+                        if callable(show_inv):
+                            show_inv(sim)
+                elif sim.mode == GameMode.WAYPOINT:
+                    self.mode = GameMode.WAYPOINT
+                    edges.clear()
+                    show_wp = getattr(hud, "show_waypoint", None)
+                    if callable(show_wp):
+                        show_wp(sim)
+                elif sim.mode == GameMode.SHOP:
+                    self.mode = GameMode.SHOP
+                    edges.clear()
+                    show_shop = getattr(hud, "show_shop", None)
+                    if callable(show_shop):
+                        show_shop(sim)
+                elif sim.mode == GameMode.PORTAL:
+                    self.mode = GameMode.PORTAL
+                    edges.clear()
+                    show_portal = getattr(hud, "show_portal", None)
+                    if callable(show_portal):
+                        show_portal(sim)
+                elif sim.mode == GameMode.INN:
+                    self.mode = GameMode.INN
+                    edges.clear()
+                    show_inn = getattr(hud, "show_inn", None)
+                    if callable(show_inn):
+                        show_inn(sim)
+                elif sim.mode == GameMode.DEAD:
+                    self.mode = GameMode.DEAD
+                    edges.clear()
+                    show_dead = getattr(hud, "show_dead", None)
+                    if callable(show_dead):
+                        show_dead(sim)
 
-            if getattr(self, "mode", mode) == GameMode.PLAYING:
-                set_ambient = getattr(getattr(self, "audio", None), "set_ambient", None)
-                if callable(set_ambient):
-                    set_ambient(sim.active_ambient_track())
+                if getattr(self, "mode", mode) == GameMode.PLAYING:
+                    set_ambient = getattr(getattr(self, "audio", None), "set_ambient", None)
+                    if callable(set_ambient):
+                        set_ambient(sim.active_ambient_track())
 
-            wr = getattr(self, "world_renderer", None)
-            wr_sync = getattr(wr, "sync", None)
-            if callable(wr_sync):
-                if wr is not None:
-                    try:
-                        wr.cam_yaw = yaw_deg
-                    except Exception:  # noqa: BLE001
-                        pass
-                wr_sync(sim)
-            er_sync = getattr(er, "sync", None)
-            if callable(er_sync):
-                er_sync(sim, dt, target_block, place_block)
+                wr = getattr(self, "world_renderer", None)
+                wr_sync = getattr(wr, "sync", None)
+                if callable(wr_sync):
+                    if wr is not None:
+                        try:
+                            wr.cam_yaw = yaw_deg
+                        except Exception:  # noqa: BLE001
+                            pass
+                    wr_sync(sim)
+                er_sync = getattr(er, "sync", None)
+                if callable(er_sync):
+                    er_sync(sim, dt, target_block, place_block)
 
-            if (
-                not getattr(self, "no_save", True)
-                and getattr(self, "mode", None) == GameMode.PLAYING
-                and sim.mode == GameMode.PLAYING
-                and sim.player.hp > 0.0
-                and sim.should_autosave()
-            ):
-                self.manual_save()
+                if (
+                    not getattr(self, "no_save", True)
+                    and getattr(self, "mode", None) == GameMode.PLAYING
+                    and sim.mode == GameMode.PLAYING
+                    and sim.player.hp > 0.0
+                    and sim.should_autosave()
+                ):
+                    self.manual_save()
 
         cur_sim = getattr(self, "sim", None)
         if cur_sim is not None:

@@ -471,3 +471,111 @@ def test_ci_synth_track_inventory_complete() -> None:
     }
     missing = (expected_ambient | expected_sfx) - set(tracks)
     assert not missing, f"synth.py 누락 오디오 트랙: {sorted(missing)}"
+
+
+def test_ci_real_world_reachability_mountain_fish_and_surface_ores() -> None:
+    """META-F007: 카탈로그 자가참조를 넘어 실제 생성 월드에서 설산 어종·신규 8광석 지표 노두·눈·제로차익을 검증한다."""
+    import math
+    import random
+    from types import SimpleNamespace
+
+    from voxel_frontier.core.types import BiomeId, BlockId, DayPhase, SEA_LEVEL, Vec3
+    from voxel_frontier.game import economy, lifestyle
+    from voxel_frontier.world.chunk import WorldMap
+    from voxel_frontier.world.generator import WorldGenerator
+
+    # 1) 실제 월드 생성기 3시드에서 신규 8종 광석 지표 노출(surf > 0) 및 설산 눈 블록 존재 확인
+    new_ores = (
+        BlockId.TIN_ORE,
+        BlockId.SILVER_ORE,
+        BlockId.FROST_IRON_ORE,
+        BlockId.OBSIDIAN_ORE,
+        BlockId.AMBER_ORE,
+        BlockId.ANCIENT_GOLD_ORE,
+        BlockId.RUNE_STONE_ORE,
+        BlockId.AETHER_ORE,
+    )
+    surf_counts = {o: 0 for o in new_ores}
+    snow_cols = 0
+    mtn_cols = 0
+    for seed in (4242, 7, 1337):
+        gen = WorldGenerator(seed)
+        for cx in range(-6, 7, 2):
+            for cz in range(-6, 7, 2):
+                blocks, biomes, surfaces = gen.generate_chunk_data(cx, cz)
+                for lz in range(16):
+                    for lx in range(16):
+                        ci = lz * 16 + lx
+                        h = surfaces[ci]
+                        if biomes[ci] == BiomeId.ROCK_SNOW_MOUNTAIN:
+                            mtn_cols += 1
+                        bid = blocks[(h * 16 + lz) * 16 + lx]
+                        if bid == int(BlockId.SNOW):
+                            snow_cols += 1
+                        for ore in new_ores:
+                            if bid == int(ore):
+                                surf_counts[ore] += 1
+
+    zero_ores = [ore.name for ore, cnt in surf_counts.items() if cnt <= 0]
+    assert not zero_ores, f"실월드 지표 노출이 0인 신규 광석 발견: {zero_ores}"
+    assert mtn_cols > 0 and (snow_cols / mtn_cols) >= 0.10, (
+        f"설산 눈 블록 노출 비율 부족: {snow_cols}/{mtn_cols}"
+    )
+
+    # 2) 실제 WorldMap 5시드에서 find_nearby_water() -> select_fishing_catch() 경로로 설산 어종 2종 포획 가능 확인
+    for seed in (1, 7, 13, 42, 4242):
+        wm = WorldMap(seed)
+        g = wm.generator
+        bank_spot: tuple[int, int] | None = None
+        for x in range(-180, 181, 4):
+            if bank_spot is not None:
+                break
+            for z in range(-180, 181, 4):
+                if math.hypot(x, z) < 26.0:
+                    continue
+                b, _, _ = g.sample_column(x, z)
+                if b == BiomeId.ROCK_SNOW_MOUNTAIN:
+                    for ox in range(-6, 7, 2):
+                        for oz in range(-6, 7, 2):
+                            _, h2, _ = g.sample_column(x + ox, z + oz)
+                            if h2 < SEA_LEVEL:
+                                bank_spot = (x, z)
+                                break
+                        if bank_spot is not None:
+                            break
+        assert bank_spot is not None, f"seed={seed} 설산 인접 강을 찾지 못함"
+        mx, mz = bank_spot
+        wm.update_loaded_chunks(mx, mz, load_radius=1, unload_radius=2)
+        best_p: Vec3 | None = None
+        best_d = 999.0
+        for dx in range(-6, 7):
+            for dz in range(-6, 7):
+                cx, cz = mx + dx, mz + dz
+                if wm.get_block_if_loaded(cx, SEA_LEVEL, cz) != BlockId.WATER:
+                    sy = wm.get_surface_y(cx, cz)
+                    if sy <= SEA_LEVEL + 10:
+                        d_m = math.hypot(dx, dz)
+                        if d_m < best_d:
+                            best_d = d_m
+                            best_p = Vec3(cx + 0.5, float(sy) + 0.05, cz + 0.5)
+        assert best_p is not None
+        sim_stub = SimpleNamespace(
+            world=wm,
+            player=SimpleNamespace(pos=best_p, fish_caught=1),
+            clock=SimpleNamespace(phase=DayPhase.DAY),
+            rng=random.Random(seed * 997),
+        )
+        wpos = lifestyle.find_nearby_water(sim_stub)
+        assert wpos is not None, f"seed={seed} 설산 접경 수면 탐색 실패"
+        caught = set()
+        for ph in (DayPhase.DAY, DayPhase.NIGHT):
+            sim_stub.clock.phase = ph
+            for _ in range(80):
+                caught.add(lifestyle.select_fishing_catch(sim_stub, wpos).item_id)
+        assert {"glacier_salmon", "frost_cod"}.issubset(caught), (
+            f"seed={seed} 설산 어종 포획 실패: {caught}"
+        )
+
+    # 3) 제로-차익거래 불변식 (hyb=0.0 및 1.0)
+    economy.verify_zero_arbitrage(harvest_yield_bonus=0.0)
+    economy.verify_zero_arbitrage(harvest_yield_bonus=1.0)

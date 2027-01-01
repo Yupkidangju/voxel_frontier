@@ -492,7 +492,7 @@ def test_app_no_save_hit_stop_nan_modal_gating_r3_and_r4(tmp_path: Path) -> None
         app.entity_renderer = types.SimpleNamespace(handle_events=lambda _e: None, sync=lambda *_a, **_k: None)
         app._update_camera = lambda _dt, snap=False: None
 
-        # R1 + R4(utime.dt OverflowError) + R6(_hit_stop NaN 복구)
+        # R1 + R4(utime.dt OverflowError) + R6(_hit_stop NaN 복구) + META-F003(모달 중 sim.step 완전 일시정지)
         ursina.held_keys["w"] = 1
         ursina.held_keys["space"] = True
         ursina.held_keys["left mouse"] = True
@@ -500,11 +500,9 @@ def test_app_no_save_hit_stop_nan_modal_gating_r3_and_r4(tmp_path: Path) -> None
         app._update()
         assert app._hit_stop == 0.0
         assert app._edges == {}
-        assert captured_inputs[-1].move_forward == 0.0
-        assert captured_inputs[-1].jump_held is False
-        assert captured_inputs[-1].primary_held is False
+        assert captured_inputs == []
 
-        # j 토글 시 잔류 _edges 초기화 및 승리 모달에서도 이동 차단
+        # j 토글 시 잔류 _edges 초기화 및 승리 모달에서도 sim.step 완전 차단
         app.hud._milestones_open = False
         app._edges = {"f": True}
         app._on_input("j")
@@ -514,9 +512,7 @@ def test_app_no_save_hit_stop_nan_modal_gating_r3_and_r4(tmp_path: Path) -> None
         app._edges = {"f": True}
         app._update()
         assert app._edges == {}
-        assert captured_inputs[-1].move_forward == 0.0
-        assert captured_inputs[-1].jump_held is False
-        assert captured_inputs[-1].primary_held is False
+        assert captured_inputs == []
         app.hud._victory_open = False
 
         # R6: _dispatch_events(HIT) 직전 _hit_stop NaN 복구

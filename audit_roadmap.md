@@ -171,7 +171,16 @@
 
 ### Turn 13 독립 재감사 (`docs/audit/audit_report_13.md`, `a588469` — **`PASS`**, `v0.8.0` 정식 릴리스 발행)
 - [x] **Turn 12 전 항목 `31/31 Verified` + 보너스 `5`건 검증 완료**: Critical 2건(`DBG-F036`~`F037`), 교차-패스 Critical 1건(`XPF-F008`), Major 17건(`IMP-F024`~`F026`, `DBG-F038`~`F049`, `SEC-F009`~`F010`), Minor 11건(`IMP-F027`~`F030`, `DBG-F050`~`F053`, `SEC-F011`~`F013`) 전량 독립 적대 프로브로 `Verified` 확인; 회귀 및 신규 Critical/Major/Minor 결함 **`0`건**, AST 보안·격리 **`0`위반**, `src/` `numpy=0`, 웜 미니맵 `4.25 ms`, `data/models/registry.json == {}` (번들 `.glb` `0`건).
-- [x] **`v0.8.0` 정식 릴리스 발행**: `pyproject.toml`, `src/voxel_frontier/__init__.py`, `CHANGELOG.md`(`## [0.8.0] - 2026-12-30`) 및 루트 D3D 문서 10종 일괄 `0.8.0` 동기화 후 `v0.8.0` 태그 푸시로 GitHub Actions Windows Release(`4/4` jobs, `VoxelFrontier-v0.8.0-windows-x64.zip` + `.sha256`) 자동 발행.
+- [x] **`v0.8.0` 정식 릴리스 발행**: `pyproject.toml`, `src/voxel_frontier/__init__.py`, `CHANGELOG.md`(`## [0.8.0] - 2026-12-30`) 및 루트 D3D 문서 10종 일괄 `0.8.0` 동기화 후 `v0.8.0` 태그 푸시로 GitHub Actions Windows Release(`4/4` jobs, `VoxelFrontier-v0.8.0-windows-x64.zip` + `.sha256`, 런 `52652364200`) 자동 발행.
+
+### Meta-Audit #1 보완 (`docs/audit/meta_audit_report_1.md`, `ddf2fbe` — `META-F001`~`META-F009` 전량 수정, `[Unreleased]` `v0.8.1` 준비)
+- [x] **`META-F001` (설산 어종 도달성)**: `SEA_LEVEL=14` 유지 + `lifestyle.py:_resolve_fishing_biome()`(수면/플레이어/반경 12 설산 경계 강) + `find_nearby_water()` 하향 `dy=-12..0` 확장으로 `glacier_salmon`/`frost_cod` 및 요리 3종 실월드 획득 복원.
+- [x] **`META-F002` (신규 8종 광석 지표 노두 · 설산 `SNOW`)**: `generator.py:_populate_features()` 바이옴별 지표 광석 노두(`surf > 0` 전 8종, `in_sanctuary`/`no_foliage_mask` 준수, `sample_column()` 비트 동일), `SNOW` 임계 `33 → 29`(`24.28%`), `tin_ore`/`silver_ore`/`rune_stone_ore` 몬스터·유적 보조 드랍(`verify_zero_arbitrage(0.0 & 1.0)` 유지).
+- [x] **`META-F003` (모달 일시정지 일관화)**: `app.py:_update()`에서 `modal_open`(`_skills_open`/`_milestones_open`/`_victory_open`) 시 `sim.step()`·렌더러 동기화·자동저장 중단.
+- [x] **`META-F004` (`MAX_ELITE_CAMPS=256` 포화 & `96m` 호위 무한 파밍)**: 처치된 `rare_boss` 즉시 제거, 상한 도달 시 비쿨다운 최원거리 항목 우선 축출(활성 3일 `mid_boss` 쿨다운 보존), `remaining_escorts`/`escorts_day` 영속화로 `96m+` 호위 무한 재생성 차단.
+- [x] **`META-F005` (`128×128` 텍스처 첫 도시 프리즈)**: NPC 텍스처 시드 `f"{canonical_role}:{variant_idx}"` 통합 + `atlas.py:build_character_texture_128()` 최적화(텍스처당 `58.65 → 3.31 ms`, 5 NPC 첫 도시 `294.7 → 16.10 ms`, `numpy` 미사용).
+- [x] **`META-F006` (`sim.step()` 핫스팟)**: `bosses.py:update_elite_camps()` `0.5s` (2 Hz) 쓰로틀 + `entity_id` $O(1)$ 조회 + `chunk.py` 정수 조회 테이블(`_SOLID_BLOCK_IDS_INT`/`_BLOCK_ID_BY_INT`) + `physics.py` 고속 유한 가드(`24`몹+`256`캠프 `6.54–7.44 → 3.14 ms/tick`, max `3.74 ms`).
+- [x] **`META-F007`~`META-F009`**: `tests/e2e/test_content_integrity.py` 실월드 도달성 테스트 + CI `compileall ... tools`(`META-F007`), `app.py` `X` 키 비탑승 전투 시 4번 스킬 우선(`META-F008`), `persistence.py` `v1~v3 → v4` 레벨 해금 스킬 소급 해금(`META-F009`), 회귀 스위트 `tests/test_meta_audit_1_regressions.py`(`9`건) 추가 (`55` 모듈 `868` 테스트, `registry.json == {}`, `AST_SEC=0`, `AST_ISO=0`).
 
 ### Phase 5 후보 (추후 진행 예정)
 - [ ] 실기기 Windows에서 릴리스 ZIP(`VoxelFrontier.exe`) 실행·한글 폰트(`malgun.ttf`)·OpenAL 오디오·마우스 피킹 검증

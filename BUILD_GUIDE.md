@@ -66,14 +66,14 @@ PYTHONPATH=src python3 tools/import_glb.py --remove --role monster --id goblin_w
 
 ### 단위/통합 및 E2E 테스트 실행
 ```bash
-# 전체 테스트 (총 54 모듈, 858 수집 항목: 기존 + M1~M5 + G1~G5 + S1~S4 + Turn 4~9/12 회귀 + v0.8.0 Phase 1~4 + tests/e2e/)
+# 전체 테스트 (총 55 모듈, 868 수집 항목: 기존 + M1~M5 + G1~G5 + S1~S4 + Turn 4~9/12 + Meta-Audit #1 회귀 + v0.8.0 Phase 1~4 + tests/e2e/)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider
 
 # 빠른 단위/통합 테스트 전용 (E2E 제외)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider --ignore=tests/e2e
 
-# v0.8.0 확장(Phase 1~4) 및 Turn 12 감사 회귀 스위트
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/test_v080_phase1.py tests/test_v080_phase2.py tests/test_glb_pipeline.py tests/test_v080_phase4_hud.py tests/test_turn12_audit_regressions.py
+# v0.8.0 확장(Phase 1~4), Turn 12 및 Meta-Audit #1 감사 회귀 스위트
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/test_v080_phase1.py tests/test_v080_phase2.py tests/test_glb_pipeline.py tests/test_v080_phase4_hud.py tests/test_turn12_audit_regressions.py tests/test_meta_audit_1_regressions.py
 
 # 그래픽·물리 업그레이드(G1~G5 + Final F18 Tier 5) 단위 및 E2E 스위트
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/test_g1_physics_and_mesher.py tests/test_g2_kinetic_dynamics.py tests/test_g3_graphics_shaders.py tests/test_g4_entities_and_vfx.py tests/test_g5_camera_hud_smoke.py tests/test_gfx_phys_tier5_hardening.py
@@ -102,7 +102,7 @@ python3 -m build --outdir dist
 - 생성된 `dist/voxel_frontier-<version>-py3-none-any.whl`에 `voxel_frontier/data/i18n/ko.json`과 `voxel_frontier/data/models/registry.json`이 함께 포함됩니다(`pyproject.toml` `[tool.setuptools.package-data]`: `"data/i18n/*.json"`, `"data/models/*.json"`).
 
 ### GitLab CI/CD 파이프라인 (`.gitlab-ci.yml`)
-1. `test_headless` (`test`): `requirements-dev.txt` 설치 → `python -m compileall -q src tests packaging` → `pytest -v --junitxml=report.xml` 및 JUnit 아티팩트 업로드.
+1. `test_headless` (`test`): `requirements-dev.txt` 설치 → `python -m compileall -q src tests packaging tools` → `pytest -v --junitxml=report.xml` 및 JUnit 아티팩트 업로드.
 2. `smoke_offscreen` (`smoke`): `xvfb` + `fonts-noto-cjk` 설치 → `VOXEL_FRONTIER_HOME` 격리 + `--demo-phase23 --no-save` 오프스크린 렌더링 → `test -s ci_smoke.png` 검증 및 아티팩트 보관(14일).
 3. `build_package` (`build`): 태그 빌드 시 `CI_COMMIT_TAG == v<pyproject.toml version>` 일치 검증 후 `python -m build`로 `dist/` 아티팩트 생성(30일).
 4. `release_tag` (`release`): 시맨틱 버전 태그(`vX.Y.Z`)가 `pyproject.toml` 버전과 일치할 때 `release-cli`로 GitLab Release 자동 생성.
@@ -117,7 +117,7 @@ git push gitlab main --tags
 - 진입점 래퍼: `packaging/pyinstaller_entry.py` (`ursina`/`panda3d` import **이전** `sys.frozen` stdio 보정 + 심볼릭 링크 거부 회전 로그 초기화)
 - 빌드 스펙: `voxel_frontier.spec` (`--onedir`, `upx=False`, `console=False`, `tkinter`/`numpy` 제외, `ursina`/`panda3d`/`gltf`/`direct`/`data/i18n`/`data/models` 번들링)
 - GitHub Actions 워크플로: `.github/workflows/windows-release.yml` (모든 액션 **Node 24 호환 40자리 전체 커밋 SHA 핀닝**)
-  1. `test` (`ubuntu-latest`): `compileall -q src tests packaging` + `pytest -v` (JUnit 리포트 업로드)
+  1. `test` (`ubuntu-latest`): `compileall -q src tests packaging tools` + `pytest -v` (JUnit 리포트 업로드)
   2. `smoke` (`ubuntu-latest`): `VOXEL_FRONTIER_HOME` 격리 + `xvfb-run` `--no-save` 오프스크린 스모크 + `test -s ci_smoke.png` 검증 (`ci_smoke.png` 업로드)
   3. `build-windows` (`windows-latest`): 태그 푸시 시 `REF_NAME == v<pyproject.toml version>` 일치 검증 → PyInstaller로 `dist/VoxelFrontier/` 빌드 → `VoxelFrontier.exe` 및 `ko.json` 확인 → 임시 `VOXEL_FRONTIER_HOME`에서 `VoxelFrontier.exe --self-check` 결정론적 실행 검증(종료 코드 `0`, `logs/voxel_frontier.log` `self-check OK`, `models=0`, 오류/트레이스백/`saves/` 부재) → `LICENSE`/`README.md`/`CHANGELOG.md` 동봉 → 최상위 `VoxelFrontier/` 폴더를 포함한 `VoxelFrontier-<version>-windows-x64.zip` + 엔트리 검증 + `.sha256` 생성 및 아티팩트 업로드(30일)
   4. `release` (`ubuntu-latest`): `vX.Y.Z` 태그 푸시 시 `gh release create`(또는 재실행 시 `--clobber` 업로드)로 GitHub Release 자동 발행

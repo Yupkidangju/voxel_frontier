@@ -705,7 +705,8 @@ def test_p1_backpack_54_chest_36_utils_and_v1_v2_v3_to_v4_migration(tmp_path: Pa
         assert sim_mig.chests["c_legacy"][0].quantity == 5
         assert sim_mig.inventory.equipment["body"] is not None
         assert sim_mig.inventory.equipment["body"].item_id == "copper_armor"
-        assert sim_mig.player.unlocked_skills == set(DEFAULT_UNLOCKED_SKILLS)
+        # META-F009: 구버전(v1~v3) level=3 세이브 마이그레이션 시 Lv3 스킬(piercing_lunge)도 즉시 소급 해금
+        assert sim_mig.player.unlocked_skills == (set(DEFAULT_UNLOCKED_SKILLS) | {"piercing_lunge"})
         assert sim_mig.player.equipped_skills == list(DEFAULT_EQUIPPED_SKILLS)
         boss = sim_mig.active_boss(max_dist=200.0)
         assert boss is not None and boss.home_pos == Vec3(15.5, 18.0, 15.5)

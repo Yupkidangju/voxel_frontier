@@ -270,6 +270,7 @@ class SimulationEngine:
         self._aegis_thorns_timer: float = 0.0
         self._aegis_thorns_bonus: float = 0.0
         self._camp_check_timer: float = 6.0
+        self._elite_camp_scan_timer: float = 0.0
         self._hazard_zones: list[dict[str, Any]] = []
 
         if snapshot is not None:

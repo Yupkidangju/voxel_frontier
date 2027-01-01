@@ -223,7 +223,7 @@ class WorldGenerator:
         depth = surface_y - y
         if biome == BiomeId.ROCK_SNOW_MOUNTAIN:
             if depth == 0:
-                if surface_y >= 33:
+                if surface_y >= 29:
                     return BlockId.SNOW
                 if surface_y >= 24:
                     return BlockId.STONE
@@ -384,6 +384,44 @@ class WorldGenerator:
                         herb_bid = self._pick_biome_herb(biome, roll)
                         if herb_bid is not None:
                             set_local(lx, h + 1, lz, herb_bid, overwrite=False)
+                elif not in_sanctuary and 0.172 < roll <= 0.212:
+                    # META-F002: 2.5D 직교 시점(무동굴·무단면투시)에서 신규 8종 광석의 지표 발견·피킹을 보장하는 바이옴별 지표 노두
+                    if blocks[((h + 1) * CHUNK_SIZE + lz) * CHUNK_SIZE + lx] == BlockId.AIR:
+                        ore_roll = hash2f(wx, wz, self.seed + 1451)
+                        outcrop_bid = self._pick_biome_surface_ore(biome, h, ore_roll)
+                        if outcrop_bid is not None:
+                            set_local(lx, h, lz, outcrop_bid, overwrite=True)
+
+    @staticmethod
+    def _pick_biome_surface_ore(biome: BiomeId, h: int, ore_roll: float) -> BlockId | None:
+        """바이옴별 신규 8종 광석 지표 노두를 결정론적으로 선택한다(sample_column 무손상)."""
+        if biome == BiomeId.MEADOW_RIVER:
+            if h >= SEA_LEVEL + 2:
+                return BlockId.TIN_ORE if ore_roll <= 0.78 else BlockId.OBSIDIAN_ORE
+            return BlockId.TIN_ORE if ore_roll <= 0.55 else None
+        if biome == BiomeId.FOREST:
+            if ore_roll <= 0.44:
+                return BlockId.TIN_ORE
+            if ore_roll <= 0.74:
+                return BlockId.SILVER_ORE
+            return BlockId.AMBER_ORE
+        if biome == BiomeId.ROCK_SNOW_MOUNTAIN:
+            if ore_roll <= 0.34:
+                return BlockId.FROST_IRON_ORE
+            if ore_roll <= 0.62:
+                return BlockId.SILVER_ORE
+            if ore_roll <= 0.82:
+                return BlockId.ANCIENT_GOLD_ORE
+            return BlockId.OBSIDIAN_ORE
+        if biome == BiomeId.ANCIENT_CRYSTAL:
+            if ore_roll <= 0.40:
+                return BlockId.RUNE_STONE_ORE
+            if ore_roll <= 0.68:
+                return BlockId.AETHER_ORE
+            if ore_roll <= 0.85:
+                return BlockId.ANCIENT_GOLD_ORE
+            return BlockId.OBSIDIAN_ORE
+        return None
 
     @staticmethod
     def _pick_biome_herb(biome: BiomeId, roll: float) -> BlockId | None:

@@ -52,12 +52,12 @@ PYTHONPATH=src python3 -m voxel_frontier
 | `1` ~ `9` | 핫바 슬롯 선택 |
 | `좌클릭` | 공격 / 채굴(장착 도구 폴백) / 도구 사용(괭이·낚싯대·씨앗·토템·스킬서·미끼) / 건축 모드 시 배치 |
 | `우클릭` | 강공격 / 블록·구조물·탈것 빠른 배치 / 음식·물약·스킬서·소환 미끼·투척 폭탄 사용 |
-| `R` / `V` / `C` / `X` | 장착된 액티브 스킬 `1~4`번 슬롯 시전 (단 `X`는 근처/탑승 탈것 존재 시 탈것 회수 우선) |
-| `K` | 스킬 로드아웃 모달 토글 (`15`종 스킬 중 `4`슬롯 장착/해제, 검색 비활성 `INVENTORY`에서도 전환 가능) |
+| `R` / `V` / `C` / `X` | 장착된 액티브 스킬 `1~4`번 슬롯 시전 (단 `X`는 비탑승 전투 중 4번 스킬 우선, 비전투·탑승 시 근처 탈것 회수 우선) |
+| `K` | 스킬 로드아웃 모달 토글 (`15`종 스킬 중 `4`슬롯 장착/해제, 검색 비활성 `INVENTORY`에서도 전환 가능; 열람 중 시뮬레이션 일시정지) |
 | `Tab` / `B`, `T` | 건축 고스트 모드 토글 / 건축물 90° 회전 |
 | `F` | 상호작용 (도시 상점·포탈·여관·우호 NPC·도시 공용 시설 / 제작대 7종 매칭 탭 열기 / 탑승·하차 / 수확 / 낚아올리기 / 모닥불·보관함·석상·제단·문·묘비) |
 | `I` | 인벤토리(7슬롯 장비·54칸 필터/정렬/병합 배낭) · 제작(8제작대·11탭·검색) · 강화 |
-| `J` | 개척 목표 / 마일스톤 & 보스·제단 진행 패널 토글 |
+| `J` | 개척 목표 / 마일스톤 & 보스·제단 진행 패널 토글 (열람 중 시뮬레이션 일시정지) |
 | `M` | 미니맵 크기 전환 |
 | `F5` / `Esc` | 수동 저장 / 열린 모달(`SHOP`/`PORTAL`/`INN`/`INVENTORY`/`STORAGE`/`WAYPOINT`/`SKILLS`/`MILESTONES`) 닫기 또는 일시정지 |
 
@@ -80,11 +80,12 @@ python3 -m pip wheel --no-deps -w dist .
 - [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) — 핵심 기술 의사결정 기록 (`ADR-001`~`ADR-018`)
 - [docs/design/v0.8.0_expansion_spec.md](docs/design/v0.8.0_expansion_spec.md) — `v0.8.0` 5배 컨텐츠 확장·3단계 리쉬·Opt-in `.glb` 마스터 설계 명세
 - [BUILD_GUIDE.md](BUILD_GUIDE.md) — 설치, 실행, `--no-save`, `--self-check`, `tools/import_glb.py`, 패키징, Windows/GitLab CI/CD 가이드
-- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, Turn 1~13 감사 보완, `v0.5.0`~`v0.8.0` 이력
-- [CHANGELOG.md](CHANGELOG.md) — 상세 변경 이력 (`[0.8.0]`~`[0.1.0]`)
+- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, Turn 1~13 감사 및 Meta-Audit #1 보완, `v0.5.0`~`v0.8.0` 이력
+- [CHANGELOG.md](CHANGELOG.md) — 상세 변경 이력 (`[Unreleased]` `v0.8.1` 보완 · `[0.8.0]`~`[0.1.0]`)
 - [IMPLEMENTATION_SUMMARY.md](IMPLEMENTATION_SUMMARY.md) — 구현 요약 및 실측 검증 증거
 - [LESSONS_LEARNED.md](LESSONS_LEARNED.md) — 엔지니어링 회고 및 교훈
 - [SECURITY.md](SECURITY.md) — 보안 모델, 경로/역직렬화/AST/Opt-in `.glb` 검증 경계 및 잔여 리스크
 - [docs/audit/audit_report_1.md](docs/audit/audit_report_1.md) ~ [docs/audit/audit_report_11.md](docs/audit/audit_report_11.md) — Turn 1~11 독립 감사 리포트 (`v0.7.1` 최종 승인 `PASS`)
 - [docs/audit/audit_report_12.md](docs/audit/audit_report_12.md) — Turn 12 `v0.8.0` 전수 실실행 종합 감사 리포트 (`HOLD` → 2 Critical + 17 Major + 11 Minor 전량 보완)
 - [docs/audit/audit_report_13.md](docs/audit/audit_report_13.md) — Turn 13 `v0.8.0` 독립 재감사 리포트 (**`PASS`**, Turn 12 `31/31` + 보너스 `5`건 `Verified`, `v0.8.0` 릴리스 최종 승인)
+- [docs/audit/meta_audit_report_1.md](docs/audit/meta_audit_report_1.md) — Meta-Audit #1 교차-시스템 플레이 가능성·프레임 안정성 감사 리포트 (`META-F001`~`META-F009` 전량 보완)

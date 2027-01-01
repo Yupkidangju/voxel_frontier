@@ -133,3 +133,11 @@
   - glTF 2.0 `bufferView` 생략(제로-초기화) 접근자는 단 `240 B` 파일로 `2.24 GiB` 할당을 유발할 수 있고, `--verify` 이전에 산출물과 `registry.json`을 덮어쓰면 실패 시 영구 오염이 잔존합니다. 사전 할당 상한(`count <= 4_000_000`, `<= 64 MB`)·반복 스택 DFS(`depth <= 256`)·`math.isfinite`/OOB 인덱스 검사·`bool`-as-`int` 차단·필수 64-hex `sha256` Fail-Closed를 강제하고, 임시 스테이징에서 `--verify`를 통과한 뒤에만 원자적 교체·커밋해야 합니다.
 - **전투·투사체·UI 교차 경계 패리티 (`IMP-F024`~`F029`, `DBG-F038`~`F046`, `SEC-F012`~`F013`)**:
   - 근접 경로에만 적용한 스킬 시너지(`hunters_mark`/`berserk_roar`/`shadow_step`)·안전지대 가드·치사 DoT 사망 판정이 투사체/스킬/직접 API 호출에서 누락되기 쉽고, 가방과 상점이 별도 필터 규칙을 쓰면 `380`종 중 `86`종(포션 `32`종 포함)이 UI에서 사라집니다. `damage_monster() -> float` 실피해 반환, 단일 `inventory.classify_item_category()` 분류, 활성 `InputField` 단축키 억제, 그리고 `380/380` 전 아이템 도달성 클로저 회귀 테스트로 모든 교차 경계를 잠가야 합니다.
+
+## 14. Meta-Audit #1 교차-시스템 플레이 가능성·프레임 안정성 교훈 (`docs/audit/meta_audit_report_1.md`)
+- **카탈로그 자기참조 도달성 vs 실제 생성 지형·카메라 도달성 (`META-F001`, `META-F002`, `META-F007`)**:
+  - `FISHING_LOOT_TABLE`과 `BLOCK_DEFS`만 그래프 닫힘으로 검사하면, 실제 지형에서 설산 고도(`min_h=21 > SEA_LEVEL=14`)에 수면 타일이 0개여서 설산 어종이 100% 미획득이거나, 신규 8종 광석이 전부 지하에만 매립되어 `35.2644°` 직교 카메라 레이캐스트로 채굴할 수 없는 교차-시스템 사각지대가 가려집니다. `tests/e2e/test_content_integrity.py`에 실제 `WorldMap` 지형 기반 도달성 테스트를 상시 편입해야 합니다.
+- **오버레이 모달의 시뮬레이션 일시정지 패리티 & 캠프 상한 축출 정책 (`META-F003`, `META-F004`)**:
+  - `INVENTORY`처럼 `sim.mode != PLAYING`으로 일시정지되는 화면과 `_skills_open`/`_milestones_open`처럼 `PLAYING` 위에 뜨는 오버레이를 다르게 처리하면 `INVENTORY → K` 클릭 한 번으로 조용히 일시정지가 해제되어 플레이어가 무방비로 사망합니다. 모든 입력-차단 오버레이는 `modal_open` 단일 조건으로 `sim.step()`을 멈춰야 하며, 상한(`MAX_ELITE_CAMPS=256`)이 있는 영속 테이블은 처치된 1회성 레어보스를 즉시 회수하고 활성 쿨다운 항목을 보존하는 축출 규칙 + 호위 잔여 상태 영속화가 필수입니다.
+- **핫 루프의 숨은 $O(N^2)$ 데이터클래스 비교 · `Enum(int)` 생성 · 텍스처 캐시 키 (`META-F005`, `META-F006`)**:
+  - 프로파일링 결과 `sim.step()` `7.44 ms/tick` 병목의 핵심은 60 Hz 256-캠프 스캔, 매 충돌 호출마다 `BlockId(int)` `IntEnum` 생성, 그리고 `if mob not in sim.monsters:`의 $O(N^2)$ 데이터클래스 값 비교였습니다. 2 Hz 쓰로틀 + 정수 룩업 테이블 + `entity_id` 집합 조회로 **`3.14 ms/tick`**까지 절감했고, `128×128` NPC 텍스처를 `(role, variant)`로 공유 + `32×32` 노이즈 테이블 기반으로 전환해 첫 도시 프리즈를 **`294.7 ms → 16.10 ms`**로 단축했습니다.

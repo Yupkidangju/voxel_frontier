@@ -135,15 +135,26 @@ _MAX_STEP_DT: float = 0.25
 
 
 def _is_finite_real(v: object) -> bool:
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
+    t = type(v)
+    if t is float:
+        return math.isfinite(v)  # type: ignore[arg-type]
+    if t is int:
+        if v.bit_length() <= 1000:  # type: ignore[attr-defined]
+            return True
+    elif isinstance(v, bool) or not isinstance(v, (int, float)):
         return False
     try:
-        return math.isfinite(float(v))
+        return math.isfinite(float(v))  # type: ignore[arg-type]
     except (TypeError, ValueError, OverflowError):
         return False
 
 
 def _finite_or(v: object, default: float = 0.0) -> float:
+    t = type(v)
+    if t is float:
+        return v if math.isfinite(v) else default  # type: ignore[arg-type,return-value]
+    if t is int and v.bit_length() <= 1000:  # type: ignore[attr-defined]
+        return float(v)  # type: ignore[arg-type]
     if not _is_finite_real(v):
         return default
     return float(v)  # type: ignore[arg-type]
@@ -159,6 +170,17 @@ def _clamp_dt(dt: object) -> float | None:
 
 
 def _is_finite_vec3(v: Vec3) -> bool:
+    if type(v) is Vec3:
+        x, y, z = v.x, v.y, v.z
+        if type(x) is float and type(y) is float and type(z) is float:
+            return (
+                math.isfinite(x)
+                and math.isfinite(y)
+                and math.isfinite(z)
+                and -_MAX_ENTITY_COORD <= x <= _MAX_ENTITY_COORD
+                and -_MAX_ENTITY_COORD <= y <= _MAX_ENTITY_COORD
+                and -_MAX_ENTITY_COORD <= z <= _MAX_ENTITY_COORD
+            )
     return (
         isinstance(v, Vec3)
         and _is_finite_real(v.x)
@@ -202,14 +224,17 @@ def _safe_zone_with_margin(sim: SimulationEngine, x: float, z: float, margin: fl
     if not (_is_finite_real(x) and _is_finite_real(z)):
         return None
     fx, fz = float(x), float(z)
-    if max(abs(fx), abs(fz)) > _MAX_ENTITY_COORD:
+    if fx > _MAX_ENTITY_COORD or fx < -_MAX_ENTITY_COORD or fz > _MAX_ENTITY_COORD or fz < -_MAX_ENTITY_COORD:
         return None
     m = max(0.0, float(margin)) if _is_finite_real(margin) else 0.0
     plan = getattr(getattr(sim, "world", None), "settlement_plan", None)
     if plan is None:
         return _safe_zone_at(sim, fx, fz)
     for rec in plan.settlements:
-        if math.hypot(fx - rec.center_x, fz - rec.center_z) <= rec.safe_radius + m:
+        lim = rec.safe_radius + m
+        dx = fx - rec.center_x
+        dz = fz - rec.center_z
+        if dx * dx + dz * dz <= lim * lim:
             return rec
     return None
 
@@ -560,6 +585,21 @@ def _sync_escorts_to_chase(sim: SimulationEngine, leader: MonsterEntity) -> None
             _set_mob_attr(other, "stuck_timer", 0.0)
 
 
+def _camp_dist_sq(px: float, pz: float, meta: Any) -> float:
+    if not isinstance(meta, dict):
+        return float("inf")
+    raw_home = meta.get("home_pos")
+    if not isinstance(raw_home, (list, tuple)) or len(raw_home) < 3:
+        return float("inf")
+    hx = raw_home[0]
+    hz = raw_home[2]
+    if not (_is_finite_real(hx) and _is_finite_real(hz)):
+        return float("inf")
+    dx = float(hx) - px
+    dz = float(hz) - pz
+    return dx * dx + dz * dz
+
+
 def _record_elite_camp(
     sim: SimulationEngine,
     camp_id: str,
@@ -568,18 +608,82 @@ def _record_elite_camp(
     *,
     defeated_day: int | None,
     respawn_ready: bool,
+    remaining_escorts: list[str] | None = None,
+    escorts_day: int | None = None,
 ) -> None:
     camps = getattr(sim, "elite_camps", None)
     if not isinstance(camps, dict):
         return
     if camp_id not in camps and len(camps) >= MAX_ELITE_CAMPS:
-        return
-    camps[camp_id] = {
+        # 1) 구세이브 등에서 잔존한 처치 완료 rare_boss(비-MID_BOSS) 슬롯을 우선 정리한다
+        for stale_cid, stale_meta in list(camps.items()):
+            if not isinstance(stale_meta, dict):
+                camps.pop(stale_cid, None)
+                continue
+            seid = stale_meta.get("enemy_id")
+            if isinstance(seid, str) and seid not in MID_BOSS_IDS and not stale_meta.get("respawn_ready", True):
+                camps.pop(stale_cid, None)
+                if len(camps) < MAX_ELITE_CAMPS:
+                    break
+
+    if camp_id not in camps and len(camps) >= MAX_ELITE_CAMPS:
+        ppos = getattr(getattr(sim, "player", None), "pos", None)
+        px = float(ppos.x) if _is_finite_vec3(ppos) else 0.0
+        pz = float(ppos.z) if _is_finite_vec3(ppos) else 0.0
+        cur_day = int(getattr(getattr(sim, "clock", None), "day_number", 1) or 1)
+
+        # 2) 만료된 쿨타임 또는 비쿨타임(defeated_day is None / respawn_ready=True) 중 가장 먼 캠프를 축출한다
+        victim_cid: str | None = None
+        victim_dist = -1.0
+        for cid, meta in camps.items():
+            if not isinstance(meta, dict):
+                victim_cid = cid
+                break
+            d_day = meta.get("defeated_day")
+            is_active_cd = (
+                not meta.get("respawn_ready", True)
+                and isinstance(d_day, int)
+                and not isinstance(d_day, bool)
+                and (cur_day - d_day) < _MIDBOSS_RESPAWN_DAYS
+            )
+            if not is_active_cd:
+                dsq = _camp_dist_sq(px, pz, meta)
+                if dsq > victim_dist:
+                    victim_dist = dsq
+                    victim_cid = cid
+
+        if victim_cid is not None:
+            camps.pop(victim_cid, None)
+        elif defeated_day is not None and not respawn_ready:
+            # 3) 전 슬롯이 활성 쿨타임인 극한 상황에서도 신규 중간보스 처치 쿨타임은 가장 오래된 쿨타임과 교체 보존한다
+            oldest_cid: str | None = None
+            oldest_day: int | None = None
+            for cid, meta in camps.items():
+                d_day = meta.get("defeated_day") if isinstance(meta, dict) else None
+                val = d_day if isinstance(d_day, int) and not isinstance(d_day, bool) else -1
+                if oldest_day is None or val < oldest_day:
+                    oldest_day = val
+                    oldest_cid = cid
+            if oldest_cid is not None:
+                camps.pop(oldest_cid, None)
+        else:
+            # 활성 쿨타임 256개를 미처치 캠프로 덮어쓰지 않는다
+            return
+
+    entry: dict[str, Any] = {
         "enemy_id": enemy_id,
         "home_pos": home.to_list(),
         "defeated_day": defeated_day,
         "respawn_ready": bool(respawn_ready),
     }
+    if remaining_escorts is not None:
+        entry["remaining_escorts"] = [
+            eid for eid in remaining_escorts[:12]
+            if isinstance(eid, str) and eid in ENEMIES and not ENEMIES[eid].is_boss
+        ]
+    if escorts_day is not None and isinstance(escorts_day, int) and not isinstance(escorts_day, bool):
+        entry["escorts_day"] = max(0, escorts_day)
+    camps[camp_id] = entry
 
 
 def _find_loaded_ground_y(
@@ -810,58 +914,63 @@ def _spawn_escort_squad_for_leader(
     is_solid: Any,
     *,
     max_count: int | None = None,
+    override_escorts: list[str] | None = None,
 ) -> list[MonsterEntity]:
     """리더의 escort_squad 편대를 충돌 자유 로드 청크 위치에 스폰한다(MAX_ACTIVE_MOBS 준수)."""
-    squad = getattr(edef, "escort_squad", ()) or ()
-    total_escorts = sum(max(0, int(cnt)) for _, cnt in squad)
+    if override_escorts is not None:
+        escort_list = [eid for eid in override_escorts if isinstance(eid, str) and eid in ENEMIES and not ENEMIES[eid].is_boss]
+    else:
+        squad = getattr(edef, "escort_squad", ()) or ()
+        escort_list = []
+        for sub_id, cnt in squad:
+            sub_def = ENEMIES.get(sub_id)
+            if sub_def is None or sub_def.is_boss:
+                continue
+            escort_list.extend([sub_id] * max(0, int(cnt)))
+    total_escorts = len(escort_list)
     if total_escorts <= 0:
         return []
     home = _mob_home_pos(leader)
     spawned: list[MonsterEntity] = []
-    escort_idx = 0
-    for sub_id, cnt in squad:
-        sub_def = ENEMIES.get(sub_id)
-        if sub_def is None or sub_def.is_boss:
-            continue
-        for _ in range(max(0, int(cnt))):
-            if max_count is not None and len(spawned) >= max_count:
-                return spawned
+    for escort_idx, sub_id in enumerate(escort_list):
+        sub_def = ENEMIES[sub_id]
+        if max_count is not None and len(spawned) >= max_count:
+            return spawned
+        if len(sim.monsters) >= MAX_ACTIVE_MOBS:
+            prune_excess_mobs(sim, reserve_slots=1)
             if len(sim.monsters) >= MAX_ACTIVE_MOBS:
-                prune_excess_mobs(sim, reserve_slots=1)
-                if len(sim.monsters) >= MAX_ACTIVE_MOBS:
-                    return spawned
-            ang = (math.tau * escort_idx) / max(1, total_escorts)
-            escort_idx += 1
-            ex = leader.pos.x + math.cos(ang) * 3.2
-            ez = leader.pos.z + math.sin(ang) * 3.2
-            epos = _find_clear_loaded_pos(
-                sim,
-                ex,
-                ez,
-                leader.pos.y,
-                _MOB_REGULAR_HALF_W,
-                float(sub_def.size[1]),
-                is_solid,
-                safe_margin=_MOB_REGULAR_HALF_W + _SAFE_ZONE_MOB_BUFFER,
-            )
-            if epos is None:
-                continue
-            sim._mob_seq += 1
-            escort = MonsterEntity(
-                entity_id=f"mob_{sim._mob_seq}",
-                enemy_id=sub_id,
-                pos=epos,
-                hp=float(sub_def.max_hp),
-                max_hp=float(sub_def.max_hp),
-                is_raider=False,
-            )
-            _set_mob_attr(escort, "home_pos", home.copy())
-            _set_mob_attr(escort, "ai_state", _mob_ai_state(leader))
-            _set_mob_attr(escort, "tier", getattr(sub_def, "tier", "regular"))
-            _set_mob_attr(escort, "escort_leader_id", leader.entity_id)
-            _set_mob_attr(escort, "camp_id", camp_id)
-            sim.monsters.append(escort)
-            spawned.append(escort)
+                return spawned
+        ang = (math.tau * escort_idx) / max(1, total_escorts)
+        ex = leader.pos.x + math.cos(ang) * 3.2
+        ez = leader.pos.z + math.sin(ang) * 3.2
+        epos = _find_clear_loaded_pos(
+            sim,
+            ex,
+            ez,
+            leader.pos.y,
+            _MOB_REGULAR_HALF_W,
+            float(sub_def.size[1]),
+            is_solid,
+            safe_margin=_MOB_REGULAR_HALF_W + _SAFE_ZONE_MOB_BUFFER,
+        )
+        if epos is None:
+            continue
+        sim._mob_seq += 1
+        escort = MonsterEntity(
+            entity_id=f"mob_{sim._mob_seq}",
+            enemy_id=sub_id,
+            pos=epos,
+            hp=float(sub_def.max_hp),
+            max_hp=float(sub_def.max_hp),
+            is_raider=False,
+        )
+        _set_mob_attr(escort, "home_pos", home.copy())
+        _set_mob_attr(escort, "ai_state", _mob_ai_state(leader))
+        _set_mob_attr(escort, "tier", getattr(sub_def, "tier", "regular"))
+        _set_mob_attr(escort, "escort_leader_id", leader.entity_id)
+        _set_mob_attr(escort, "camp_id", camp_id)
+        sim.monsters.append(escort)
+        spawned.append(escort)
     return spawned
 
 
@@ -896,6 +1005,25 @@ def spawn_elite_camp(
         prune_excess_mobs(sim, reserve_slots=1)
         if len(sim.monsters) >= MAX_ACTIVE_MOBS:
             return None
+
+    # META-F004: 96m+ 이탈·복귀 시 이미 처치된 호위 부하가 동일 쿨타임 주기 내에 무한 재생성되지 않도록 보존된 잔존 호위 목록을 사용한다
+    cur_day = int(getattr(getattr(sim, "clock", None), "day_number", 1) or 1)
+    camps = getattr(sim, "elite_camps", None)
+    prev_meta = camps.get(camp_id) if isinstance(camps, dict) else None
+    override_escorts: list[str] | None = None
+    prev_escorts_day: int | None = None
+    if isinstance(prev_meta, dict) and prev_meta.get("defeated_day") is None and "remaining_escorts" in prev_meta:
+        raw_rem = prev_meta.get("remaining_escorts")
+        raw_eday = prev_meta.get("escorts_day")
+        eday_ok = (
+            not isinstance(raw_eday, int)
+            or isinstance(raw_eday, bool)
+            or (cur_day - raw_eday) < _MIDBOSS_RESPAWN_DAYS
+        )
+        if isinstance(raw_rem, list) and eday_ok:
+            override_escorts = list(raw_rem)
+            prev_escorts_day = raw_eday if isinstance(raw_eday, int) and not isinstance(raw_eday, bool) else cur_day
+
     sim._mob_seq += 1
     leader = MonsterEntity(
         entity_id=f"elite_{sim._mob_seq}",
@@ -912,8 +1040,24 @@ def spawn_elite_camp(
     _set_mob_attr(leader, "escort_leader_id", None)
     _set_mob_attr(leader, "camp_id", camp_id)
     sim.monsters.append(leader)
-    _record_elite_camp(sim, camp_id, enemy_id, leader_pos, defeated_day=None, respawn_ready=True)
-    _spawn_escort_squad_for_leader(sim, leader, edef, camp_id, is_solid)
+    spawned_escorts = _spawn_escort_squad_for_leader(
+        sim,
+        leader,
+        edef,
+        camp_id,
+        is_solid,
+        override_escorts=override_escorts,
+    )
+    _record_elite_camp(
+        sim,
+        camp_id,
+        enemy_id,
+        leader_pos,
+        defeated_day=None,
+        respawn_ready=True,
+        remaining_escorts=[e.enemy_id for e in spawned_escorts],
+        escorts_day=prev_escorts_day if prev_escorts_day is not None else cur_day,
+    )
     prune_excess_mobs(sim)
     if events is not None and leader in sim.monsters and tier == "rare_boss":
         p = sim.player
@@ -988,10 +1132,19 @@ def summon_rare_boss(
     _set_mob_attr(boss, "escort_leader_id", None)
     _set_mob_attr(boss, "camp_id", cid)
     sim.monsters.append(boss)
-    _record_elite_camp(sim, cid, enemy_id, spawn_pos, defeated_day=None, respawn_ready=True)
     blocked = sim._blocked_structure_cells()
     is_solid = _loaded_solid_query(sim.world, blocked)
-    _spawn_escort_squad_for_leader(sim, boss, edef, cid, is_solid)
+    spawned_escorts = _spawn_escort_squad_for_leader(sim, boss, edef, cid, is_solid)
+    _record_elite_camp(
+        sim,
+        cid,
+        enemy_id,
+        spawn_pos,
+        defeated_day=None,
+        respawn_ready=True,
+        remaining_escorts=[e.enemy_id for e in spawned_escorts],
+        escorts_day=int(getattr(getattr(sim, "clock", None), "day_number", 1) or 1),
+    )
     prune_excess_mobs(sim)
     if isinstance(out_events, list) and boss in sim.monsters:
         out_events.append(make_event(EventKind.BOSS_SPAWN, enemy_id=enemy_id, pos=spawn_pos.to_list(), tier="rare_boss"))
@@ -1080,6 +1233,10 @@ def update_elite_camps(sim: SimulationEngine, events: list[GameEvent]) -> None:
     p = sim.player
     if not _is_finite_vec3(p.pos):
         return
+    px = float(p.pos.x)
+    pz = float(p.pos.z)
+    react_r2 = ELITE_CAMP_REACTIVATE_RADIUS * ELITE_CAMP_REACTIVATE_RADIUS
+    cur_day = int(getattr(getattr(sim, "clock", None), "day_number", 1) or 1)
     active_camp_ids = {
         cid for m in sim.monsters
         if isinstance((cid := getattr(m, "camp_id", None)), str) and cid
@@ -1089,30 +1246,40 @@ def update_elite_camps(sim: SimulationEngine, events: list[GameEvent]) -> None:
             continue
         if camp_id in active_camp_ids:
             continue
-        if not meta.get("respawn_ready", True):
-            def_day = meta.get("defeated_day")
-            if isinstance(def_day, int) and (sim.clock.day_number - def_day) >= _MIDBOSS_RESPAWN_DAYS:
-                eid_check = meta.get("enemy_id")
-                if isinstance(eid_check, str) and eid_check in MID_BOSS_IDS:
-                    meta["respawn_ready"] = True
-                else:
-                    continue
-            else:
-                continue
         eid = meta.get("enemy_id")
-        raw_home = meta.get("home_pos")
         if not isinstance(eid, str) or eid not in ENEMIES:
             continue
+        if not meta.get("respawn_ready", True):
+            if eid not in MID_BOSS_IDS:
+                # META-F004: 처치 완료된 rare_boss 잔존 슬롯 정리 (구세이브 호환)
+                camps.pop(camp_id, None)
+                continue
+            def_day = meta.get("defeated_day")
+            if isinstance(def_day, int) and not isinstance(def_day, bool) and (cur_day - def_day) >= _MIDBOSS_RESPAWN_DAYS:
+                meta["respawn_ready"] = True
+                meta["defeated_day"] = None
+                meta.pop("remaining_escorts", None)
+                meta.pop("escorts_day", None)
+            else:
+                continue
+        raw_home = meta.get("home_pos")
         if not isinstance(raw_home, (list, tuple)) or len(raw_home) < 3:
             continue
-        if not all(_is_finite_real(v) for v in raw_home[:3]):
+        rx, ry, rz = raw_home[0], raw_home[1], raw_home[2]
+        if not (_is_finite_real(rx) and _is_finite_real(ry) and _is_finite_real(rz)):
             continue
-        home = Vec3(float(raw_home[0]), float(raw_home[1]), float(raw_home[2]))
+        hx = float(rx)
+        hy = float(ry)
+        hz = float(rz)
+        dx = px - hx
+        dz = pz - hz
+        if dx * dx + dz * dz > react_r2:
+            continue
+        home = Vec3(hx, hy, hz)
         if not _is_finite_vec3(home):
             continue
-        if math.hypot(p.pos.x - home.x, p.pos.z - home.z) <= ELITE_CAMP_REACTIVATE_RADIUS:
-            if _is_chunk_loaded(sim.world, home.x, home.z):
-                spawn_elite_camp(sim, camp_id, eid, home, events=events)
+        if _is_chunk_loaded(sim.world, hx, hz):
+            spawn_elite_camp(sim, camp_id, eid, home, events=events)
 
 
 def grant_dawn_flawless_bonus(sim: SimulationEngine, events: list[GameEvent]) -> None:
@@ -1284,7 +1451,14 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
     if safe_dt is None:
         return
     dt = safe_dt
-    update_elite_camps(sim, events)
+    # META-F006: 256캠프 60Hz 풀스캔 병목 제거 — 엘리트 캠프 재활성화 스캔을 0.5초(2Hz) 주기로 스로틀링
+    scan_cd = _finite_or(getattr(sim, "_elite_camp_scan_timer", 0.0), 0.0) - dt
+    if scan_cd <= 0.0:
+        if hasattr(sim, "_elite_camp_scan_timer"):
+            sim._elite_camp_scan_timer = 0.5
+        update_elite_camps(sim, events)
+    elif hasattr(sim, "_elite_camp_scan_timer"):
+        sim._elite_camp_scan_timer = scan_cd
     camp_cd = _finite_or(getattr(sim, "_camp_check_timer", 6.0), 6.0) - dt
     if camp_cd <= 0.0:
         if hasattr(sim, "_camp_check_timer"):
@@ -1305,7 +1479,7 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
     live_ids: set[str] = {m.entity_id for m in sim.monsters}
 
     for mob in list(sim.monsters):
-        if mob not in sim.monsters:
+        if mob.entity_id not in live_ids:
             continue
         edef = ENEMIES.get(mob.enemy_id)
         if edef is None:
@@ -1347,16 +1521,32 @@ def update_monsters(sim: SimulationEngine, dt: float, events: list[GameEvent]) -
                         else f"camp_{mob.enemy_id}_{math.floor(home.x)}_{math.floor(home.z)}"
                     )
                     _set_mob_attr(mob, "camp_id", cid)
-                    _record_elite_camp(sim, cid, mob.enemy_id, home, defeated_day=None, respawn_ready=True)
+                    surviving_escorts: list[str] = []
                     for other in list(sim.monsters):
                         if other is mob:
                             continue
                         if getattr(other, "escort_leader_id", None) == mob.entity_id or (
                             getattr(other, "camp_id", None) == cid
                         ):
+                            surviving_escorts.append(other.enemy_id)
                             if other in sim.monsters:
                                 sim.monsters.remove(other)
                             live_ids.discard(other.entity_id)
+                    cur_day = int(getattr(getattr(sim, "clock", None), "day_number", 1) or 1)
+                    prev_camps = getattr(sim, "elite_camps", None)
+                    prev_meta = prev_camps.get(cid) if isinstance(prev_camps, dict) else None
+                    prev_eday = prev_meta.get("escorts_day") if isinstance(prev_meta, dict) else None
+                    eday = prev_eday if isinstance(prev_eday, int) and not isinstance(prev_eday, bool) else cur_day
+                    _record_elite_camp(
+                        sim,
+                        cid,
+                        mob.enemy_id,
+                        home,
+                        defeated_day=None,
+                        respawn_ready=True,
+                        remaining_escorts=surviving_escorts,
+                        escorts_day=eday,
+                    )
                 if mob in sim.monsters:
                     sim.monsters.remove(mob)
                 live_ids.discard(mob.entity_id)
@@ -2390,15 +2580,34 @@ def kill_monster(sim: SimulationEngine, mob: MonsterEntity, events: list[GameEve
         sim.player.gold = min(_MAX_PLAYER_GOLD, max(0, cur_gold) + gold_award)
 
     camp_id = getattr(mob, "camp_id", None)
-    if isinstance(camp_id, str) and camp_id and tier in _ELITE_CAMP_TIERS:
-        _record_elite_camp(
-            sim,
-            camp_id,
-            edef.enemy_id,
-            _mob_home_pos(mob),
-            defeated_day=sim.clock.day_number,
-            respawn_ready=False,
-        )
+    if isinstance(camp_id, str) and camp_id:
+        camps = getattr(sim, "elite_camps", None)
+        if tier == "rare_boss":
+            # META-F004: 처치된 레어보스는 영구 리스폰 대상이 아니므로 elite_camps 슬롯을 즉시 반환한다
+            if isinstance(camps, dict):
+                camps.pop(camp_id, None)
+        elif tier == "mid_boss":
+            _record_elite_camp(
+                sim,
+                camp_id,
+                edef.enemy_id,
+                _mob_home_pos(mob),
+                defeated_day=sim.clock.day_number,
+                respawn_ready=False,
+            )
+        elif isinstance(camps, dict) and camp_id in camps:
+            # META-F004: 호위 부하 처치 시 현재 잔존 호위 목록을 즉시 갱신해 재로드/이탈 복귀 무한 파밍을 차단한다
+            meta = camps.get(camp_id)
+            if isinstance(meta, dict) and meta.get("defeated_day") is None:
+                surviving = [
+                    other.enemy_id
+                    for other in sim.monsters
+                    if getattr(other, "camp_id", None) == camp_id
+                    and getattr(other, "tier", "regular") not in _ELITE_CAMP_TIERS
+                    and not ENEMIES.get(other.enemy_id, edef).is_boss
+                ]
+                meta["remaining_escorts"] = surviving
+                meta["escorts_day"] = int(getattr(getattr(sim, "clock", None), "day_number", 1) or 1)
 
     bname = tr(edef.name_key)
     if tier == "mid_boss":

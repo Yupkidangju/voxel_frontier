@@ -1609,6 +1609,7 @@ def build_npc_model(
     eye_col = color.rgb32(15, 23, 42)
     boot_col = color.rgb32(68, 44, 28)
 
+    variant_idx = 0
     if canonical_role == "shopkeeper":
         leg_rgb = (51, 65, 85)
         torso_rgb = (5, 150, 105)
@@ -1655,7 +1656,8 @@ def build_npc_model(
     torso_col = color.rgb32(*torso_rgb)
     sleeve_col = color.rgb32(*sleeve_rgb)
     npc_tex_kind = f"npc_{canonical_role}"
-    npc_tex_seed = sum((i + 1) * ord(ch) for i, ch in enumerate(npc_id or canonical_role)) & 0xFFFF
+    seed_key = f"{canonical_role}:{variant_idx}"
+    npc_tex_seed = sum((i + 1) * ord(ch) for i, ch in enumerate(seed_key)) & 0xFFFF
     npc_tex = load_character_texture_128(npc_tex_kind, (torso_rgb, sleeve_rgb, accent_rgb), seed=npc_tex_seed)
 
     # 하체 (발 원점 y=0.0, 친근한 1.65m 복셀 체형)

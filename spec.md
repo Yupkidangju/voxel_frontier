@@ -13,7 +13,7 @@
 
 ## 2. 프로젝트 식별 정보
 - **프로젝트명 [Assumption]**: 복셀 프론티어 (`Voxel Frontier`)
-- **패키지 경로**: `src/voxel_frontier` (`58` `.py` 모듈, `ko.json`·`registry.json` 포함 `60`, `44,006` LOC; 외부 개발 CLI `tools/import_glb.py` `3,263` LOC)
+- **패키지 경로**: `src/voxel_frontier` (`58` `.py` 모듈, `ko.json`·`registry.json` 포함 `60`, `44,448` LOC; 외부 개발 CLI `tools/import_glb.py` `3,263` LOC)
 - **버전**: `0.8.0` (Phases 1~4 구현, Turn 12 감사 보완 및 Turn 13 재감사 `PASS` 최종 승인 릴리스)
 - **런타임**: Python `3.11+` (검증 환경: `3.12.16`)
 - **플랫폼**: 데스크톱 (Windows / macOS / Linux; Windows 배포판 PyInstaller `--onedir` + 원격 Linux 검증은 `xvfb-run` 오프스크린 포함)
@@ -126,15 +126,16 @@ voxel_frontier/
 │   └── audit/
 │       ├── audit_report_1.md ~ audit_report_11.md # Turn 1~11 독립 감사 리포트 (v0.7.1 최종 승인 PASS)
 │       ├── audit_report_12.md    # Turn 12 v0.8.0 전수 실실행 종합 감사 리포트 (HOLD → 2 Critical + 17 Major + 11 Minor 보완)
-│       └── audit_report_13.md    # Turn 13 v0.8.0 독립 재감사 리포트 (PASS — Turn 12 31/31 + 보너스 5건 Verified, 릴리스 최종 승인)
+│       ├── audit_report_13.md    # Turn 13 v0.8.0 독립 재감사 리포트 (PASS — Turn 12 31/31 + 보너스 5건 Verified, 릴리스 최종 승인)
+│       └── meta_audit_report_1.md # Meta-Audit #1 교차-시스템 플레이 가능성·프레임 안정성 감사 리포트 (META-F001~F009 보완)
 ├── saves/                        # 런타임 생성 월드 슬롯 (gitignore)
 ├── logs/                         # 런타임 회전 로그 (심볼릭 링크 거부, gitignore)
 ├── .cache/                       # 런타임 생성 오디오/아틀라스 캐시 (gitignore)
 ├── src/
-│   └── voxel_frontier/           # 58개 .py 모듈 (ko.json·registry.json 포함 60, 44,006 LOC)
+│   └── voxel_frontier/           # 58개 .py 모듈 (ko.json·registry.json 포함 60, 44,448 LOC)
 │       ├── __init__.py
 │       ├── __main__.py
-│       ├── app.py                # Ursina 엔트리포인트, 34 EventKind, 4스킬 R/V/C/X·K 모달·검색창 입력 격리·7슬롯 해제·7제작대 탭·--self-check models=0
+│       ├── app.py                # Ursina 엔트리포인트, 34 EventKind, 4스킬 R/V/C/X(비탑승 전투 시 4번 스킬 우선)·K/J/Victory 일시정지·검색창 입력 격리·7슬롯 해제·7제작대 탭·--self-check models=0
 │       ├── core/
 │       │   ├── __init__.py
 │       │   ├── config.py         # VOXEL_FRONTIER_HOME / sys.frozen / OS 사용자 데이터 경로 해석
@@ -162,8 +163,8 @@ voxel_frontier/
 │       │       └── registry.json # Opt-in .glb 레지스트리 (초기 {"schema_version": 1, "models": {}}, 번들 .glb 0건)
 │       ├── world/
 │       │   ├── __init__.py
-│       │   ├── generator.py      # 무한 바이옴/광석(8신규)/원목(3신규)/약초(8신규) + sample_column() 비트 동일 유지
-│       │   ├── chunk.py          # Chunk 캐시, 4종 원목 인식, SEC-F008 보호 블록 델타 필터
+│       │   ├── generator.py      # 무한 바이옴/광석 8종 지표 노두·SNOW>=29/원목 3/약초 8 + sample_column() 비트 동일 유지
+│       │   ├── chunk.py          # Chunk 캐시, 정수 고속 충돌 테이블, 4종 원목 인식, SEC-F008 보호 블록 델타 필터
 │       │   ├── mesher.py         # ATLAS_GRID=8, 40블록, 약초 교차 쿼드(16v/8t), Panda3D 전면 와인딩(bad_winding=0)
 │       │   ├── physics.py        # 복셀 AABB 충돌, 수면 부력, 로드 전용 DDA 레이캐스트
 │       │   └── settlements.py    # 결정론적 SettlementPlan(LRU-32), 거점/A* 도로/아치형 다리/안전지대
@@ -176,24 +177,24 @@ voxel_frontier/
 │       │   ├── day_night.py      # DayNightClock to_dict/from_dict, advance_to_morning()
 │       │   ├── economy.py        # 2계층 제로-차익거래(22구매/374판매/6보호, hyb=0/1 차익 0, 마진 1.2797), HARVEST_YIELD_ELIGIBLE_BLOCKS
 │       │   ├── save_store.py     # 2단계 3파일 원자적 커밋, 심볼릭 링크·손상 JSON·meta.slot_id 방어
-│       │   ├── persistence.py    # 스키마 v4, v1~v3 → v4 마이그레이션, chest+large_chest, active_bosses(8)·escorts(24), SEC-F012 화이트리스트
+│       │   ├── persistence.py    # 스키마 v4, v1~v3 → v4 마이그레이션(레벨 스킬 소급 해금), chest+large_chest, active_bosses(8)·escorts(24), remaining_escorts, SEC-F012 화이트리스트
 │       │   ├── landmarks.py      # 4바이옴 유적 (4종 원목 인식)
-│       │   ├── lifestyle.py      # 6작물, 12어종 낚시(crystal_fishing_rod 7.5/0.25), 100소비품(스킬서 9·미끼 5·폭탄 3·상태 정화)
+│       │   ├── lifestyle.py      # 6작물, 12어종 낚시(설산 경계 강·dy=-12..0·crystal_fishing_rod 7.5/0.25), 100소비품(스킬서 9·미끼 5·폭탄 3·상태 정화)
 │       │   ├── defense.py        # 4포탑(투사체 명중 상태이상), 5함정, 철문/강화성벽, 로드 청크 가드
 │       │   ├── transport.py      # 공유 _teleport_player_to(), 관성 수레/나룻배, 탈것 회수, 웨이포인트
-│       │   ├── bosses.py         # 40몬스터/16보스, 특수 화살 6종·폭탄 3종·장판, 3단계 리쉬/부하/디스폰/elite_camps, MAX_ACTIVE_MOBS=36, 14점 안전지대
+│       │   ├── bosses.py         # 40몬스터/16보스, 특수 화살 6종·폭탄 3종·장판, 3단계 리쉬/부하/디스폰/elite_camps(2Hz·쿨다운 보호·remaining_escorts), MAX_ACTIVE_MOBS=36, 14점 안전지대
 │       │   ├── milestones.py     # 개척 마일스톤 8종 평가 및 보상
 │       │   ├── settlements_runtime.py # 우호 NPC, 포탈, 여관 휴식(부정 상태 정화)
 │       │   ├── status.py         # 9종 공용 상태이상 엔진(poison=3.5 SSoT, DoT/보스 면역/보호막/정화/직렬화 정제)
-│       │   └── simulation.py     # 코디네이터 (1,979 LOC) + 천연 harvest_yield_bonus 가드·DoT 즉시 사망·작물 고유 씨앗·4스킬·7슬롯 스탯 캐시
+│       │   └── simulation.py     # 코디네이터 (1,980 LOC) + 천연 harvest_yield_bonus 가드·DoT 즉시 사망·작물 고유 씨앗·4스킬·7슬롯 스탯 캐시
 │       ├── audio/
 │       │   ├── __init__.py
 │       │   └── synth.py          # SYNTH_VERSION=3 순수 Python WAV 29종 (멀티바 BGM 6 + SFX 23)
 │       └── render/
 │           ├── __init__.py
-│           ├── atlas.py          # ATLAS_VERSION=4 (8×8 512×512) + 128×128 캐릭터 텍스처 + PIL 그림자/비네트
+│           ├── atlas.py          # ATLAS_VERSION=4 (8×8 512×512) + 고속 128×128 캐릭터 텍스처 + PIL 그림자/비네트
 │           ├── shaders.py        # 인라인 GLSL 130 지형·수면 셰이더 + 폴백 헬퍼
-│           ├── mesh_builders.py  # 40몬스터(중간보스 왕관/레어보스 링)·영웅·5역할 NPC + 128×128 텍스처
+│           ├── mesh_builders.py  # 40몬스터(중간보스 왕관/레어보스 링)·영웅·5역할 NPC(역할·변형 공유 128×128 텍스처)
 │           ├── model_loader.py   # Opt-in .glb 지연 로더·필수 64-hex SHA-256/height/schema 검증·SHA/템플릿 캐시·setPos/setColorScale·0ms 폴백
 │           ├── vfx.py            # 엔티티 풀링 기반 바운스 3D 파편·슬래시·충격파·예고 링·PhysicsCue VFX
 │           ├── ui_theme.py       # 시맨틱/거점/보스 티어/상태이상/미니맵 정예·레어보스 토큰 및 한글 폰트 로더
@@ -201,14 +202,15 @@ voxel_frontier/
 │           ├── entity_renderer.py# 40몬스터·5역할 NPC·Opt-in try_build_glb_rig() Panda3D 호환 훅·절차적 폴백·플로팅 텍스트 풀
 │           ├── audio_player.py   # set_ambient/stop_ambient(60Hz setVolume dirty-check), SFX/BGM 채널
 │           └── hud.py            # 7슬롯(전 슬롯 [정보]·10종 확장 스탯 툴팁)·54배낭(380/380 필터)·36상자·8제작대 11탭/검색·상점 필터·4스킬바·show_skills·상태이상 바·SEC-F013 정제
-└── tests/                        # 54 테스트 모듈, 858 수집 항목 (기존 + M1~M5 + G1~G5 + S1~S4 + Turn 4~9/12 + v0.8.0 Phase 1~4 + e2e)
+└── tests/                        # 55 테스트 모듈, 868 수집 항목 (기존 + M1~M5 + G1~G5 + S1~S4 + Turn 4~9/12 + Meta-Audit #1 + v0.8.0 Phase 1~4 + e2e)
     ├── test_world_generation.py ... test_turn9_audit_regressions.py
     ├── test_v080_phase1.py       # v0.8.0 Phase 1 기반·7슬롯·9상태이상·v4 마이그레이션·3단계 리쉬
     ├── test_v080_phase2.py       # v0.8.0 Phase 2 380아이템·298레시피·제로차익·15스킬·40몬스터/16보스
     ├── test_glb_pipeline.py      # v0.8.0 Phase 3 tools/import_glb.py·model_loader.py·128×128 통일·빈 레지스트리
     ├── test_v080_phase4_hud.py   # v0.8.0 Phase 4 UI/HUD 개편·K 스킬 모달·0회 dirty-check·_click_kw
     ├── test_turn12_audit_regressions.py # Turn 12 감사 회귀 스위트 (17건: 2 Critical + 17 Major + 11 Minor + XPF-F008)
-    └── e2e/                      # Tier 1~4(기존 + gfx-phys-v1 + settlement), 콘텐츠 무결성(380/380 도달성), 계약/AST 보안, 렌더 스텁
+    ├── test_meta_audit_1_regressions.py # Meta-Audit #1 회귀 스위트 (9건: META-F001~F009)
+    └── e2e/                      # Tier 1~4(기존 + gfx-phys-v1 + settlement), 콘텐츠 무결성(380/380 + 실월드 도달성), 계약/AST 보안, 렌더 스텁
 ```
 
 ## 9. 핵심 동작 정의 및 상태 전이
@@ -219,14 +221,14 @@ TITLE <-> WORLD_SELECT (Esc / 뒤로)
 WORLD_SELECT -> PLAYING (새 월드 생성 Enter / 불러오기)
 PLAYING <-> PAUSED (Esc; _keybinds_open 시 Esc로 show_paused 복귀)
 PLAYING <-> INVENTORY (I 또는 7종 제작대 F -> 매칭 탭 오픈; 검색창 포커스 중 단축키 억제)
-PLAYING <-> SKILLS 모달 (K 또는 인벤토리 [스킬 (K)] / 검색 비활성 INVENTORY 중 K; K/Esc로 닫기)
+PLAYING <-> SKILLS 모달 (K 또는 인벤토리 [스킬 (K)] / 검색 비활성 INVENTORY 중 K; K/Esc로 닫기, 열람 중 시뮬레이션 일시정지)
 PLAYING <-> STORAGE (F on chest / large_chest)
 PLAYING <-> WAYPOINT (F on waypoint_obelisk)
 PLAYING <-> SHOP (F on city shop/shopkeeper; Esc 닫기)
 PLAYING <-> PORTAL (F on city/village portal/portal_keeper; Esc 닫기)
 PLAYING <-> INN (F on city/village/roadside inn/innkeeper; Esc 닫기)
-PLAYING <-> MILESTONES 오버레이 (J; Esc로 닫기)
-PLAYING -> VICTORY 모달 (3대 메인 보스 전원 처치 1회; 계속 탐험하기)
+PLAYING <-> MILESTONES 오버레이 (J; Esc로 닫기, 열람 중 시뮬레이션 일시정지)
+PLAYING -> VICTORY 모달 (3대 메인 보스 전원 처치 1회; 계속 탐험하기, 열람 중 시뮬레이션 일시정지)
 PLAYING -> DEAD (hp <= 0; DoT 치사 틱 즉시 전이) -> PLAYING (Respawn 버튼)
 PAUSED -> TITLE (저장 시도 → 상태/오디오 초기화 → 타이틀)
 ```
@@ -244,12 +246,12 @@ PAUSED -> TITLE (저장 시도 → 상태/오디오 초기화 → 타이틀)
 | `우클릭` | 보조 동작 | 블록/건물=빠른 배치, 음식/물약/스킬서/미끼/투척 폭탄(`frost_bomb`/`fire_bomb`/`shock_orb`)=섭취·사용, 무기=강공격(스태미나 `18`, `1.55x`) |
 | `Tab` / `B` | 건축 고스트 프리뷰 모드 토글 | `build_mode` ON/OFF + 범위 링 |
 | `T` | 건축물 90° 회전 (`build_rotation`) | `build_mode` 시 적용 |
-| `R` / `V` / `C` / `X` | 장착된 액티브 스킬 1 / 2 / 3 / 4 | `sim.player.equipped_skills[0..3]` (기본 `whirlwind`/`ground_slam`/`vital_surge` + 4번 슬롯, HUD 버튼 클릭 가능; `X`는 반경 `6.0` 내 탈것 회수 우선) |
-| `K` | 스킬 로드아웃 모달 토글 | `15`종 스킬 중 `4`슬롯 장착/해제 (`PLAYING` 및 검색 비활성 `INVENTORY`에서 지원) |
+| `R` / `V` / `C` / `X` | 장착된 액티브 스킬 1 / 2 / 3 / 4 | `sim.player.equipped_skills[0..3]` (기본 `whirlwind`/`ground_slam`/`vital_surge` + 4번 슬롯, HUD 버튼 클릭 가능; `X`는 비탑승 교전 중 4번 스킬 우선, 비전투·탑승 시 반경 `6.0` 내 탈것 회수 우선) |
+| `K` | 스킬 로드아웃 모달 토글 | `15`종 스킬 중 `4`슬롯 장착/해제 (`PLAYING` 및 검색 비활성 `INVENTORY`에서 지원; 열람 중 시뮬레이션 일시정지) |
 | `F` | 상호작용 | 도시 상점/상인(`SHOP`)·도시/마을 포탈/관리인(`PORTAL`)·여관/여관 주인(`INN`)·도시 공용 제작 시설·우호 NPC 대화 / 낚아올리기/하차/묘비 회수/탑승/작물 수확/모닥불(최초 점화+회복+부활 지정)/`7`종 제작대 **해당 제작 탭 바로 열기**/보관함(`chest`/`large_chest`)/웨이포인트/제단 안치/문 토글 |
-| `X` | 근처/탑승 탈것 회수 / 4번 스킬 | 반경 `6.0` 내 배치·탑승 중인 `minecart`/`rowboat` 원자적 회수 우선(탈것 근접 시 HUD `[X] 회수` 힌트), 없을 시 4번 스킬 시전 |
+| `X` | 근처/탑승 탈것 회수 / 4번 스킬 | 비탑승·안전지대 외곽·`16m` 내 교전 몬스터 존재·4번 스킬 장착 시 4번 스킬 우선; 그 외 반경 `6.0` 내 배치·탑승 중인 `minecart`/`rowboat` 원자적 회수 우선(탈것 근접 시 HUD `[X] 회수` 힌트), 탈것 부재 시 4번 스킬 시전 |
 | `I` | 인벤토리(`7`슬롯·`54`칸)/`8`제작대 `11`탭 제작/강화 패널 토글 | 제작 검색창 포커스 중에는 단축키 억제(`Enter` 적용 / `Esc` 닫기) |
-| `J` | 개척 마일스톤 & 보스·제단 진행 패널 토글 | `PLAYING` 중 오버레이 |
+| `J` | 개척 마일스톤 & 보스·제단 진행 패널 토글 | `PLAYING` 중 오버레이 (열람 중 시뮬레이션 일시정지) |
 | `M` | 미니맵 확장 토글 | |
 | `F5` | 즉시 수동 저장 | 토스트 메시지 표시 (`--no-save` 시 건너뜀) |
 | `Esc` | 열린 패널(`SHOP`/`PORTAL`/`INN`/`INVENTORY`/`STORAGE`/`WAYPOINT`/`SKILLS`)/조작키/마일스톤 닫기 또는 일시정지 | `WORLD_SELECT`에서는 `TITLE` 복귀 |
@@ -529,6 +531,7 @@ class BlockId(IntEnum):  # 40종 (0..39)
 - **Phase 3 (Opt-in `.glb` 인프라 & `128×128` 통일)**: `tools/import_glb.py`(`src/` 외부 개발 도구, `1,024,000 → 1,382` tris `50.7 KB` 리깅 보존 + `128×128` PNG 베이크 + 원자적 스테이징 `--verify`/`--remove`), `data/models/registry.json`(초기 `{}` · 번들 `.glb` `0`건), `render/model_loader.py`(지연 엔진 import·심링크/경계/필수 64-hex SHA-256·`height`/`schema_version` Fail-Closed·SHA/템플릿 캐시·Panda3D `setPos`/`setColorScale` 호환·`0ms` 폴백), `voxel_frontier.spec` `data/models` 번들링, `--self-check` `models=0`, `render/atlas.py` `build_character_texture_128()` 기반 영웅·`40`몬스터·`5`역할 NPC `128×128` 텍스처 통일.
 - **Phase 4 (UI/HUD 전면 개편 & `ko.json` `1,280`키)**: `hud.py` `7`슬롯 장비(전 슬롯 `[정보]`·10종 확장 스탯 툴팁)·세트 요약·`54`배낭(`380/380` 통일 필터/정렬/병합)·`36`상자·`8`제작대 `11`탭/검색(포커스 시 전역 단축키 억제)·상점 카테고리 필터·`4`스킬바(`R/V/C/X`)·`show_skills(sim)`(`K`/`Esc`)·상태이상 바(`STATUS_NEG_BG`/`STATUS_POS_BG`)·보스 티어/호위 바·미니맵 정예/레어보스 핍(정상 프레임 `.text` 쓰기 `0`회, 전 모달 `**_click_kw`), `app.py` `5`종 신규 콜백·`K` 키·`_skills_open` 격리·`7`슬롯 해제·`7`제작대 탭, `ko.json` `1,280`키(약어 충돌 `0`건).
 - **Turn 12~13 종합 감사 보완 및 최종 승인 (`docs/audit/audit_report_12.md` → `audit_report_13.md` `PASS`)**: `Critical` 2건(`DBG-F036` `harvest_yield_bonus` 배치 블록 복제 차단, `DBG-F037` `large_chest` 영속화 보존) + `Major` 17건(`IMP-F024`~`F026`, `DBG-F038`~`F049`, `SEC-F009`~`F010`) + `Minor` 11건(`IMP-F027`~`F030`, `DBG-F050`~`F053`, `SEC-F011`~`F013`) + `XPF-F008`(`tests/test_turn12_audit_regressions.py`) 전량 수정 및 Turn 13 독립 재감사 **`31/31 + 5` `Verified` (`PASS`)** 확정.
+- **Meta-Audit #1 플레이 가능성·프레임 안정성 보완 (`docs/audit/meta_audit_report_1.md`, `[Unreleased]` `v0.8.1` 준비)**: `META-F001`~`META-F009` 전량 수정 — `SEA_LEVEL=14` 유지 + 설산 경계 강 낚시·`dy=-12..0` 탐색, 신규 `8`종 광석 지표 노두(`surf > 0`)·`SNOW >= 29`·`tin`/`silver`/`rune_stone` 보조 드랍, `K`/`J`/`Victory` 모달 시뮬레이션 일시정지, `elite_camps` 처치 레어보스 정리·쿨다운 보호 축출·`remaining_escorts` 영속화, `128×128` NPC 텍스처 공유·`3.31 ms/tex`(첫 도시 `16.10 ms`), `sim.step()` 2 Hz 스캔·정수 충돌 테이블·$O(1)$ 조회(`3.14 ms/tick`), 실월드 도달성 E2E + CI `compileall ... tools`, `X` 비탑승 전투 4번 스킬 우선, 레거시 `v1~v3 → v4` 레벨 스킬 소급 해금 및 `tests/test_meta_audit_1_regressions.py`(`9`건) 추가.
 
 ## 16. 명령 및 검증 기준
 - 런타임 의존성 설치: `pip install -r requirements.txt`

@@ -38,6 +38,14 @@ _TERRAIN_SKIP_BLOCKS: frozenset[BlockId] = frozenset(
         BlockId.CRYSTAL_LOG,
     )
 )
+# META-F006: AABB/레이캐스트 핫 루프에서 BlockId Enum 반복 생성을 제거하는 원시 정수 테이블
+_SOLID_BLOCK_IDS_INT: frozenset[int] = frozenset(int(bid) for bid, bdef in BLOCKS.items() if bdef.solid)
+_WATER_BLOCK_INT: int = int(BlockId.WATER)
+_MAX_BLOCK_INT: int = max(int(bid) for bid in BlockId)
+_BLOCK_ID_BY_INT: tuple[BlockId, ...] = tuple(
+    BlockId(i) if i in BlockId._value2member_map_ else BlockId.AIR
+    for i in range(_MAX_BLOCK_INT + 1)
+)
 
 
 def _parse_canon_ints(raw: object, expected_count: int) -> tuple[int, ...] | None:
@@ -120,7 +128,8 @@ class Chunk:
     def get(self, lx: int, y: int, lz: int) -> BlockId:
         if y < 0 or y >= WORLD_HEIGHT or lx < 0 or lx >= CHUNK_SIZE or lz < 0 or lz >= CHUNK_SIZE:
             return BlockId.AIR
-        return BlockId(self.blocks[(y * CHUNK_SIZE + lz) * CHUNK_SIZE + lx])
+        raw = self.blocks[(y * CHUNK_SIZE + lz) * CHUNK_SIZE + lx]
+        return _BLOCK_ID_BY_INT[raw] if raw <= _MAX_BLOCK_INT else BlockId.AIR
 
     def set(self, lx: int, y: int, lz: int, block_id: BlockId) -> None:
         if y < 0 or y >= WORLD_HEIGHT or lx < 0 or lx >= CHUNK_SIZE or lz < 0 or lz >= CHUNK_SIZE:
@@ -322,15 +331,51 @@ class WorldMap:
         return (cx, cz) in self.chunks
 
     def is_solid(self, x: int, y: int, z: int) -> bool:
+        if type(x) is int and type(y) is int and type(z) is int:
+            if y < 0:
+                return True
+            if y >= WORLD_HEIGHT:
+                return False
+            cx = x >> 4
+            cz = z >> 4
+            chunk = self.chunks.get((cx, cz))
+            if chunk is None:
+                chunk = self.ensure_chunk(cx, cz)
+            return chunk.blocks[((y << 4) | (z & 15)) << 4 | (x & 15)] in _SOLID_BLOCK_IDS_INT
         return BLOCKS[self.get_block(x, y, z)].solid
 
     def is_solid_if_loaded(self, x: int, y: int, z: int) -> bool:
+        if type(x) is int and type(y) is int and type(z) is int:
+            if y < 0:
+                return True
+            if y >= WORLD_HEIGHT:
+                return False
+            chunk = self.chunks.get((x >> 4, z >> 4))
+            if chunk is None:
+                return False
+            return chunk.blocks[((y << 4) | (z & 15)) << 4 | (x & 15)] in _SOLID_BLOCK_IDS_INT
         return BLOCKS[self.get_block_if_loaded(x, y, z)].solid
 
     def is_water(self, x: int, y: int, z: int) -> bool:
+        if type(x) is int and type(y) is int and type(z) is int:
+            if y < 0 or y >= WORLD_HEIGHT:
+                return False
+            cx = x >> 4
+            cz = z >> 4
+            chunk = self.chunks.get((cx, cz))
+            if chunk is None:
+                chunk = self.ensure_chunk(cx, cz)
+            return chunk.blocks[((y << 4) | (z & 15)) << 4 | (x & 15)] == _WATER_BLOCK_INT
         return self.get_block(x, y, z) == BlockId.WATER
 
     def is_water_if_loaded(self, x: int, y: int, z: int) -> bool:
+        if type(x) is int and type(y) is int and type(z) is int:
+            if y < 0 or y >= WORLD_HEIGHT:
+                return False
+            chunk = self.chunks.get((x >> 4, z >> 4))
+            if chunk is None:
+                return False
+            return chunk.blocks[((y << 4) | (z & 15)) << 4 | (x & 15)] == _WATER_BLOCK_INT
         return self.get_block_if_loaded(x, y, z) == BlockId.WATER
 
     def _water_surface_y_in_chunk(self, chunk: Chunk, lx: int, wy: int, lz: int) -> float | None:

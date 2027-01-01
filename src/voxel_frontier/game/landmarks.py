@@ -62,12 +62,12 @@ def _conflicts_with_settlement_or_road(plan: object | None, wx: int, wz: int) ->
                     return True
     return False
 
-# 바이옴별 차별화된 보물 상자 전리품 (초원 유적에서 철 광석 초반 스킵 제거)
+# 바이옴별 차별화된 보물 상자 전리품 (초원 유적에서 철 광석 초반 스킵 제거, v0.8.1 신규 3광석 보조 공급)
 BIOME_LOOT_TABLES: dict[BiomeId, tuple[tuple[str, int], ...]] = {
     BiomeId.MEADOW_RIVER: (("berry", 5), ("wheat_seed", 4), ("fiber", 4), ("coal", 3)),
-    BiomeId.FOREST: (("wood_log", 6), ("copper_ore", 3), ("raw_meat", 2), ("slime_gel", 3)),
-    BiomeId.ROCK_SNOW_MOUNTAIN: (("iron_ingot", 4), ("coal", 6), ("hp_potion", 2), ("cobblestone", 8)),
-    BiomeId.ANCIENT_CRYSTAL: (("crystal_shard", 4), ("power_elixir", 1), ("ration", 2), ("crystal_block", 1)),
+    BiomeId.FOREST: (("wood_log", 6), ("copper_ore", 3), ("tin_ore", 3), ("raw_meat", 2), ("slime_gel", 3)),
+    BiomeId.ROCK_SNOW_MOUNTAIN: (("iron_ingot", 4), ("silver_ore", 3), ("coal", 6), ("hp_potion", 2), ("cobblestone", 8)),
+    BiomeId.ANCIENT_CRYSTAL: (("crystal_shard", 4), ("rune_stone_ore", 3), ("power_elixir", 1), ("ration", 2), ("crystal_block", 1)),
 }
 
 
