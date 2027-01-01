@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 교훈 및 엔지니어링 회고 (`LESSONS_LEARNED.md`)
 
-> 문서 버전: `0.8.0` (Phases 1~4 구현 및 Turn 12~13 재감사 `PASS` 승인 완료) | 기준 문서: `spec.md`, `DESIGN_DECISIONS.md`, `CHANGELOG.md`
+> 문서 버전: `0.8.1` (`v0.8.0` Phases 1~4 + Turn 12~13 재감사 `PASS` + Meta-Audit #1 & Meta Re-Audit #1 하드닝 완료) | 기준 문서: `spec.md`, `DESIGN_DECISIONS.md`, `CHANGELOG.md`
 
 본 문서는 Phase 1~4 개발, Turn 1~13 독립 감사(`docs/audit/audit_report_1.md`~`audit_report_13.md`), Windows PyInstaller 패키징(`c799600`), `v0.5.0` 유기적 연결성·완성도 업그레이드(M1~M5 + E2E + Final F22), `v0.6.0` 그래픽·물리 표현 업그레이드(G1~G5 + E2E `gfx-phys-v1` + Final `F18`), `v0.7.0` 거점·도로·다리·포탈·상점·안전지대 업그레이드(S1~S4 + E2E + Final `F16`), `v0.7.1` Turn 9~11 감사 보완(`PASS` 최종 승인), 그리고 `v0.8.0` Phases 1~4 및 Turn 12~13 감사 보완(`PASS` 최종 승인) 과정에서 실제로 발견·해결한 핵심 엔지니어링 교훈을 정리합니다.
 

@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 마스터 명세서 (`spec.md`)
 
-> 문서 버전: `0.8.0` (Phases 1~4 구현 및 Turn 12~13 재감사 `PASS` 승인 완료, `ADR-015`~`ADR-018`) | 작성일: `2026-12-21` (최신 동기화: `2026-12-30`) | 언어: 한국어 (`ko`)
+> 문서 버전: `0.8.1` (`v0.8.0` Phases 1~4 + Turn 12~13 재감사 `PASS` + Meta-Audit #1 & Meta Re-Audit #1 하드닝 완료, `ADR-015`~`ADR-018`) | 작성일: `2026-12-21` (최신 동기화: `2027-01-01`) | 언어: 한국어 (`ko`)
 > 준수 기준: `GHack/AGENTS.md` (D3D Protocol v1.4), `GHack/AI_IMPLEMENTATION_DOC_STANDARD.md`  
 > 표기 규칙: 사용자 인터뷰로 확정된 항목은 **확정**, 에이전트가 보완한 기본값은 **[Assumption]** 으로 표기합니다.
 
@@ -13,8 +13,8 @@
 
 ## 2. 프로젝트 식별 정보
 - **프로젝트명 [Assumption]**: 복셀 프론티어 (`Voxel Frontier`)
-- **패키지 경로**: `src/voxel_frontier` (`58` `.py` 모듈, `ko.json`·`registry.json` 포함 `60`, `44,448` LOC; 외부 개발 CLI `tools/import_glb.py` `3,263` LOC)
-- **버전**: `0.8.0` (Phases 1~4 구현, Turn 12 감사 보완 및 Turn 13 재감사 `PASS` 최종 승인 릴리스)
+- **패키지 경로**: `src/voxel_frontier` (`58` `.py` 모듈, `ko.json`·`registry.json` 포함 `60`, `44,452` LOC; 외부 개발 CLI `tools/import_glb.py` `3,263` LOC)
+- **버전**: `0.8.1` (`v0.8.0` 정식 릴리스 + Meta-Audit #1 & Meta Re-Audit #1 `META-F001`~`F009`/`F011` 플레이 가능성·프레임 안정성 하드닝 패치)
 - **런타임**: Python `3.11+` (검증 환경: `3.12.16`)
 - **플랫폼**: 데스크톱 (Windows / macOS / Linux; Windows 배포판 PyInstaller `--onedir` + 원격 Linux 검증은 `xvfb-run` 오프스크린 포함)
 - **기본 언어**: 한국어 (`ko`), 문자열 테이블 분리(`data/i18n/ko.json`, `1,280`키)로 다국어 확장 가능
@@ -127,15 +127,16 @@ voxel_frontier/
 │       ├── audit_report_1.md ~ audit_report_11.md # Turn 1~11 독립 감사 리포트 (v0.7.1 최종 승인 PASS)
 │       ├── audit_report_12.md    # Turn 12 v0.8.0 전수 실실행 종합 감사 리포트 (HOLD → 2 Critical + 17 Major + 11 Minor 보완)
 │       ├── audit_report_13.md    # Turn 13 v0.8.0 독립 재감사 리포트 (PASS — Turn 12 31/31 + 보너스 5건 Verified, 릴리스 최종 승인)
-│       └── meta_audit_report_1.md # Meta-Audit #1 교차-시스템 플레이 가능성·프레임 안정성 감사 리포트 (META-F001~F009 보완)
+│       ├── meta_audit_report_1.md # Meta-Audit #1 교차-시스템 플레이 가능성·프레임 안정성 감사 리포트 (META-F001~F009 보완)
+│       └── meta_audit_report_2.md # Meta Re-Audit #1 독립 재감사 리포트 (META-F001~F007·F009 Verified, META-F011 수정 후 v0.8.1 릴리스)
 ├── saves/                        # 런타임 생성 월드 슬롯 (gitignore)
 ├── logs/                         # 런타임 회전 로그 (심볼릭 링크 거부, gitignore)
 ├── .cache/                       # 런타임 생성 오디오/아틀라스 캐시 (gitignore)
 ├── src/
-│   └── voxel_frontier/           # 58개 .py 모듈 (ko.json·registry.json 포함 60, 44,448 LOC)
+│   └── voxel_frontier/           # 58개 .py 모듈 (ko.json·registry.json 포함 60, 44,452 LOC)
 │       ├── __init__.py
 │       ├── __main__.py
-│       ├── app.py                # Ursina 엔트리포인트, 34 EventKind, 4스킬 R/V/C/X(비탑승 전투 시 4번 스킬 우선)·K/J/Victory 일시정지·검색창 입력 격리·7슬롯 해제·7제작대 탭·--self-check models=0
+│       ├── app.py                # Ursina 엔트리포인트, 34 EventKind, 4스킬 R/V/C/X(안전지대 외곽 비탑승 전투 시 4번 스킬 우선)·K/J/Victory 일시정지·검색창 입력 격리·7슬롯 해제·7제작대 탭·--self-check models=0
 │       ├── core/
 │       │   ├── __init__.py
 │       │   ├── config.py         # VOXEL_FRONTIER_HOME / sys.frozen / OS 사용자 데이터 경로 해석
@@ -531,7 +532,7 @@ class BlockId(IntEnum):  # 40종 (0..39)
 - **Phase 3 (Opt-in `.glb` 인프라 & `128×128` 통일)**: `tools/import_glb.py`(`src/` 외부 개발 도구, `1,024,000 → 1,382` tris `50.7 KB` 리깅 보존 + `128×128` PNG 베이크 + 원자적 스테이징 `--verify`/`--remove`), `data/models/registry.json`(초기 `{}` · 번들 `.glb` `0`건), `render/model_loader.py`(지연 엔진 import·심링크/경계/필수 64-hex SHA-256·`height`/`schema_version` Fail-Closed·SHA/템플릿 캐시·Panda3D `setPos`/`setColorScale` 호환·`0ms` 폴백), `voxel_frontier.spec` `data/models` 번들링, `--self-check` `models=0`, `render/atlas.py` `build_character_texture_128()` 기반 영웅·`40`몬스터·`5`역할 NPC `128×128` 텍스처 통일.
 - **Phase 4 (UI/HUD 전면 개편 & `ko.json` `1,280`키)**: `hud.py` `7`슬롯 장비(전 슬롯 `[정보]`·10종 확장 스탯 툴팁)·세트 요약·`54`배낭(`380/380` 통일 필터/정렬/병합)·`36`상자·`8`제작대 `11`탭/검색(포커스 시 전역 단축키 억제)·상점 카테고리 필터·`4`스킬바(`R/V/C/X`)·`show_skills(sim)`(`K`/`Esc`)·상태이상 바(`STATUS_NEG_BG`/`STATUS_POS_BG`)·보스 티어/호위 바·미니맵 정예/레어보스 핍(정상 프레임 `.text` 쓰기 `0`회, 전 모달 `**_click_kw`), `app.py` `5`종 신규 콜백·`K` 키·`_skills_open` 격리·`7`슬롯 해제·`7`제작대 탭, `ko.json` `1,280`키(약어 충돌 `0`건).
 - **Turn 12~13 종합 감사 보완 및 최종 승인 (`docs/audit/audit_report_12.md` → `audit_report_13.md` `PASS`)**: `Critical` 2건(`DBG-F036` `harvest_yield_bonus` 배치 블록 복제 차단, `DBG-F037` `large_chest` 영속화 보존) + `Major` 17건(`IMP-F024`~`F026`, `DBG-F038`~`F049`, `SEC-F009`~`F010`) + `Minor` 11건(`IMP-F027`~`F030`, `DBG-F050`~`F053`, `SEC-F011`~`F013`) + `XPF-F008`(`tests/test_turn12_audit_regressions.py`) 전량 수정 및 Turn 13 독립 재감사 **`31/31 + 5` `Verified` (`PASS`)** 확정.
-- **Meta-Audit #1 플레이 가능성·프레임 안정성 보완 (`docs/audit/meta_audit_report_1.md`, `[Unreleased]` `v0.8.1` 준비)**: `META-F001`~`META-F009` 전량 수정 — `SEA_LEVEL=14` 유지 + 설산 경계 강 낚시·`dy=-12..0` 탐색, 신규 `8`종 광석 지표 노두(`surf > 0`)·`SNOW >= 29`·`tin`/`silver`/`rune_stone` 보조 드랍, `K`/`J`/`Victory` 모달 시뮬레이션 일시정지, `elite_camps` 처치 레어보스 정리·쿨다운 보호 축출·`remaining_escorts` 영속화, `128×128` NPC 텍스처 공유·`3.31 ms/tex`(첫 도시 `16.10 ms`), `sim.step()` 2 Hz 스캔·정수 충돌 테이블·$O(1)$ 조회(`3.14 ms/tick`), 실월드 도달성 E2E + CI `compileall ... tools`, `X` 비탑승 전투 4번 스킬 우선, 레거시 `v1~v3 → v4` 레벨 스킬 소급 해금 및 `tests/test_meta_audit_1_regressions.py`(`9`건) 추가.
+- **Meta-Audit #1 & Meta Re-Audit #1 플레이 가능성·프레임 안정성 하드닝 (`docs/audit/meta_audit_report_1.md` → `meta_audit_report_2.md`, `v0.8.1`)**: `META-F001`~`META-F009` + `META-F011` 전량 수정 — `SEA_LEVEL=14` 유지 + 설산 경계 강 낚시·`dy=-12..0` 탐색(`30/30` 시드), 신규 `8`종 광석 지표 노두(`surf > 0`)·`SNOW >= 29`(`23.3%`)·`tin`/`silver`/`rune_stone` 보조 드랍, `K`/`J`/`Victory` 모달 시뮬레이션 일시정지, `elite_camps` 처치 레어보스 정리·쿨다운 보호 축출·`remaining_escorts` 영속화, `128×128` NPC 텍스처 공유·`2.99 ms/tex`(첫 도시 `15.41 ms`), `sim.step()` 2 Hz 스캔·정수 충돌 테이블·$O(1)$ 조회(`3.47–3.87 ms/tick`), 실월드 도달성 E2E + CI `compileall ... tools`, `X` 안전지대 외곽 비탑승 전투 4번 스킬 우선 및 `is_in_safe_zone()` 안전지대 내부 탈것 회수(`META-F011`), 레거시 `v1~v3 → v4` 레벨 스킬 소급 해금 및 `tests/test_meta_audit_1_regressions.py`(`9`건) 추가.
 
 ## 16. 명령 및 검증 기준
 - 런타임 의존성 설치: `pip install -r requirements.txt`

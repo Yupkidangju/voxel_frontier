@@ -555,6 +555,45 @@ def test_meta_f008_x_key_combat_prioritizes_skill4_over_vehicle_reclaim() -> Non
         assert reclaimed == [True]
         assert app._edges.get("x") is not True
 
+        # 3) META-F011: start_city 안전지대 내부에 주차된 탈것(<=6m) + 성벽 바깥 16m 이내 추적/습격 몹
+        #    -> 안전지대 내부이므로 4번 스킬이 가로채지 않고 탈것 회수가 정상 실행되어야 한다
+        plan = sim.world.settlement_plan
+        start_city = next(s for s in plan.settlements if s.settlement_id == "start_city")
+        safe_r = float(start_city.safe_radius)
+        in_x = float(start_city.center_x) + max(0.0, safe_r - 2.0)
+        in_z = float(start_city.center_z)
+        out_x = float(start_city.center_x) + safe_r + 4.0
+        out_z = float(start_city.center_z)
+        sim.world.update_loaded_chunks(int(math.floor(in_x)), int(math.floor(in_z)))
+        in_sy = float(sim.world.get_surface_y(int(math.floor(in_x)), int(math.floor(in_z))))
+        out_sy = float(sim.world.get_surface_y(int(math.floor(out_x)), int(math.floor(out_z))))
+
+        sim.player.pos = Vec3(in_x, in_sy + 0.05, in_z)
+        assert sim.is_in_safe_zone() is True
+        assert sim.is_in_safe_zone(out_x, out_z) is False
+        assert math.hypot(out_x - in_x, out_z - in_z) <= 16.0
+
+        sim.vehicles.clear()
+        sim.vehicles["mc_safe"] = VehicleEntity(
+            "mc_safe", "minecart", Vec3(in_x - 1.5, in_sy + 0.1, in_z)
+        )
+        raider = MonsterEntity(
+            entity_id="raider_border_test",
+            enemy_id="wolf",
+            pos=Vec3(out_x, out_sy + 0.05, out_z),
+            hp=42.0,
+            max_hp=42.0,
+            is_raider=True,
+        )
+        raider.ai_state = "chase"
+        sim.monsters = [raider]
+
+        reclaimed.clear()
+        app._edges.clear()
+        app._on_input("x")
+        assert reclaimed == [True], "안전지대 내부에서는 성벽 밖 몹이 있어도 X 키가 탈것 회수를 우선해야 함"
+        assert app._edges.get("x") is not True
+
 
 # ---------------------------------------------------------------------------
 # META-F009: 구버전(v1~v3) 고레벨 세이브 v4 마이그레이션 시 레벨 해금 스킬 소급 해금

@@ -1325,8 +1325,12 @@ class VoxelFrontierApp:
                     and math.isfinite(px)
                     and math.isfinite(pz)
                 ):
-                    sz_fn = getattr(sim, "current_safe_zone", None)
-                    in_safe = bool(sz_fn()) if callable(sz_fn) else False
+                    sz_fn = getattr(sim, "is_in_safe_zone", None)
+                    if callable(sz_fn):
+                        in_safe = bool(sz_fn())
+                    else:
+                        sz_at_fn = getattr(sim, "safe_zone_at", None)
+                        in_safe = bool(sz_at_fn()) if callable(sz_at_fn) else False
                     if not in_safe:
                         for mob in getattr(sim, "monsters", ()) or ():
                             mpos = getattr(mob, "pos", None)

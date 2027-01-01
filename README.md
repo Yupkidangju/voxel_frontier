@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier)
 
-> Python + Ursina(Panda3D) 기반 **2.5D 쿼터뷰 복셀 핵&슬래시 · 채집 · 건축 생존 게임** (`v0.8.0` 정식 릴리스 — 컨텐츠 5배 확장·3단계 몬스터 리쉬 AI·Opt-in `.glb` 인프라·HUD 전면 개편, Turn 12~13 독립 재감사 `PASS` 승인)
+> Python + Ursina(Panda3D) 기반 **2.5D 쿼터뷰 복셀 핵&슬래시 · 채집 · 건축 생존 게임** (`v0.8.1` 정식 릴리스 — `v0.8.0` 5배 확장 + Meta-Audit #1 & Meta Re-Audit #1 플레이 가능성·프레임 안정성 하드닝 완료)
 > 현재 규모: `40` 블록 (`ATLAS_VERSION=4` `8×8` `512×512`) · `40` 구조물 (`8` 제작대) · `380` 아이템 (`380/380` 전량 도달 가능 · `7`슬롯 장비 `120` · `10`종 3피스 세트) · `298` 레시피 · `15` 스킬 (`4`슬롯 `R/V/C/X`) · `40` 몬스터/보스 (일반 `24` + 중간보스 `8` + 레어보스 `5` + 메인보스 `3`) · `9` 상태이상 · `6` 작물 · `12` 어종/인양 · `8` 개척 마일스톤 · 절차적 거점/도로/다리/포탈/상점 · `29` 절차적 WAV · `1,280` 한국어 i18n 키
 
 ## 주요 기능
@@ -80,8 +80,8 @@ python3 -m pip wheel --no-deps -w dist .
 - [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) — 핵심 기술 의사결정 기록 (`ADR-001`~`ADR-018`)
 - [docs/design/v0.8.0_expansion_spec.md](docs/design/v0.8.0_expansion_spec.md) — `v0.8.0` 5배 컨텐츠 확장·3단계 리쉬·Opt-in `.glb` 마스터 설계 명세
 - [BUILD_GUIDE.md](BUILD_GUIDE.md) — 설치, 실행, `--no-save`, `--self-check`, `tools/import_glb.py`, 패키징, Windows/GitLab CI/CD 가이드
-- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, Turn 1~13 감사 및 Meta-Audit #1 보완, `v0.5.0`~`v0.8.0` 이력
-- [CHANGELOG.md](CHANGELOG.md) — 상세 변경 이력 (`[Unreleased]` `v0.8.1` 보완 · `[0.8.0]`~`[0.1.0]`)
+- [audit_roadmap.md](audit_roadmap.md) — Phase 1~4 로드맵, Turn 1~13 감사 및 Meta-Audit #1·재감사 #1 보완, `v0.5.0`~`v0.8.1` 이력
+- [CHANGELOG.md](CHANGELOG.md) — 상세 변경 이력 (`[0.8.1]`~`[0.1.0]`)
 - [IMPLEMENTATION_SUMMARY.md](IMPLEMENTATION_SUMMARY.md) — 구현 요약 및 실측 검증 증거
 - [LESSONS_LEARNED.md](LESSONS_LEARNED.md) — 엔지니어링 회고 및 교훈
 - [SECURITY.md](SECURITY.md) — 보안 모델, 경로/역직렬화/AST/Opt-in `.glb` 검증 경계 및 잔여 리스크
@@ -89,3 +89,4 @@ python3 -m pip wheel --no-deps -w dist .
 - [docs/audit/audit_report_12.md](docs/audit/audit_report_12.md) — Turn 12 `v0.8.0` 전수 실실행 종합 감사 리포트 (`HOLD` → 2 Critical + 17 Major + 11 Minor 전량 보완)
 - [docs/audit/audit_report_13.md](docs/audit/audit_report_13.md) — Turn 13 `v0.8.0` 독립 재감사 리포트 (**`PASS`**, Turn 12 `31/31` + 보너스 `5`건 `Verified`, `v0.8.0` 릴리스 최종 승인)
 - [docs/audit/meta_audit_report_1.md](docs/audit/meta_audit_report_1.md) — Meta-Audit #1 교차-시스템 플레이 가능성·프레임 안정성 감사 리포트 (`META-F001`~`META-F009` 전량 보완)
+- [docs/audit/meta_audit_report_2.md](docs/audit/meta_audit_report_2.md) — Meta Re-Audit #1 독립 재감사 리포트 (`META-F001`~`F007`·`F009` `Verified`, `META-F011` 수정 후 `v0.8.1` 릴리스 발행)

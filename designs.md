@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — UI/UX 및 구조 설계서 (`designs.md`)
 
-> 문서 버전: `0.8.0` (Phases 1~4 구현 및 Turn 12~13 재감사 `PASS` 승인 완료) | 기준 문서: `spec.md`, `docs/design/v0.8.0_expansion_spec.md` | 언어: 한국어 (`ko`)
+> 문서 버전: `0.8.1` (`v0.8.0` Phases 1~4 + Turn 12~13 재감사 `PASS` + Meta-Audit #1/`META-F001`~`F011` 하드닝 완료) | 기준 문서: `spec.md`, `docs/design/v0.8.0_expansion_spec.md` | 언어: 한국어 (`ko`)
 
 ---
 

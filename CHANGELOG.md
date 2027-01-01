@@ -7,20 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-> **`v0.8.1` 준비 — Meta-Audit #1 플레이 가능성·프레임 안정성 보완 (`docs/audit/meta_audit_report_1.md`, `META-F001`~`META-F009`)**: `v0.8.0`(`59f9ec0`) 교차-시스템 메타 감사에서 실증된 6건의 고영향 결함(`META-F001`~`META-F006`)과 3건의 보완 항목(`META-F007`~`META-F009`)을 전량 수정했습니다 (`pyproject.toml` 버전은 Meta Re-audit #1 승인 시 `0.8.1`로 범프 예정).
+## [0.8.1] - 2027-01-01
 
-### Meta-Audit #1 플레이 가능성 · 프레임 안정성 · 회귀 보완 (`META-F001`~`META-F009`)
-- **`META-F001` (설산 어종 2종·레시피 3종 100% 도달 복원)**: `SEA_LEVEL = 14` 및 거점/다리 지형 계약을 보존한 채 `game/lifestyle.py`에 `_resolve_fishing_biome()`(수면·플레이어 위치·스폰 외곽 `dist >= 24.0` 반경 12블록 설산 경계 강 감지)을 도입하고 `find_nearby_water()` 하향 탐색을 `dy = -12..0`으로 확장해 실제 생성 월드에서 `glacier_salmon`·`frost_cod` 및 관련 요리 3종을 정상 획득 가능하게 수정했습니다.
-- **`META-F002` (신규 8종 광석 지표 노두 노출 · 설산 `SNOW` 분포 개선 · 보조 드랍)**: `world/generator.py:_populate_features()`에 바이옴별 지표 광석 노두(`_pick_biome_surface_ore()`, `in_sanctuary`/`no_foliage_mask` 준수, `sample_column()` 비트 동일 유지)를 추가해 8종 신규 광석 전량 `surf > 0`을 보장했고, 설산 `BlockId.SNOW` 고도 임계값을 `33 → 29`로 조정(`0.08% → 24.28%`)했으며, `tin_ore`/`silver_ore`/`rune_stone_ore`에 몬스터·유적 상자 보조 획득 경로를 추가했습니다(`verify_zero_arbitrage(0.0 & 1.0)` 차익 `0`건 유지).
+> **`v0.8.1` 플레이 가능성 · 프레임 안정성 하드닝 패치 (`docs/audit/meta_audit_report_1.md` → `meta_audit_report_2.md`, `META-F001`~`META-F009` + `META-F011`)**: `v0.8.0`(`59f9ec0`) 단독 Meta-Audit #1에서 실증된 6건의 고영향 결함(`META-F001`~`META-F006`)과 3건의 보완 항목(`META-F007`~`META-F009`)이 Meta Re-Audit #1(`cea53ae`)에서 독립 검증(`Verified`)되었고, 재감사에서 적발된 `META-F011`(`app.py:1328` `is_in_safe_zone()` 오타)까지 교정·회귀 테스트로 잠근 안정화 패치 릴리스입니다.
+
+### Meta-Audit #1 & Meta Re-Audit #1 플레이 가능성 · 프레임 안정성 · 회귀 보완 (`META-F001`~`META-F009`, `META-F011`)
+- **`META-F001` (설산 어종 2종·레시피 3종 100% 도달 복원)**: `SEA_LEVEL = 14` 및 거점/다리 지형 계약을 보존한 채 `game/lifestyle.py`에 `_resolve_fishing_biome()`(수면·플레이어 위치·스폰 외곽 `dist >= 24.0` 반경 12블록 설산 경계 강 감지)을 도입하고 `find_nearby_water()` 하향 탐색을 `dy = -12..0`으로 확장해 `30/30` 시드 실생성 월드에서 `glacier_salmon`·`frost_cod` 및 관련 요리 3종을 정상 획득 가능하게 수정했습니다.
+- **`META-F002` (신규 8종 광석 지표 노두 노출 · 설산 `SNOW` 분포 개선 · 보조 드랍)**: `world/generator.py:_populate_features()`에 바이옴별 지표 광석 노두(`_pick_biome_surface_ore()`, `in_sanctuary`/`no_foliage_mask` 준수, `sample_column()` 비트 동일 유지)를 추가해 8종 신규 광석 전량 `surf > 0`을 보장했고, 설산 `BlockId.SNOW` 고도 임계값을 `33 → 29`로 조정(`0.08% → 23.3~24.3%`)했으며, `tin_ore`/`silver_ore`/`rune_stone_ore`에 몬스터·유적 상자 보조 획득 경로를 추가했습니다(`verify_zero_arbitrage(0.0 & 1.0)` 차익 `0`건 유지).
 - **`META-F003` (`K`/`J`/`Victory` 모달 시뮬레이션 일시정지 일관화)**: `app.py:_update()`에서 `modal_open` (`_skills_open`/`_milestones_open`/`_victory_open`)이 `True`일 때 `sim.step(dt, inp)`·월드/엔티티 동기화·자동저장을 중단해(카메라/HUD 갱신만 유지) `INVENTORY → K` 전환이나 스킬/마일스톤 열람 중 피격·DoT·아사 진행을 차단했습니다.
 - **`META-F004` (`MAX_ELITE_CAMPS=256` 포화 보호 & `96m` 호위 무한 파밍 차단)**: `game/bosses.py`에서 처치된 `rare_boss` 슬롯을 `sim.elite_camps`에서 즉시 정리하고, 상한 도달 시 비쿨다운(`defeated_day is None`) 최원거리 항목만 축출해 활성 3일 `mid_boss` 쿨다운 유실을 원천 차단했습니다. 또한 `elite_camps[camp_id]`에 `remaining_escorts`/`escorts_day`를 영속화(`game/persistence.py` 정제 포함)해 호위만 처치한 뒤 `96m+` 이탈·재진입으로 호위를 무한 재생성하는 악용을 막았습니다.
-- **`META-F005` (`128×128` 캐릭터 텍스처 첫 도시 진입 프리즈 `-94.5%` 단축)**: `render/mesh_builders.py` NPC 텍스처 키를 `npc_id`에서 `f"{canonical_role}:{variant_idx}"`로 통합(최대 `8`종)하고, `render/atlas.py:build_character_texture_128()`을 사전 계산 `32×32` 노이즈 테이블 + `4× NEAREST` 업스케일 + 네이티브 `128×128` PIL 디테일 레이어(`numpy` 미사용)로 최적화해 텍스처당 `58.65 ms → 3.31 ms`, 첫 도시 5 NPC 생성 **`294.7 ms → 16.10 ms`**로 단축했습니다.
-- **`META-F006` (`sim.step()` `24`몹+`256`캠프 핫스팟 `6.54–7.44 ms → 3.14 ms/tick`)**: `game/bosses.py` `update_elite_camps()`를 60 Hz에서 2 Hz(`0.5s` 쓰로틀, `simulation.py:_elite_camp_scan_timer`)로 전환하고 `update_monsters()` 내 $O(N^2)$ `mob not in sim.monsters`를 $O(1)$ `entity_id` 집합 조회로 교체했으며, `world/chunk.py`에 정수 조회 테이블(`_SOLID_BLOCK_IDS_INT`, `_BLOCK_ID_BY_INT`)과 `world/physics.py` 고속 유한성 가드를 적용해 평균 **`3.14 ms/tick`**(p95 `3.45 ms`, max `3.74 ms`)으로 낮췄습니다.
-- **`META-F007`~`META-F009` (실월드 도달성 CI · `X` 전투 우선 · 레거시 스킬 소급 해금)**:
+- **`META-F005` (`128×128` 캐릭터 텍스처 첫 도시 진입 프리즈 `-94.5%` 단축)**: `render/mesh_builders.py` NPC 텍스처 키를 `npc_id`에서 `f"{canonical_role}:{variant_idx}"`로 통합(최대 `8`종)하고, `render/atlas.py:build_character_texture_128()`을 사전 계산 `32×32` 노이즈 테이블 + `4× NEAREST` 업스케일 + 네이티브 `128×128` PIL 디테일 레이어(`numpy` 미사용)로 최적화해 텍스처당 `58.65 ms → 2.99~3.31 ms`, 첫 도시 5 NPC 생성 **`294.7 ms → 15.41~16.10 ms`**로 단축했습니다.
+- **`META-F006` (`sim.step()` `24~25`몹+`256`캠프 핫스팟 `< 4.0 ms/tick` 달성)**: `game/bosses.py` `update_elite_camps()`를 60 Hz에서 2 Hz(`0.5s` 쓰로틀, `simulation.py:_elite_camp_scan_timer`)로 전환하고 `update_monsters()` 내 $O(N^2)$ `mob not in sim.monsters`를 $O(1)$ `entity_id` 집합 조회로 교체했으며, `world/chunk.py`에 정수 조회 테이블(`_SOLID_BLOCK_IDS_INT`, `_BLOCK_ID_BY_INT`)과 `world/physics.py` 고속 유한성 가드를 적용해 `24`몹+`256`캠프 `6.54 → 3.47 ms/tick` (`25`몹+`256`캠프 `7.44 → 3.87 ms/tick`)으로 단축했습니다.
+- **`META-F007`~`META-F009` & `META-F011` (실월드 도달성 CI · `X` 전투/안전지대 우선 · 레거시 스킬 소급 해금)**:
   - `tests/e2e/test_content_integrity.py`에 실생성 `WorldMap` 기준 설산 어종·8종 광석 지표 노두 도달성 테스트를 추가하고 `.github/workflows/windows-release.yml`·`.gitlab-ci.yml` `compileall` 대상에 `tools`를 포함했습니다(`META-F007`).
-  - `app.py:_on_input("x")`에서 비탑승·안전지대 외곽·16m 내 교전 몬스터 존재·4번 스킬 장착 시 탈것 회수보다 4번 스킬 시전을 우선하도록 정책을 개선했습니다(`META-F008`).
+  - `app.py:_on_input("x")`에서 비탑승·안전지대 외곽·16m 내 교전 몬스터 존재·4번 스킬 장착 시 탈것 회수보다 4번 스킬 시전을 우선하도록 정책을 개선하고(`META-F008`), Meta Re-Audit #1에서 적발된 `current_safe_zone` 메서드명 오타를 `is_in_safe_zone()`(`safe_zone_at()` 폴백)으로 수정해 안전지대 내부 주차 탈것 `X` 회수가 성벽 밖 몹에 의해 가로채이지 않도록 보장했습니다(`META-F011`).
   - `game/persistence.py:_restore_player()`에서 레거시 `v1~v3 → v4` 마이그레이션 시 `0 < unlock_level <= player.level` 조건의 레벨 해금 스킬을 자동 소급 해금합니다(`META-F009`).
-  - 전 항목 전용 회귀 테스트 `tests/test_meta_audit_1_regressions.py`(`9`건) 추가 및 `tests/test_tier5_hardening.py`·`tests/test_v080_phase1.py` 정합화 (총 **`55` 모듈 `868` 테스트**).
+  - 전 항목 전용 회귀 테스트 `tests/test_meta_audit_1_regressions.py`(`9`건, `META-F011` 안전지대 내부 회수 단언 포함) 추가 및 `tests/test_tier5_hardening.py`·`tests/test_v080_phase1.py` 정합화 (총 **`55` 모듈 `868` 테스트**).
 
 ## [0.8.0] - 2026-12-30
 
