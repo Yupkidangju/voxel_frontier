@@ -410,6 +410,7 @@ def test_build_determinism_across_hash_seeds(tmp_path: Path) -> None:
         env = dict(os.environ)
         env["PYTHONHASHSEED"] = seed
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONFAULTHANDLER"] = "1"
         env["PYTHONPATH"] = str(REPO_ROOT / "src")
         proc = subprocess.run(
             [
@@ -425,6 +426,7 @@ def test_build_determinism_across_hash_seeds(tmp_path: Path) -> None:
             env=env,
             capture_output=True,
             text=True,
+            timeout=60,
             check=False,
         )
         assert proc.returncode == 0, f"seed={seed} failed: {proc.stderr}"

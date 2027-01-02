@@ -19,6 +19,7 @@ jobs:
   test:
     name: Headless Tests (Linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,9 +39,11 @@ jobs:
       - name: Run pytest suite
         env:
           PYTHONPATH: src
+          PYTHONUNBUFFERED: "1"
+          PYTHONFAULTHANDLER: "1"
         run: |
           python -m compileall -q src tests packaging tools
-          pytest -v --junitxml=report.xml
+          pytest -v -o faulthandler_timeout=60 --junitxml=report.xml
 
       - name: Upload test report
         if: always()
