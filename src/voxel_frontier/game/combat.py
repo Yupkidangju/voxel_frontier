@@ -20,7 +20,7 @@ from voxel_frontier.world.physics import collides_aabb, default_solid_query, mov
 
 COMBO_MULTS = (1.0, 1.15, 1.45)
 COMBO_KNOCKBACK = (2.8, 3.4, 6.2)
-COMBO_HIT_STOP = (0.030, 0.035, 0.055)
+COMBO_HIT_STOP = (0.032, 0.040, 0.072)
 COMBO_WINDOW = 0.65
 HEAVY_ATTACK_MULT = 1.55
 HEAVY_STAMINA_COST = 18.0

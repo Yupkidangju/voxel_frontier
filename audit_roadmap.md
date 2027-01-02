@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 감사 및 로드맵 (`audit_roadmap.md`)
 
-> 문서 버전: `0.8.1` (`v0.8.0` Phases 1~4 + Turn 12~13 재감사 `PASS` + Meta-Audit #1 & Meta Re-Audit #1 하드닝 완료, `868/868 PASS`) | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `SECURITY.md`
+> 문서 버전: `0.9.0` (자체 `32×32` 도트 픽셀아트 아이콘 아틀라스 + UI/문구/물 셰이더/전투 연출 Phase A~C 완료, `888/888 PASS`) | 기준 문서: `spec.md`, `designs.md`, `DESIGN_DECISIONS.md`, `SECURITY.md`
 
 ## 1. Phase별 목표 및 검증 포인트
 
@@ -181,12 +181,17 @@
 - [x] **`META-F005` (`128×128` 텍스처 첫 도시 프리즈 — `Verified`)**: NPC 텍스처 시드 `f"{canonical_role}:{variant_idx}"` 통합 + `atlas.py:build_character_texture_128()` 최적화(텍스처당 `58.65 → 2.99 ms`, 5 NPC 첫 도시 `294.7 → 15.41 ms`, `numpy` 미사용).
 - [x] **`META-F006` (`sim.step()` 핫스팟 — `Verified`)**: `bosses.py:update_elite_camps()` `0.5s` (2 Hz) 쓰로틀 + `entity_id` $O(1)$ 조회 + `chunk.py` 정수 조회 테이블(`_SOLID_BLOCK_IDS_INT`/`_BLOCK_ID_BY_INT`) + `physics.py` 고속 유한 가드(`24`몹+`256`캠프 `6.54 → 3.47 ms/tick`, `25`몹+`256`캠프 `7.44 → 3.87 ms/tick`).
 - [x] **`META-F007`~`META-F009` & `META-F011` (`Verified` + 1줄 수정 완료)**: `tests/e2e/test_content_integrity.py` 실월드 도달성 테스트 + CI `compileall ... tools`(`META-F007`), `app.py` `X` 키 안전지대 외곽 비탑승 전투 시 4번 스킬 우선(`META-F008`), Meta Re-Audit #1(`cea53ae`) 적발 `META-F011`(`app.py:1328` `current_safe_zone` → `is_in_safe_zone()`/`safe_zone_at()` 폴백 수정 + 안전지대 내부 주차 탈것 회수 회귀 단언 추가), `persistence.py` `v1~v3 → v4` 레벨 해금 스킬 소급 해금(`META-F009`), 회귀 스위트 `tests/test_meta_audit_1_regressions.py`(`9`건) 추가.
-- [x] **`v0.8.1` 패치 릴리스 발행**: `pyproject.toml`, `src/voxel_frontier/__init__.py`, `CHANGELOG.md`(`## [0.8.1] - 2027-01-01`) 및 루트 D3D 문서 10종 `0.8.1` 동기화 (`7f0bba9` CI 런 `53158068118` `868 passed, 0 warnings` 3/3 `success`, `registry.json == {}`, `AST_SEC=0`, `AST_ISO=0`), `v0.8.1` annotated 태그 푸시 및 GitHub Actions Windows Release 4/4 `success` 확정.
+- [x] **`v0.8.1` 패치 릴리스 발행**: `pyproject.toml`, `src/voxel_frontier/__init__.py`, `CHANGELOG.md`(`## [0.8.1] - 2027-01-01`) 및 루트 D3D 문서 10종 `0.8.1` 동기화 (`7f0bba9` CI 런 `53158068118` `868 passed, 0 warnings` 3/3 `success`, `registry.json == {}`, `AST_SEC=0`, `AST_ISO=0`), `v0.8.1` annotated 태그 푸시 및 GitHub Actions Windows Release 4/4 `success` 확정 (`53165983058`).
+
+### `v0.9.0` 도트 픽셀아트 아이콘 전수 제작 · UI 가독성/레이아웃/문구 정비 · 물 셰이더 & 전투 연출 개선 (완료 — `VICTORY CONFIRMED`)
+- [x] **자체 도트 픽셀아트 아이콘 (`090e447`, Tier 1+2 일괄)**: `tools/generate_icons.py` + `tools/icon_art/` (순수 Python+Pillow, `numpy`/Aseprite 미사용), `32×32 px` `1024×512` 아틀라스(`465` 고유 + `8` 별칭 = `473` ID, 여유 `47`슬롯), `packaging/icon.ico`(`16/32/48/256 px`), `render/icon_loader.py` 보안/지연 로더, `hud.py` 8개 화면 연동, `tests/test_icon_pipeline.py`, `docs/design/icon_previews/` 7종 (`879/879 PASS`, 독립 Victory Audit `VICTORY CONFIRMED`).
+- [x] **UI/문구 정비 (Track 1·2 + Polish)**: `ko.json` `1,280 → 1,282`키(`벽정`/`창공`/`빙철`/`흑요`/`기력` 오타·용어 불일치 `0`건, `crystal_sword` `"수정 검"`, `controls_hint` `154 → 68자`, `toast.boss_phase3`·`label.crit_hit`), `hud.py` `12/12` 모달 `BG_MODAL_DIM`+`play_root` 분리, `< 0.52` 초소형 폰트 `34 → 0`개소, 스킬 바 `(0.214, 0.052)`/`text_size=0.58`, `_CRAFT_PER_PAGE = 8`(`38p`)+2줄 제작대 상태, `_short_name` 호출 `9 → 3`곳.
+- [x] **물 셰이더 · 전투 연출 · 보스 시인성 · 상태이상 3D 표시 · 오디오 (Track 3·4 + Polish)**: GLSL `#version 130` 주기 연속 도메인 워핑 노이즈·4방향 파동·`ATLAS_VERSION=5` 토로이달 보로노이 커스틱·수심 코너 스무딩/수중 AO 완화, 스킬 `15/15` 전용 색+보조 VFX, 무기 베기 `49/49` 티어, 보스 `16/16` 테마+수직 경고 광휘+`toast.boss_phase3`, 몬스터 상태이상 `9/9` 3D 시각화, `_CAM_CRIT_FOV_PUNCH=-1.4`, `boss_slam.wav`/`crit_hit.wav`(`SYNTH_VERSION=3`, `31`트랙), `tests/test_ui_vfx_phase_abc.py`(`9`건), `docs/screenshots/*` 4장 전체 최신화 (`57` 모듈 **`888/888 PASS`**, 독립 Victory Audit `VICTORY CONFIRMED`).
 
 ### Phase 5 후보 (추후 진행 예정)
 - [ ] 실기기 Windows에서 릴리스 ZIP(`VoxelFrontier.exe`) 실행·한글 폰트(`malgun.ttf`)·OpenAL 오디오·마우스 피킹 검증
 - [ ] `windows-latest` 러너의 GDI Generic OpenGL 1.1 제약 하에서 `.exe` 스모크 단계 실측 검증
-- [ ] 필요 시 `packaging/icon.ico`, 오픈 라이선스 한글 `.ttf` 내장, Inno Setup 설치파일 또는 GitLab 미러링(`release.assets.links`) 확장
+- [ ] 필요 시 오픈 라이선스 한글 `.ttf` 내장, Inno Setup 설치파일 또는 GitLab 미러링(`release.assets.links`) 확장
 - [ ] `O_NOFOLLOW`/하드링크 검사 및 사용자 제공 `.glb` 실에셋 선택 적용
 
 ## 2. 핵심 리스크 및 완화

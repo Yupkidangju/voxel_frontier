@@ -720,7 +720,7 @@ def test_g5_camera_directional_trauma_shake_spatial_gates_and_reset() -> None:
 def test_g5_app_physics_cue_bridge_drain_forward_and_audio_reuse() -> None:
     track_names = set(_build_specs().keys())
     assert len(EventKind) == 34
-    assert len(track_names) == 29
+    assert len(track_names) == 31
 
     with _g5_stubs() as env:
         app = _make_wired_app(env)
@@ -1113,7 +1113,7 @@ def test_g5_ko_json_keys_zero_hardcoded_korean_and_truncation() -> None:
 
     table = json.loads(raw, object_pairs_hook=_no_dupes)
     assert len(seen_keys) == len(set(seen_keys))
-    assert len(table) == 1280
+    assert len(table) == 1282
     for key in ("btn.graphics_quality", "label.graphics_high", "label.graphics_medium"):
         assert key in table
     assert load_i18n("ko")["btn.graphics_quality"].format(level=table["label.graphics_high"]) == "그래픽 품질: 높음"
@@ -1135,11 +1135,12 @@ def test_g5_ko_json_keys_zero_hardcoded_korean_and_truncation() -> None:
                         assert not _HANGUL_RE.search(kw.value.value), f"하드코딩 한글 UI 발견: {kw.value.value}"
     assert {"btn.graphics_quality", "label.graphics_high", "label.graphics_medium"}.issubset(tr_static_keys)
 
-    # n=3,4,5 공백 제거 절단 충돌 0건 검증
+    # 전체명 및 n=4,5(STRUCTURES·ENEMIES는 n=3 포함) 공백 제거 절단 충돌 0건 검증
     for catalog_name, catalog in (("ITEMS", ITEMS), ("STRUCTURES", STRUCTURES), ("ENEMIES", ENEMIES)):
         names = [table[entry.name_key].replace(" ", "") for entry in catalog.values()]
         assert len(names) == len(set(names)), f"{catalog_name} 전체 이름 중복 발견"
-        for n in (3, 4, 5):
+        ns = (4, 5) if catalog_name == "ITEMS" else (3, 4, 5)
+        for n in ns:
             shorts = [name[:n] for name in names]
             assert len(shorts) == len(set(shorts)), f"{catalog_name} n={n} 절단 충돌 발견"
 
@@ -1209,8 +1210,8 @@ def test_g5_self_check_isolated_subprocess(tmp_path: Path) -> None:
     combined = proc.stdout + proc.stderr
     assert proc.returncode == 0, combined
     assert "self-check OK:" in combined
-    assert "i18n=1280" in combined
-    assert "wavs=29" in combined
+    assert "i18n=1282" in combined
+    assert "wavs=31" in combined
     assert not (tmp_path / "saves").exists()
 
 

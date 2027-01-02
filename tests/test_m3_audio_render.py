@@ -40,6 +40,7 @@ EXPECTED_SFX = {
     "hurt", "turret_shot", "ui_click", "raid_horn",
     "eat", "dead", "error", "boss_roar", "victory", "craft", "upgrade",
     "waypoint", "fishing_bite", "harvest", "milestone",
+    "boss_slam", "crit_hit",
 }
 
 ALL_EXPECTED_TRACKS = EXPECTED_AMBIENT | EXPECTED_SFX
@@ -359,11 +360,11 @@ def _make_sim(tmp_path: Path) -> SimulationEngine:
 
 
 def test_synth_generates_29_valid_non_clipping_seamless_wavs(tmp_path: Path) -> None:
-    """29종 WAV 가 모두 16-bit 모노 22050Hz 유효 포맷이며 클리핑 및 팝이 없어야 한다."""
+    """31종 WAV 가 모두 16-bit 모노 22050Hz 유효 포맷이며 클리핑 및 팝이 없어야 한다."""
     hangul_dir = tmp_path / "한글_오디오_캐시"
     paths = synth.ensure_audio_assets(hangul_dir)
     assert set(paths.keys()) == ALL_EXPECTED_TRACKS
-    assert len(paths) == 29
+    assert len(paths) == 31
 
     for name, wav_path in paths.items():
         assert wav_path.is_file(), f"누락된 WAV: {name}"

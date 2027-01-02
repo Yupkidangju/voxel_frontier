@@ -1,13 +1,13 @@
 # 복셀 프론티어 (Voxel Frontier) — UI/UX 및 구조 설계서 (`designs.md`)
 
-> 문서 버전: `0.8.1` (`v0.8.0` Phases 1~4 + Turn 12~13 재감사 `PASS` + Meta-Audit #1/`META-F001`~`F011` 하드닝 완료) | 기준 문서: `spec.md`, `docs/design/v0.8.0_expansion_spec.md` | 언어: 한국어 (`ko`)
+> 문서 버전: `0.9.0` (자체 `32×32` 도트 픽셀아트 아이콘 아틀라스 + UI 가독성/물 셰이더/전투 연출 Phase A~C 완료) | 기준 문서: `spec.md`, `docs/design/v0.8.0_expansion_spec.md`, `docs/design/pixel_icon_spec.md` | 언어: 한국어 (`ko`)
 
 ---
 
 ## 1. 핵심 경험 (Core Experience)
-- **시각 정체성**: 밝은 초원·파도치는 청록빛 강(수심 그라데이션·프레넬·해안 포말)·거친 회색 암석과 새하얀 설산·자발광 시안 수정지대가 어우러지는 **선명한 판타지 복셀(Vibrant Fantasy Voxel)** 세계. 인라인 GLSL 130 지형/수면 셰이더, `ATLAS_VERSION=4`(`8×8`, `512×512`) 고밀도 텍스처, `128×128` 캐릭터/몬스터/NPC 절차적 텍스처 통일, 수관 그림자, 선형 안개 `(56.0, 118.0)`, 2차 감쇠 점광원 `(1.0, 0.08, 0.028)`, 바이옴 부유 입자·구름이 살아있는 공간감을 만듭니다.
-- **공간감**: 스프링 감쇠 2.5D 직교(Orthographic) 쿼터뷰(`fov=22` 부드러운 줌 보간, 속도/탈것 룩어헤드, 대시 FOV 킥, 보스전 줌아웃, 착지 수직 딥, 제로-롤 피치 `35.264°`, 요 `45°/135°/225°/315°`)와 다관절 영웅/`40`종 몬스터·보스/`5`역할 NPC·동적 높이 감쇠 방사형 접지 그림자가 입체감을 전달합니다.
-- **손맛**: 무기 티어별 가산 슬래시 호 리본, 적 피격 플래시·질량/강인도 넉백, 짧은 히트 스톱(`30~55ms`), 방향성 트라우마 제곱 조화 쉐이크(`80~250ms`, 원거리 억제), 복셀 바운스 3D 파편, 16분할 충격파, 보스 AoE 지상 예고 링, 저체력·수중·보스·습격 방사형 화면 비네트가 경쾌한 핵&슬래시 피드백을 제공합니다.
+- **시각 정체성**: 밝은 초원·파도치는 청록빛 강(도메인 워핑 해안 거품·4방향 파동·토로이달 보로노이 커스틱·수심 그라데이션)·거친 회색 암석과 새하얀 설산·자발광 시안 수정지대가 어우러지는 **선명한 판타지 복셀(Vibrant Fantasy Voxel)** 세계. 인라인 GLSL 130 지형/수면 셰이더, `ATLAS_VERSION=5`(`8×8`, `512×512`) 고밀도 텍스처, `32×32` 도트 픽셀아트 아이콘 아틀라스(`465` 고유 + `8` 별칭), `128×128` 캐릭터/몬스터/NPC 절차적 텍스처 통일, 수관 그림자, 선형 안개 `(56.0, 118.0)`, 2차 감쇠 점광원 `(1.0, 0.08, 0.028)`, 바이옴 부유 입자·구름이 살아있는 공간감을 만듭니다.
+- **공간감**: 스프링 감쇠 2.5D 직교(Orthographic) 쿼터뷰(`fov=22` 부드러운 줌 보간, 속도/탈것 룩어헤드, 대시/치명타 FOV 킥 `-1.4°`, 보스전 줌아웃, 착지 수직 딥, 제로-롤 피치 `35.264°`, 요 `45°/135°/225°/315°`)와 다관절 영웅/`40`종 몬스터·보스/`5`역할 NPC·동적 높이 감쇠 방사형 접지 그림자가 입체감을 전달합니다.
+- **손맛**: `49`종 전 무기 티어별 가산 슬래시 호 리본, `15`종 액티브 스킬 전용 색·보조 VFX, `9`종 몬스터 3D 상태이상 표시, 적 피격 플래시·질량/강인도 넉백, 콤보 히트 스톱(`32/40/72ms`), 방향성 트라우마 제곱 조화 쉐이크(`80~250ms`, 원거리 억제), 복셀 바운스 3D 파편, 16분할 충격파, `16`종 보스 테마별 AoE 예고 링+수직 경고 광휘, 치명타·보스 강타 전용 SFX(`crit_hit.wav`/`boss_slam.wav`), 저체력·수중·보스·습격 방사형 화면 비네트가 경쾌한 핵&슬래시 피드백을 제공합니다.
 
 ## 2. 전체 화면 흐름 및 구조 다이어그램
 
@@ -53,8 +53,8 @@ flowchart TD
         WORLD["generator / chunk / mesher(8×8·40블록) / physics / settlements"]
         GAME["combat(15스킬·7무기군) / inventory(7슬롯·54배낭·36상자) / crafting(8제작대) / day_night / save_store / entities"]
         CORE["config / math_utils / types (BlockId 40·StatusEffectId 9·v4) / events (34 EventKind)"]
-        DATA["data/catalog/ (12모듈: 380아이템·298레시피·40적·15스킬) / i18n/ko.json (1,280 keys) / models/registry.json ({})"]
-        SYNTH["audio/synth.py (v3, 29 WAV)"]
+        DATA["data/catalog/ (12모듈: 380아이템·298레시피·40적·15스킬) / i18n/ko.json (1,282 keys) / icons/ (32×32, 465고유+8별칭) / models/registry.json ({})"]
+        SYNTH["audio/synth.py (v3, 31 WAV)"]
     end
     APP --> SIM
     APP --> CORE
@@ -134,7 +134,7 @@ flowchart TD
 - 엄격한 불변식: `_Z_HURT_FLASH < _Z_TOAST < _Z_MODAL - 0.05 < play_min_z <= play_max_z < _Z_VIGNETTE`.
 
 - **타이포그래피**: `NotoSansCJK-Regular.ttc` (Linux opentype → truetype) → `NanumGothic.ttf` (Linux) → `NotoSerifCJK-Bold.ttc` (Linux) → `C:/Windows/Fonts/malgun.ttf` (Windows) → `C:/Windows/Fonts/NanumGothic.ttf` (Windows) → `AppleSDGothicNeo.ttc` (macOS) 순 자동 탐색. 모두 실패 시 기본 폰트 폴백 + 경고 로그.
-- **최소 텍스트 가독성**: `scale >= 0.42` (소형 메타·슬롯 배지), `scale >= 0.58` (일반 보조 라벨), 기본 HUD `scale >= 0.70`, 한국어 `ko.json` `1,280`키 기준 `n=3,4,5` 공백 제거 약어 충돌 `0`건. 모든 상시 HUD 위젯은 변경 시에만 `.text`/`.color`/`.scale_x`를 기록(dirty-check)해 매 프레임 `TextNode` 재빌드를 방지한다.
+- **최소 텍스트 가독성**: `scale >= 0.52` (보조 버튼·배지; `< 0.52` 초소형 텍스트 `0`개소), `scale >= 0.58` (일반 보조 라벨·스킬 바), 기본 HUD `scale >= 0.70`, 한국어 `ko.json` `1,282`키 기준 `n=3,4,5` 공백 제거 약어 충돌 `0`건. 모든 상시 HUD 위젯은 변경 시에만 `.text`/`.color`/`.scale_x`를 기록(dirty-check)해 매 프레임 `TextNode` 재빌드를 방지하며, `12/12` 모달 진입 시 `BG_MODAL_DIM`+`collider="box"` 및 `play_root` 분리를 유지한다.
 
 ## 4. 화면별 레이아웃 및 버튼 정책 (CTAs)
 
@@ -194,7 +194,7 @@ flowchart TD
 
 ## 6. 데이터 연결 (`EventKind` 34종 → Render/UI/Audio 매핑)
 
-> 모든 이벤트는 `core/events.py:EventKind(str, Enum)` `34`종으로 동결 유지되며 `app.py:_dispatch_events()`에서 34/34 전수 처리됩니다. `v0.7.0` 거점·상점·포탈·여관 액션 역시 기존 34종 이벤트와 29종 WAV(`SYNTH_VERSION=3`)를 재사용합니다: 상점 구매(`pickup` + `toast`), 상점 판매(`pickup` SFX + `toast`), 여관 휴식(`eat`/`milestone` SFX + `toast`), 포탈 이동(`teleport` → `waypoint` SFX + 수정 순간이동 파티클 + 카메라 스냅 + `initial_burst=True` + 환경음 갱신), 안전지대 진입·이탈(`toast`). `craft_recipe`/`upgrade_gear`/`reclaim_vehicle`의 이벤트는 `consume_pending_events()`로 플러시해 중복 효과음을 제거합니다.
+> 모든 이벤트는 `core/events.py:EventKind(str, Enum)` `34`종으로 동결 유지되며 `app.py:_dispatch_events()`에서 34/34 전수 처리됩니다. `v0.9.0` 기준 `31`종 WAV(`SYNTH_VERSION=3`: 멀티바 BGM `6` + SFX `25`, `boss_slam.wav`/`crit_hit.wav` 추가)를 사용합니다. `v0.7.0` 거점·상점·포탈·여관 액션 역시 기존 34종 이벤트를 재사용합니다: 상점 구매(`pickup` + `toast`), 상점 판매(`pickup` SFX + `toast`), 여관 휴식(`eat`/`milestone` SFX + `toast`), 포탈 이동(`teleport` → `waypoint` SFX + 수정 순간이동 파티클 + 카메라 스냅 + `initial_burst=True` + 환경음 갱신), 안전지대 진입·이탈(`toast`). `craft_recipe`/`upgrade_gear`/`reclaim_vehicle`의 이벤트는 `consume_pending_events()`로 플러시해 중복 효과음을 제거합니다.
 
 | # | `EventKind` | payload | 렌더/UI/오디오 반응 (`app.py` / `entity_renderer.py`) |
 |---|---|---|---|
@@ -247,8 +247,8 @@ flowchart TD
 | 9 | `mining_chip` | 채굴 진행 중 블록 조각 이탈 | 대상 블록 색상 3D 바운스 칩 파편 |
 | 10 | `telegraph` | 보스 AoE `0.85s` 예고 시작 | 펄싱 적색 지상 예고 링 (`telegraph_radius`) |
 
-## 7. 환경 · 비주얼 · 오디오 연계 요소 (M3 + G3~G5 + S3~S4 + `v0.8.0`)
-- **다중 앰비언트 오디오 (`SYNTH_VERSION=3`, `29` WAV)**: `active_ambient_track()` 우선순위(`ambient_boss` > `ambient_night` > `ambient_forest`/`ambient_mountain`/`ambient_crystal`/`ambient_meadow`)에 따라 `PLAYING` 중 자동 전환(`return_to_title()` 시 `stop_ambient()`).
-- **인라인 GLSL 130 셰이더 & 살아있는 월드 · 3D 거점 시설 (`shaders.py`, `world_renderer.py`, `atlas.py`)**: `ATLAS_VERSION=4` (`8×8` `32×32×2` = `512×512` RGBA) + `128×128` 캐릭터/몬스터/NPC 텍스처 통일 + `Filename.fromOsSpecific` 한글 경로 안전화, 선형 안개 `(56.0, 118.0)`, 2차 감쇠 점광원 `(1.0, 0.08, 0.028)`, 수면 파동 동기화(`WATER_WAVE_PARAMS`), `40`종 구조물 별도 애니메이션 패스(흔들리는 화염/불씨, 회전 부유 석상·제단, 바람 흔들림 6종 작물, 경첩 문, 표적 추적 4종 포탑, 묘비 빛 기둥 `1`개 유지), 바이옴 부유 입자(`36`)·고고도 구름(`10`)·별(`18`), `set_quality("high"|"medium")`. `settlement_nodes`/`_settlement_anim`으로 포탈 아치 소용돌이·부유 수정, 상점 천막·진열대, 여관 흔들림 등불·간판, 도시 공용 제작 시설, 안전지대 경계석·지형 순응 32분할 결계 링을 렌더링(정적 시설 `flatten_strong`)하고 인근 거점 등불을 6슬롯 `PointLight` 풀에 통합한다.
-- **다관절 3D 모델 · 우호 NPC 5역할 · Opt-in `.glb` & 물리 VFX (`mesh_builders.py`, `model_loader.py`, `vfx.py`, `entity_renderer.py`)**: 다관절 영웅(`_hero_arm_l/r`, 호흡·스쿼시/스트레치·착석 `-80°`), **`40`종 몬스터·보스**(일반 `24` + 중간보스 `8` 왕관 + 레어보스 `5` 신화 링 + 메인보스 `3`) 고유 실루엣 및 `128×128` 텍스처, 우호 NPC 5역할(`shopkeeper`, `innkeeper`, `portal_keeper`, `villager`, `guard` — `npc_nodes`/`_npc_shadows` 호흡·근접 시선 회전·16m 거리 제한 빌보드 이름표·접지 그림자), Opt-in `GlbRigHandle`(`setPos`/`setColorScale` Panda3D 호환 + 중립 `(1,1,1,1)` 틴트 + 필수 SHA-256·템플릿 캐시, 기본 빈 `registry.json` `0ms` 폴백), 상세 탈것, 지향 투사체, 동적 높이 감쇠 접지 그림자, 바운스 3D 파편·무기 티어 슬래시 호·16분할 충격파·보스 예고 링·현수선 낚싯줄·채굴 균열, 풀 상한(`MAX_PARTICLES=120`, `MAX_FLOAT_TEXTS=24`).
-- **미니맵 · 비네트 · 거점/스킬 모달 · UI 마감 (`hud.py`)**: 단일 텍스처 방사형 비네트, 안전지대 배지·골드 표시·최인접 거점 나침반, 미니맵 도로/다리/거점/포탈/정예 캠프/레어보스/외곽 핍, `show_shop`/`show_portal`/`show_inn`/`show_skills` 모달, Pause `그래픽 품질` 토글(**`ko.json` `1,280`키**), **`8`개 제작대 / `11`개 카테고리 탭**·검색(`298` 레시피), `7`슬롯 장비·`54`칸 배낭·`36`칸 상자, 페이지네이션, `보유/필요` 비율과 강화 미리보기, `10`종 확장 스탯 상세 툴팁, 야간 습격 배너, FIFO 토스트 큐.
+## 7. 환경 · 비주얼 · 오디오 연계 요소 (M3 + G3~G5 + S3~S4 + `v0.8.0` + `v0.9.0`)
+- **다중 앰비언트 오디오 (`SYNTH_VERSION=3`, `31` WAV)**: `active_ambient_track()` 우선순위(`ambient_boss` > `ambient_night` > `ambient_forest`/`ambient_mountain`/`ambient_crystal`/`ambient_meadow`)에 따라 `PLAYING` 중 자동 전환(`return_to_title()` 시 `stop_ambient()`). `v0.9.0`에서 치명타(`crit_hit.wav`)·보스 강타(`boss_slam.wav`) 전용 SFX 추가.
+- **인라인 GLSL 130 셰이더 & 살아있는 월드 · 3D 거점 시설 (`shaders.py`, `world_renderer.py`, `atlas.py`)**: `ATLAS_VERSION=5` (`8×8` `32×32×2` = `512×512` RGBA, 토로이달 보로노이 커스틱) + `128×128` 캐릭터/몬스터/NPC 텍스처 통일 + `Filename.fromOsSpecific` 한글 경로 안전화, 주기 연속 도메인 워핑 해안선/리플·4방향 파동 법선, 선형 안개 `(56.0, 118.0)`, 2차 감쇠 점광원 `(1.0, 0.08, 0.028)`, 수면 파동 동기화(`WATER_WAVE_PARAMS`), `40`종 구조물 별도 애니메이션 패스(흔들리는 화염/불씨, 회전 부유 석상·제단, 바람 흔들림 6종 작물, 경첩 문, 표적 추적 4종 포탑, 묘비 빛 기둥 `1`개 유지), 바이옴 부유 입자(`36`)·고고도 구름(`10`)·별(`18`), `set_quality("high"|"medium")`. `settlement_nodes`/`_settlement_anim`으로 포탈 아치 소용돌이·부유 수정, 상점 천막·진열대, 여관 흔들림 등불·간판, 도시 공용 제작 시설, 안전지대 경계석·지형 순응 32분할 결계 링을 렌더링(정적 시설 `flatten_strong`)하고 인근 거점 등불을 6슬롯 `PointLight` 풀에 통합한다.
+- **다관절 3D 모델 · 우호 NPC 5역할 · Opt-in `.glb` & 물리 VFX (`mesh_builders.py`, `model_loader.py`, `vfx.py`, `entity_renderer.py`)**: 다관절 영웅(`_hero_arm_l/r`, 호흡·스쿼시/스트레치·착석 `-80°`), **`40`종 몬스터·보스**(일반 `24` + 중간보스 `8` 왕관 + 레어보스 `5` 신화 링 + 메인보스 `3`) 고유 실루엣 및 `128×128` 텍스처, 우호 NPC 5역할(`shopkeeper`, `innkeeper`, `portal_keeper`, `villager`, `guard`), Opt-in `GlbRigHandle`(`setPos`/`setColorScale` Panda3D 호환 + 중립 `(1,1,1,1)` 틴트 + 필수 SHA-256·템플릿 캐시, 기본 빈 `registry.json` `0ms` 폴백), 상세 탈것, 지향 투사체, 동적 높이 감쇠 접지 그림자, 바운스 3D 파편·`49`무기 티어 슬래시 호·`15`스킬 전용 VFX·16분할 충격파·`16`보스 테마별 예고 링+수직 경고 광휘·`9`상태이상 3D 표시·현수선 낚싯줄·채굴 균열, 풀 상한(`MAX_PARTICLES=120`, `MAX_FLOAT_TEXTS=24`).
+- **미니맵 · 비네트 · 거점/스킬 모달 · UI 마감 (`hud.py`)**: 단일 텍스처 방사형 비네트, 도트 픽셀아트 아이콘 8개 화면 연동(`icon_loader.py`), `12/12` 모달 딤(`BG_MODAL_DIM`)+`play_root` 분리, `< 0.52` 초소형 폰트 `0`개소, 안전지대 배지·골드 표시·최인접 거점 나침반, 미니맵 도로/다리/거점/포탈/정예 캠프/레어보스/외곽 핍, `show_shop`/`show_portal`/`show_inn`/`show_skills` 모달, Pause `그래픽 품질` 토글(**`ko.json` `1,282`키**), **`8`개 제작대 / `11`개 카테고리 탭**·검색(`298` 레시피, `_CRAFT_PER_PAGE=8`, 2줄 제작대 상태), `7`슬롯 장비·`54`칸 배낭·`36`칸 상자, 페이지네이션, `보유/필요` 비율과 강화 미리보기, `10`종 확장 스탯 상세 툴팁, 야간 습격 배너, FIFO 토스트 큐.

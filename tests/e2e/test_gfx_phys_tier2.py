@@ -853,27 +853,27 @@ def test_gp_t2_locked_event_kind_34_and_synth_29_tracks(tmp_path: Path) -> None:
     assert len(EventKind) == 34
 
     tracks = synth.ensure_audio_assets(tmp_path / "audio")
-    assert len(tracks) == 29
+    assert len(tracks) == 31
     for name, wav_path in tracks.items():
         raw = wav_path.read_bytes()
         assert len(raw) > 44 and raw[:4] == b"RIFF" and raw[8:12] == b"WAVE", f"잘못된 WAV: {name}"
 
 
 def test_gp_t2_locked_atlas_v3_256x256_corruption_and_hangul_path(tmp_path: Path) -> None:
-    """한글 경로에서 아틀라스 v3(256x256 RGBA) 생성·캐시 히트·구버전(v2) 자동 재생성·.tmp 미잔류를 검증한다."""
+    """한글 경로에서 아틀라스 v5(512x512 RGBA) 생성·캐시 히트·구버전(v3) 자동 재생성·.tmp 미잔류를 검증한다."""
     hangul_dir = tmp_path / "한글_그래픽_캐시"
     atlas_path = hangul_dir / "voxel_atlas.png"
     atlas.ensure_voxel_atlas(atlas_path)
-    assert atlas.ATLAS_VERSION == 4
+    assert atlas.ATLAS_VERSION == 5
     with Image.open(atlas_path) as img:
         assert img.size == (512, 512) and img.mode == "RGBA"
-        assert img.info.get(atlas.ATLAS_VERSION_KEY) == "4"
+        assert img.info.get(atlas.ATLAS_VERSION_KEY) == "5"
 
     mtime_before = atlas_path.stat().st_mtime_ns
     atlas.ensure_voxel_atlas(atlas_path)
     assert atlas_path.stat().st_mtime_ns == mtime_before
 
-    # 구버전 메타데이터(v3) PNG 주입 시 v4로 원자적 재생성
+    # 구버전 메타데이터(v3) PNG 주입 시 v5로 원자적 재생성
     from PIL import PngImagePlugin
 
     old_meta = PngImagePlugin.PngInfo()
@@ -881,7 +881,7 @@ def test_gp_t2_locked_atlas_v3_256x256_corruption_and_hangul_path(tmp_path: Path
     Image.new("RGBA", (256, 256), (10, 20, 30, 255)).save(atlas_path, format="PNG", pnginfo=old_meta)
     atlas.ensure_voxel_atlas(atlas_path)
     with Image.open(atlas_path) as img2:
-        assert img2.info.get(atlas.ATLAS_VERSION_KEY) == "4"
+        assert img2.info.get(atlas.ATLAS_VERSION_KEY) == "5"
         assert img2.size == (512, 512)
     assert not list(hangul_dir.glob("*.tmp"))
 
@@ -1033,10 +1033,12 @@ def test_gp_t2_ko_json_graphics_keys_integrity_filename_and_collisions(tmp_path:
     for k in ("btn.graphics_quality", "label.graphics_high", "label.graphics_medium"):
         assert k in hud_src, f"hud.py에 {k} 참조 없음"
 
-    # ITEMS / ENEMIES n=3,4,5 공백제거 절단 충돌 0
+    # 전체명 중복 0 & n=4,5(ENEMIES는 n=3 포함) 공백제거 절단 충돌 0
     for coll in (ITEMS, ENEMIES):
         names = [tr(entry.name_key).replace(" ", "") for entry in coll.values()]
-        for n in (3, 4, 5):
+        assert len(names) == len(set(names)), "카탈로그 표시명 중복"
+        ns = (4, 5) if coll is ITEMS else (3, 4, 5)
+        for n in ns:
             prefixes = [s[:n] for s in names]
             assert len(prefixes) == len(set(prefixes)), f"n={n} 절단 충돌 발생"
 

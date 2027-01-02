@@ -195,7 +195,7 @@ def test_p1_catalog_package_reexports_isolation_and_40_blocks() -> None:
 
 
 def test_p1_atlas_v4_512x512_64_tiles_v3_regen_and_mesher_40_blocks(tmp_path: Path) -> None:
-    assert atlas.ATLAS_VERSION == 4
+    assert atlas.ATLAS_VERSION == 5
     assert atlas.GRID == 8 and atlas.TILE_PX == 32 and atlas.UPSCALE == 2
     assert MESHER_ATLAS_GRID == 8
 
@@ -203,7 +203,7 @@ def test_p1_atlas_v4_512x512_64_tiles_v3_regen_and_mesher_40_blocks(tmp_path: Pa
     atlas.ensure_voxel_atlas(out_path)
     with Image.open(out_path) as img:
         assert img.size == (512, 512) and img.mode == "RGBA"
-        assert img.info.get(atlas.ATLAS_VERSION_KEY) == "4"
+        assert img.info.get(atlas.ATLAS_VERSION_KEY) == "5"
         tile_hashes: set[bytes] = set()
         for idx in range(64):
             gx, gy = idx % 8, idx // 8
@@ -211,13 +211,13 @@ def test_p1_atlas_v4_512x512_64_tiles_v3_regen_and_mesher_40_blocks(tmp_path: Pa
             tile_hashes.add(crop.tobytes())
         assert len(tile_hashes) == 64
 
-    # v3 캐시 -> v4 자동 재생성
+    # v3 캐시 -> v5 자동 재생성
     old_meta = PngImagePlugin.PngInfo()
     old_meta.add_text(atlas.ATLAS_VERSION_KEY, "3")
     Image.new("RGBA", (256, 256), (10, 20, 30, 255)).save(out_path, format="PNG", pnginfo=old_meta)
     atlas.ensure_voxel_atlas(out_path)
     with Image.open(out_path) as img2:
-        assert img2.size == (512, 512) and img2.info.get(atlas.ATLAS_VERSION_KEY) == "4"
+        assert img2.size == (512, 512) and img2.info.get(atlas.ATLAS_VERSION_KEY) == "5"
 
     # mesher: 40개 BlockId 모두 안전 메싱 + 약초(32..39) 교차 폴리곤 16v/8t 검증
     wm = WorldMap(seed=4242)

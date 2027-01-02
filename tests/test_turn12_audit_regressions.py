@@ -1455,7 +1455,7 @@ def test_t12_dbg_f048_f049_sec_f010_import_glb_hardening_and_rollback(tmp_path: 
 
 def test_t12_minor_imp_f027_to_f030_hud_fishing_hazards_and_packaging() -> None:
     table = load_i18n("ko")
-    assert len(table) == 1280
+    assert len(table) == 1282
     for _sid, sdef in STATUS_EFFECTS.items():
         assert sdef.name_key in table
         assert tr(sdef.name_key) != sdef.name_key

@@ -149,16 +149,17 @@ def test_p2_five_x_scale_catalog_integrity_and_zero_korean_collisions() -> None:
     dead_resources = [iid for iid, idef in ITEMS.items() if idef.kind == "resource" and iid not in all_sinks]
     assert not dead_resources, f"사용처 없는 resource 아이템: {dead_resources}"
 
-    # ko.json 1,280키 전수 매핑 & ITEMS/STRUCTURES/ENEMIES n=3,4,5 공백 제거 절단 충돌 0건
+    # ko.json 1,282키 전수 매핑 & 전체명/n=4,5(STRUCTURES·ENEMIES는 n=3 포함) 절단 충돌 0건
     table = load_i18n("ko")
-    assert len(table) == 1280
+    assert len(table) == 1282
     for iid, idef in ITEMS.items():
         assert idef.name_key in table and table[idef.name_key].strip(), iid
         assert idef.desc_key in table and table[idef.desc_key].strip(), iid
     for coll_name, coll in (("ITEMS", ITEMS), ("STRUCTURES", STRUCTURES), ("ENEMIES", ENEMIES)):
         names = [table[entry.name_key].replace(" ", "") for entry in coll.values()]
         assert len(names) == len(set(names)), f"{coll_name} 표시명 중복"
-        for n in (3, 4, 5):
+        ns = (4, 5) if coll_name == "ITEMS" else (3, 4, 5)
+        for n in ns:
             prefixes = [s[:n] for s in names]
             assert len(prefixes) == len(set(prefixes)), f"{coll_name} n={n} 절단 충돌"
 

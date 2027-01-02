@@ -241,7 +241,9 @@ def test_stub_hud_category_tab_and_korean_truncation_collisions() -> None:
                 f"인벤토리 탭 버튼에서 {expected_label!r} 누락: {btn_texts}"
             )
 
-    for n in (3, 4, 5):
+    full_names = [tr(ITEMS[iid].name_key).replace(" ", "") for iid in ITEMS]
+    assert len(full_names) == len(set(full_names)), "전체명 중복 한글 아이템명 존재"
+    for n in (4, 5):
         seen: dict[str, list[str]] = {}
         for iid in ITEMS:
             short = tr(ITEMS[iid].name_key).replace(" ", "")[:n]

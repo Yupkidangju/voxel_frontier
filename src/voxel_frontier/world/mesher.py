@@ -453,6 +453,24 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
 
     w_shallow_r, w_shallow_g, w_shallow_b = _WATER_SHALLOW_RGB
     w_deep_r, w_deep_g, w_deep_b = _WATER_DEEP_RGB
+    water_depth_cache: dict[tuple[int, int, int], int] = {}
+
+    def _water_col_depth(cx_w: int, wy_w: int, cz_w: int) -> int:
+        key = (cx_w, wy_w, cz_w)
+        cached_d = water_depth_cache.get(key)
+        if cached_d is not None:
+            return cached_d
+        if get_block_id(cx_w, wy_w, cz_w) != _WATER_ID:
+            water_depth_cache[key] = 0
+            return 0
+        d_val = 1
+        for d_off in range(1, 4):
+            if get_block_id(cx_w, wy_w - d_off, cz_w) == _WATER_ID:
+                d_val += 1
+            else:
+                break
+        water_depth_cache[key] = d_val
+        return d_val
 
     s_verts = solid.vertices
     s_norms = solid.normals
@@ -484,12 +502,7 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
                 if bid == _WATER_ID:
                     top_y = y + WATER_SURFACE_OFFSET
                     # 수심(1..4+) 기반 얕은 청록 -> 깊은 사파이어 보간
-                    depth = 1
-                    for dy in range(1, 4):
-                        if get_block_id(wx, y - dy, wz) == _WATER_ID:
-                            depth += 1
-                        else:
-                            break
+                    depth = _water_col_depth(wx, y, wz)
                     depth_t = (depth - 1) / 3.0
                     wr = w_shallow_r + (w_deep_r - w_shallow_r) * depth_t
                     wg = w_shallow_g + (w_deep_g - w_shallow_g) * depth_t
@@ -498,9 +511,6 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
                     # 위가 공기일 때 반투명 수면 생성 + 해안선 고체 인접 알파 인코딩 (Panda3D y-up-left 정면 와인딩)
                     if get_block_id(wx, y + 1, wz) == _AIR_ID:
                         w_sky = 0.78 + 0.22 * _sample_sky_light(lx, lz, y + 1)
-                        tr = _clamp01(wr * w_sky)
-                        tg = _clamp01(wg * w_sky)
-                        tb = _clamp01(wb * w_sky)
                         idx = len(w_verts)
                         w_verts.extend((
                             (lx, top_y, lz + 1),
@@ -511,13 +521,34 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
                         w_norms.extend(((0.0, 1.0, 0.0),) * 4)
                         w_uvs.extend(_WATER_UVS)
                         for cdx, cdz in _WATER_CORNERS:
+                            # 꼭짓점을 공유하는 최대 4개 인접 수면 기둥의 수심을 평균해 계단형 수심 경계를 완화한다
+                            d_sum = depth
+                            d_cnt = 1
+                            for n_wx, n_wz in (
+                                (wx + cdx, wz),
+                                (wx, wz + cdz),
+                                (wx + cdx, wz + cdz),
+                            ):
+                                nd = _water_col_depth(n_wx, y, n_wz)
+                                if nd > 0:
+                                    d_sum += nd
+                                    d_cnt += 1
+                            c_depth_t = ((d_sum / d_cnt) - 1.0) / 3.0
+                            cr = w_shallow_r + (w_deep_r - w_shallow_r) * c_depth_t
+                            cg = w_shallow_g + (w_deep_g - w_shallow_g) * c_depth_t
+                            cb = w_shallow_b + (w_deep_b - w_shallow_b) * c_depth_t
                             if is_solid_world(wx + cdx, y, wz) or is_solid_world(wx, y, wz + cdz):
                                 wa = WATER_SHORE_EDGE_ALPHA
                             elif is_solid_world(wx + cdx, y, wz + cdz):
                                 wa = WATER_SHORE_CORNER_ALPHA
                             else:
                                 wa = WATER_OPEN_ALPHA
-                            w_cols.append((tr, tg, tb, wa))
+                            w_cols.append((
+                                _clamp01(cr * w_sky),
+                                _clamp01(cg * w_sky),
+                                _clamp01(cb * w_sky),
+                                wa,
+                            ))
                         w_tris.append((idx, idx + 2, idx + 1))
                         w_tris.append((idx, idx + 3, idx + 2))
 
@@ -650,14 +681,24 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
                         s_tris.append((base_idx, base_idx + 3, base_idx + 2))
                         continue
 
+                    f_wx, f_wy, f_wz = wx + nx, y + ny, wz + nz
+                    if is_interior:
+                        adj_is_water = raw_blocks[cell_idx + ny * layer_stride + nz * CHUNK_SIZE + nx] == _WATER_ID
+                    else:
+                        adj_is_water = get_block_id(f_wx, f_wy, f_wz) == _WATER_ID
+
                     sky = _sample_sky_light(lx + nx, lz + nz, y + ny)
-                    face_mult = face_shade * sky * micro_var
+                    eff_face_shade = (
+                        1.0
+                        if (adj_is_water and face_kind == "side")
+                        else face_shade
+                    )
+                    face_mult = eff_face_shade * sky * micro_var
                     norm = (float(nx), float(ny), float(nz))
                     ao_vals: list[float] = []
 
                     ax0, ax1, ax2 = axis_a
                     bx0, bx1, bx2 = axis_b
-                    f_wx, f_wy, f_wz = wx + nx, y + ny, wz + nz
 
                     for vx, vy, vz in corners:
                         s_verts.append((lx + vx, y + vy, lz + vz))
@@ -674,6 +715,8 @@ def build_chunk_mesh(world: WorldMap, cx: int, cz: int) -> ChunkRenderBuffers:
                             f_wz + ax2 * sa + bx2 * sb,
                         )
                         ao = _vertex_ao(s1, s2, cn)
+                        if adj_is_water and face_kind in ("top", "side"):
+                            ao = 0.94 + 0.06 * ao
                         ao_vals.append(ao)
                         shade = face_mult * ao
                         s_cols.append((

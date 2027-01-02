@@ -260,6 +260,55 @@ in vec2 v_uv;
 
 out vec4 frag_color;
 
+// sin 없는 GPU 안정 해시 (GLSL 1.30 순수 연산)
+float vf_hash21(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+// smoothstep 2D 밸류 노이즈
+float vf_vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = vf_hash21(i);
+    float b = vf_hash21(i + vec2(1.0, 0.0));
+    float c = vf_hash21(i + vec2(0.0, 1.0));
+    float d = vf_hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// SHADER_TIME_PERIOD(400*pi/3)에 정확히 맞춰 이중 위상 교차 페이드로 튐 없이 순환하는 흐름 노이즈
+// 1.0 / (400.0 * pi / 3.0) == 0.00238732414637843
+// 각 레이어는 fract(phase)==0(래핑 지점)에서 가중치가 정확히 0이 되어 u_time % P 경계가 연속이다
+float vf_flow_noise(vec2 p, vec2 dir, float cycles_per_period, float flow_dist) {
+    float phase = u_time * (cycles_per_period * 0.00238732414637843);
+    float p0 = fract(phase);
+    float p1 = fract(phase + 0.5);
+    float w0 = 1.0 - abs(2.0 * p0 - 1.0);
+    float n0 = vf_vnoise(p - dir * (p0 * flow_dist));
+    float n1 = vf_vnoise(p - dir * (p1 * flow_dist) + vec2(17.3, 9.2));
+    return mix(n1, n0, w0);
+}
+
+// 4개 비평행·무리수비 파동 벡터의 해석적 기울기 (u_time 계수는 모두 0.015 = tau/P의 정수배)
+// 1.20 = 80*0.015, 1.95 = 130*0.015, 2.70 = 180*0.015, 3.15 = 210*0.015
+vec2 vf_wave_grad(vec2 xz) {
+    float ph1 = 1.73 * xz.x + 0.56 * xz.y + 1.20 * u_time;
+    float ph2 = -0.34 * xz.x + 2.81 * xz.y + 1.95 * u_time;
+    float ph3 = 3.12 * xz.x - 2.17 * xz.y + 2.70 * u_time;
+    float ph4 = -2.45 * xz.x - 1.89 * xz.y + 3.15 * u_time;
+    float c1 = cos(ph1) * 0.018;
+    float c2 = cos(ph2) * 0.014;
+    float c3 = cos(ph3) * 0.009;
+    float c4 = cos(ph4) * 0.007;
+    return vec2(
+        c1 * 1.73 + c2 * (-0.34) + c3 * 3.12 + c4 * (-2.45),
+        c1 * 0.56 + c2 * 2.81 + c3 * (-2.17) + c4 * (-1.89)
+    );
+}
+
 vec3 eval_water_pl(vec4 pl_pos, vec4 pl_col, vec3 wp, vec3 n, vec3 view_dir) {
     float max_r = pl_pos.w;
     if (max_r <= 0.001 || pl_col.w <= 0.001) {
@@ -284,15 +333,48 @@ vec3 eval_water_pl(vec4 pl_pos, vec4 pl_col, vec3 wp, vec3 n, vec3 view_dir) {
 
 void main() {
     vec3 n = v_normal / max(length(v_normal), 0.0001);
-    if (n.y > 0.4) {
-        float rx = cos(v_world_pos.x * 2.8 + v_world_pos.z * 1.9 + u_time * 2.7) * 0.07;
-        float rz = sin(v_world_pos.x * 2.1 - v_world_pos.z * 3.1 + u_time * 2.1) * 0.07;
-        vec3 perturbed = vec3(n.x + rx, n.y, n.z + rz);
+    float is_top = smoothstep(0.3, 0.6, n.y);
+
+    // mesher 수심 색상(얕은 g~0.78, 깊은 g~0.34; 그늘 오버행 보정 포함)에서 수심 추정
+    float depth_est = clamp(1.0 - (v_color.g - 0.30) / 0.48, 0.0, 1.0);
+
+    vec2 xz = v_world_pos.xz;
+    float warp_a = 0.0;
+    vec2 warped_xz = xz;
+    float caustic = 0.0;
+
+    if (is_top > 0.001) {
+        warp_a = vf_flow_noise(xz * 0.58, vec2(0.80, 0.60), 24.0, 2.2) - 0.5;
+        float warp_b = vf_flow_noise(xz * 0.64 + vec2(4.1, -2.9), vec2(-0.55, 0.83), 32.0, 2.4) - 0.5;
+        warped_xz = xz + vec2(warp_a, warp_b) * 0.62;
+
+        // 4개 비평행 파동 해석 기울기 + 흐름 미세 노이즈 유한차분 기울기
+        vec2 wgrad = vf_wave_grad(warped_xz);
+        float eps = 0.12;
+        vec2 np = warped_xz * 1.65;
+        float mc = vf_flow_noise(np, vec2(0.76, -0.65), 36.0, 2.6);
+        float mx = vf_flow_noise(np + vec2(eps * 1.65, 0.0), vec2(0.76, -0.65), 36.0, 2.6);
+        float mz = vf_flow_noise(np + vec2(0.0, eps * 1.65), vec2(0.76, -0.65), 36.0, 2.6);
+        vec2 ngrad = vec2(mx - mc, mz - mc) * (0.095 / eps);
+        vec2 total_grad = (wgrad * 0.85 + ngrad) * is_top;
+        vec3 perturbed = vec3(n.x - total_grad.x, n.y, n.z - total_grad.y);
         n = perturbed / max(length(perturbed), 0.0001);
+
+        // 월드 좌표 기반 연속 이중 레이어 애니메이션 커스틱 (얕은 물에서 더 선명)
+        float c1 = vf_flow_noise(warped_xz * 1.35, vec2(0.72, 0.69), 40.0, 2.2);
+        float c2 = vf_flow_noise(warped_xz * 1.85 + vec2(3.7, -6.1), vec2(-0.64, 0.77), 56.0, 2.6);
+        float ridge1 = 1.0 - abs(c1 * 2.0 - 1.0);
+        float ridge2 = 1.0 - abs(c2 * 2.0 - 1.0);
+        caustic = pow(max(ridge1 * ridge2, 1e-5), 2.2);
     }
 
+    // 아틀라스 타일 5 경계 밖 번짐(모래/눈 오염)을 막기 위해 v_uv는 오프셋 없이 원본 유지하고 비중만 축소
     vec4 tex = texture(p3d_Texture0, v_uv);
-    vec3 depth_albedo = v_color.rgb * mix(vec3(0.86), tex.rgb, 0.45);
+    vec3 tex_soft = mix(vec3(0.92), tex.rgb, 0.16);
+    float shallow_boost = (1.0 - depth_est * 0.72) * is_top;
+    vec3 caustic_tint = mix(vec3(0.42, 0.82, 0.92), vec3(0.88, 0.98, 1.0), shallow_boost);
+    float sun_day = 0.45 + 0.55 * clamp(u_sun_color.r, 0.0, 1.0);
+    vec3 depth_albedo = v_color.rgb * tex_soft + caustic_tint * (caustic * 0.16 * shallow_boost * sun_day);
 
     vec3 sun_d = u_sun_dir / max(length(u_sun_dir), 0.0001);
     vec3 cam_pos = p3d_ViewMatrixInverse[3].xyz;
@@ -308,13 +390,13 @@ void main() {
     vec3 sky_refl = mix(u_sky_ambient, u_fog_color, 0.65);
     vec3 lit = mix(base_lit, sky_refl, fresnel * 0.36);
 
-    // 태양 수면 반짝임 (넓은 광택 + 날카로운 파도 마루 스파클)
+    // 태양 수면 반짝임 (부드러운 넓은 광택 + 절제된 파도 마루 스파클)
     vec3 half_sun = sun_d + view_dir;
     half_sun = half_sun / max(length(half_sun), 0.0001);
     float ndh = max(dot(n, half_sun), 1e-5);
-    float spec_broad = pow(ndh, 36.0) * 0.42;
-    float spec_sparkle = pow(ndh, 110.0) * 0.74;
-    lit += u_sun_color * (spec_broad + spec_sparkle);
+    float spec_broad = pow(ndh, 38.0) * 0.34;
+    float spec_sparkle = pow(ndh, 118.0) * 0.68;
+    lit += u_sun_color * (spec_broad + spec_sparkle) * (0.25 + 0.75 * is_top);
 
     // 6개 점광원 수면 반사
     lit += eval_water_pl(u_pl_pos0, u_pl_col0, v_world_pos, n, view_dir);
@@ -324,12 +406,22 @@ void main() {
     lit += eval_water_pl(u_pl_pos4, u_pl_col4, v_world_pos, n, view_dir);
     lit += eval_water_pl(u_pl_pos5, u_pl_col5, v_world_pos, n, view_dir);
 
-    // 해안선 인접 정점(v_color.a > 0.80) 애니메이션 흰 물거품
-    float shore_mask = smoothstep(0.80, 0.93, v_color.a);
-    float foam_wave = 0.55 + 0.45 * sin(v_world_pos.x * 3.4 - v_world_pos.z * 2.6 + u_time * 3.0);
-    float foam = shore_mask * smoothstep(0.28, 0.86, foam_wave * shore_mask + 0.22);
-    vec3 foam_col = mix(vec3(0.86, 0.95, 1.0), vec3(1.0, 1.0, 1.0), clamp(u_sun_color.r, 0.0, 1.0));
-    lit = mix(lit, foam_col, foam * 0.72);
+    // 해안선 인접 정점(v_color.a > 0.80) 도메인 워핑 유기적 레이스 물거품 (톱니·대각 줄무늬 제거)
+    float foam = 0.0;
+    if (is_top > 0.001 && v_color.a > 0.731) {
+        float edge_n = (vf_flow_noise(warped_xz * 1.9, vec2(0.55, -0.83), 30.0, 2.0) - 0.5) * 2.0;
+        float lace_n = vf_flow_noise(warped_xz * 3.8 + vec2(5.2, -3.7), vec2(-0.62, -0.78), 48.0, 2.4);
+        float wall_damp = 1.0 - 0.40 * smoothstep(0.90, 0.95, v_color.a);
+        float shore_field = v_color.a + edge_n * 0.068 * wall_damp;
+        float shore_mask = smoothstep(0.80, 0.94, shore_field) * is_top;
+        // 등고선 방향 출렁임 (1.65 = 110 * 0.015 정확히 주기 일치)
+        float lap = 0.58 + 0.42 * sin(v_color.a * 28.0 + u_time * 1.65 + warp_a * 4.2);
+        float foam_lace = smoothstep(0.24, 0.80, lace_n * 0.72 + shore_mask * 0.55 * lap);
+        float contact = smoothstep(0.905, 0.94, v_color.a + edge_n * 0.025) * is_top;
+        foam = clamp(max(shore_mask * foam_lace, contact * 0.85), 0.0, 1.0);
+    }
+    vec3 foam_col = mix(vec3(0.84, 0.94, 1.0), vec3(1.0, 1.0, 1.0), clamp(u_sun_color.r, 0.0, 1.0));
+    lit = mix(lit, foam_col, foam * 0.74);
 
     // 플레이어 중심 방사형 안개
     float fog_d = length(v_world_pos.xz - u_player_pos.xz);
@@ -338,7 +430,9 @@ void main() {
     float fog_f = fog_t * fog_t * (3.0 - 2.0 * fog_t);
     lit = mix(lit, u_fog_color, fog_f * 0.88);
 
-    float out_alpha = clamp(0.70 + fresnel * 0.16 + foam * 0.24, 0.68, 0.96);
+    // 수심 기반 반투명도 (얕은 강가는 은은하게 비치고, 깊은 수역은 묵직함 유지)
+    float base_alpha = mix(0.78, 0.90, depth_est);
+    float out_alpha = clamp(base_alpha + fresnel * 0.14 + foam * 0.22, 0.76, 0.96);
     frag_color = vec4(clamp(lit, 0.0, 1.0), out_alpha);
 }
 """

@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 마스터 명세서 (`spec.md`)
 
-> 문서 버전: `0.8.1` (`v0.8.0` Phases 1~4 + Turn 12~13 재감사 `PASS` + Meta-Audit #1 & Meta Re-Audit #1 하드닝 완료, `ADR-015`~`ADR-018`) | 작성일: `2026-12-21` (최신 동기화: `2027-01-01`) | 언어: 한국어 (`ko`)
+> 문서 버전: `0.9.0` (자체 `32×32` 도트 픽셀아트 아이콘 아틀라스 + UI 가독성/문구/물 셰이더/전투 연출 Phase A~C 완료, `ADR-015`~`ADR-018`) | 작성일: `2026-12-21` (최신 동기화: `2027-01-02`) | 언어: 한국어 (`ko`)
 > 준수 기준: `GHack/AGENTS.md` (D3D Protocol v1.4), `GHack/AI_IMPLEMENTATION_DOC_STANDARD.md`  
 > 표기 규칙: 사용자 인터뷰로 확정된 항목은 **확정**, 에이전트가 보완한 기본값은 **[Assumption]** 으로 표기합니다.
 
@@ -13,11 +13,11 @@
 
 ## 2. 프로젝트 식별 정보
 - **프로젝트명 [Assumption]**: 복셀 프론티어 (`Voxel Frontier`)
-- **패키지 경로**: `src/voxel_frontier` (`58` `.py` 모듈, `ko.json`·`registry.json` 포함 `60`, `44,452` LOC; 외부 개발 CLI `tools/import_glb.py` `3,263` LOC)
-- **버전**: `0.8.1` (`v0.8.0` 정식 릴리스 + Meta-Audit #1 & Meta Re-Audit #1 `META-F001`~`F009`/`F011` 플레이 가능성·프레임 안정성 하드닝 패치)
+- **패키지 경로**: `src/voxel_frontier` (`59` `.py` 모듈, `47,463` LOC; 외부 개발 CLI `tools/import_glb.py`, `tools/generate_icons.py`)
+- **버전**: `0.9.0` (`v0.8.1` 이후 자체 `32×32` 도트 픽셀아트 아이콘 아틀라스 `090e447` + UI 가독성/문구/물 셰이더/전투 연출 Phase A~C 통합 릴리스)
 - **런타임**: Python `3.11+` (검증 환경: `3.12.16`)
 - **플랫폼**: 데스크톱 (Windows / macOS / Linux; Windows 배포판 PyInstaller `--onedir` + 원격 Linux 검증은 `xvfb-run` 오프스크린 포함)
-- **기본 언어**: 한국어 (`ko`), 문자열 테이블 분리(`data/i18n/ko.json`, `1,280`키)로 다국어 확장 가능
+- **기본 언어**: 한국어 (`ko`), 문자열 테이블 분리(`data/i18n/ko.json`, `1,282`키)로 다국어 확장 가능
 
 ## 3. 목표 및 성공 기준
 
@@ -31,8 +31,8 @@ Ursina(Panda3D) 기반 2.5D 쿼터뷰 직교 카메라와 진짜 3D 복셀 청�
 4. **핵&슬래시 전투 · 상태이상 · 3단계 리쉬 & 성장**: `7`종 무기군 + 특수 화살 `6`종·투척 폭탄 `3`종 + `7`슬롯 장비(`10`종 3피스 세트) + 3타 콤보, 무적 대시(`Shift`), `15`종 액티브 스킬 중 `4`슬롯(`R`/`V`/`C`/`X`, `K` 로드아웃), `9`종 공용 상태이상, `40`종 몬스터/보스(일반 `24` + 중간보스 `8` + 레어보스 `5` + 메인보스 `3`, 혼합 부하 편대·3단계 리쉬/원점복귀/원거리 디스폰·`MAX_ACTIVE_MOBS=36`), 운동학 물리·탄도·관성 수레/나룻배·`12`종 낚시가 동작한다.
 5. **제작·생존·사망/부활**: `I` 또는 `7`종 제작대 `F` 연동 인벤토리/제작 패널(`8`제작대 `11`카테고리 탭·검색·페이지네이션, `298` 레시피, `7`슬롯 장비·전 슬롯 `[정보]` 툴팁·10종 확장 스탯·세트 효과, `54`칸 통일 필터/정렬/병합 백팩)과 `STORAGE` 패널(`36`칸 보관함 + `54`칸 백팩 + `백팩 모두 넣기`)을 제공하며, HP/스태미나/허기 및 소프트코어 묘비 드랍·모닥불/여관 부활이 작동한다.
 6. **멀티 슬롯 델타 저장 (`v4`, `v1~v3` 무손실 마이그레이션)**: 월드 생성·불러오기·자동 저장(`60s`)·수동 저장(`F5`)이 2단계 3파일 원자적 교체(`.tmp` `fsync → os.replace`), 심볼릭 링크 차단, 손상/변조 데이터 상한·화이트리스트 검증(`chest`+`large_chest` 보존, 다중 보스 3페이즈·호위 부하, `elite_camps` `256` 상한·`status_effects` 정제·`shield` 클램프 포함)과 함께 동작한다.
-7. **절차적 에셋 · `128×128` 텍스처 · Opt-in `.glb` · 한국어 UI**: `SYNTH_VERSION=3` `29` WAV, `ATLAS_VERSION=4` (`8×8` `512×512` RGBA) + `128×128` 캐릭터/몬스터/NPC 텍스처, Opt-in `tools/import_glb.py` + `render/model_loader.py`(기본 `data/models/registry.json == {}` 번들 `.glb` `0`건, 필수 64-hex SHA-256 Fail-Closed·Panda3D `NodePath`/`Actor` 호환), 한국어 UI(`1,280`키, 약어 충돌 `0`, 정상 프레임 `.text` 쓰기 `0`)가 연동된다.
-8. **자동 검증**: 헤드리스 `pytest` 전체 테스트(`tests/test_v080_phase1.py`, `test_v080_phase2.py`, `test_glb_pipeline.py`, `test_v080_phase4_hud.py`, `test_turn12_audit_regressions.py` 포함), `compileall`, `--self-check`(`i18n=1280`, `models=0`), `xvfb-run --no-save` 오프스크린 스모크, 휠 패키징 검증.
+7. **절차적 에셋 · `32×32` 도트 아이콘 · `128×128` 텍스처 · Opt-in `.glb` · 한국어 UI**: `SYNTH_VERSION=3` `31` WAV(`boss_slam.wav`/`crit_hit.wav` 포함), `ATLAS_VERSION=5` (`8×8` `512×512` RGBA, 토로이달 보로노이 커스틱) + `data/icons/` `32×32` 도트 픽셀아트 아틀라스(`465` 고유 + `8` 별칭) + `128×128` 캐릭터/몬스터/NPC 텍스처, Opt-in `tools/import_glb.py` + `render/model_loader.py`(기본 `data/models/registry.json == {}` 번들 `.glb` `0`건, 필수 64-hex SHA-256 Fail-Closed·Panda3D `NodePath`/`Actor` 호환), 한국어 UI(`1,282`키, `벽정`/`창공`/`빙철`/`흑요`/`기력` `0`건, 약어 충돌 `0`, 정상 프레임 `.text` 쓰기 `0`)가 연동된다.
+8. **자동 검증**: 헤드리스 `pytest` 전체 테스트(`57` 모듈 `888` 항목: `test_icon_pipeline.py`, `test_ui_vfx_phase_abc.py` 포함), `compileall`, `tools/generate_icons.py --check`, `--self-check`(`i18n=1282`, `wavs=31`, `models=0`), `xvfb-run --no-save` 오프스크린 스모크, 휠 패키징 검증.
 
 ## 4. 비목표 (Non-Goals)
 - 멀티플레이 / LAN 협동 / 원격 서버 연동 (싱글플레이 전용)
@@ -52,17 +52,17 @@ Ursina(Panda3D) 기반 2.5D 쿼터뷰 직교 카메라와 진짜 3D 복셀 청�
 | 전투/성장 | `7`종 무기군·특수 화살 `6`종·투척 폭탄 `3`종·`7`슬롯 장비(`10`종 세트)·`9`상태이상 + 3타 콤보 + 무적 대시 + `15`종 스킬 중 `4`슬롯(`R/V/C/X`, `K` 모달) + 레벨업 | 인터뷰 확정 + `v0.8.0` 확장 |
 | 조작 전환 | 1~9 핫바 + `Tab`/`B` 건축 고스트 프리뷰 ON/OFF + `Space` 점프 / `Shift` 대시 / `F` 상호작용 / `J` 마일스톤 / `K` 스킬 로드아웃 | 인터뷰 확정 + `v0.5.0`/`v0.8.0` 확장 |
 | 생존 스탯 | `HP` + `Stamina` + `Hunger` (갈증·체온 제외) | 인터뷰 확정 |
-| 아트/조명 | 선명한 판타지 복셀, `ATLAS_VERSION=4`(`8×8` `512×512`), `128×128` 캐릭터/몬스터/NPC 텍스처 통일, Opt-in `.glb` 인프라(기본 `{}`), GLSL 130 셰이더, 선형 안개 `(56, 118)`, 2차 감쇠 점광원 | 인터뷰 확정 + `v0.5.0`~`v0.8.0` 확장 |
+| 아트/조명 | 선명한 판타지 복셀, `ATLAS_VERSION=5`(`8×8` `512×512`, 토로이달 보로노이 커스틱), `32×32` 도트 아이콘 아틀라스, `128×128` 캐릭터/몬스터/NPC 텍스처 통일, Opt-in `.glb` 인프라(기본 `{}`), GLSL 130 셰이더(도메인 워핑 해안선/리플), 선형 안개 `(56, 118)`, 2차 감쇠 점광원 | 인터뷰 확정 + `v0.5.0`~`v0.9.0` 확장 |
 | 바이옴/보스 | 4대 바이옴 + 일반 `24` + 중간보스 `8` + 레어보스 `5` + 메인보스 `3` + 제단 `3`종 | 인터뷰 확정 + `v0.5.0`/`v0.8.0` 확장 |
 | 확장 콘텐츠 | `6`작물·`36`요리·`35`연금·`28`룬 각인·`12`낚시·관성 수레/나룻배·웨이포인트·`5`함정·`4`포탑·`4`바이옴 유적·장비 강화·마일스톤 `8`종·거점/도로/다리/포탈/상점(`374`판매 `hyb=0/1` 제로-차익거래)·14점 안전지대 | 인터뷰 확정 + `v0.5.0`~`v0.8.0` 확장 |
 | 저장 방식 | 싱글플레이 + 다중 월드 슬롯 로컬 델타 JSON 저장 (`schema_version: 4`, `v1~v3 → v4` 무손실 마이그레이션, `54`배낭/`36`상자 `chest`+`large_chest`/`7`슬롯/다중 보스 3페이즈·호위/`elite_camps` 포함) | 인터뷰 확정 + `v0.8.0` 확장 |
-| 언어/오디오 | 한국어 기본 UI(`i18n/ko.json`, `1,280`키) + 절차적 WAV `29`종(`SYNTH_VERSION=3`, `EventKind=34` 유지) | 인터뷰 확정 + `v0.5.0`~`v0.8.0` 확장 |
+| 언어/오디오 | 한국어 기본 UI(`i18n/ko.json`, `1,282`키) + 절차적 WAV `31`종(`SYNTH_VERSION=3`, `boss_slam.wav`/`crit_hit.wav` 추가, `EventKind=34` 유지) | 인터뷰 확정 + `v0.5.0`~`v0.9.0` 확장 |
 | 사망 페널티 | 소프트 코어 (장비·레벨·증표·`gold` 면제, `resource`/`block`/`food` 35% 묘비 드랍, 모닥불/여관/스폰 부활) | 인터뷰 확정 |
-| 개발 단계 | Phase 1~4 → Turn 1~11 감사(`v0.7.1` 최종 승인) → `v0.8.0` Phases 1~4 구현 및 Turn 12~13 독립 재감사 `PASS` 최종 승인 (`docs/design/v0.8.0_expansion_spec.md`, `ADR-015`~`ADR-018`) | 인터뷰 확정 |
+| 개발 단계 | Phase 1~4 → Turn 1~13 감사(`v0.8.0` 승인) → Meta-Audit #1(`v0.8.1`) → `v0.9.0` 도트 아이콘 아틀라스 + UI/문구/물 셰이더/전투 연출 Phase A~C 완료 (`docs/design/pixel_icon_spec.md`) | 인터뷰 확정 |
 | 타이틀/폰트 [Assumption] | `복셀 프론티어`, 시스템 한글 폰트 자동 탐색(`Noto Sans CJK KR` 등) | 보완 |
 
 ## 6. 기술 스택 및 아키텍처 원칙
-- **언어/패키지**: Python 3.12 (`>=3.11`), `ursina`, `panda3d`, `pillow` (런타임), `pytest` (`requirements-dev.txt` / `.[dev]`) — `src/` 내 `numpy` 영구 금지. `pyproject.toml`은 `license = "Apache-2.0"`, `requires = ["setuptools>=77.0"]`, `[tool.setuptools.package-data]`에 `"data/i18n/*.json"` 및 `"data/models/*.json"`을 포함.
+- **언어/패키지**: Python 3.12 (`>=3.11`), `ursina`, `panda3d`, `pillow` (런타임), `pytest` (`requirements-dev.txt` / `.[dev]`) — `src/` 내 `numpy` 영구 금지. `pyproject.toml`은 `license = "Apache-2.0"`, `requires = ["setuptools>=77.0"]`, `[tool.setuptools.package-data]`에 `"data/i18n/*.json"`, `"data/models/*.json"`, `"data/icons/*.json"`, `"data/icons/*.png"`를 포함.
 - **의존성 방향 (단방향 비순환 DAG)**:
   `app.py` → `render/*` → `game/simulation.py` → `game/{persistence,landmarks,lifestyle,defense,transport,bosses,milestones,economy,settlements_runtime,status}.py` (비순환 서브모듈) → `game/{combat,inventory,crafting,day_night,entities,save_store}.py` → `world/{generator,chunk,mesher,physics,settlements}.py` → `core/*` ← `data/catalog/*`, `audio/*`
 - **헤드리스 불변식**: `core/`, `world/`, `game/`, `data/`, `audio/`는 `ursina`, `panda3d`, `direct`를 import 할 수 없다(AST 테스트로 강제).
@@ -75,10 +75,10 @@ Ursina(Panda3D) 기반 2.5D 쿼터뷰 직교 카메라와 진짜 3D 복셀 청�
 2. 초기화 순서:
    - Windows 번들(`packaging/pyinstaller_entry.py`)은 `from voxel_frontier.app import main`(및 `ursina`/`panda3d` import) **이전**에 `sys.frozen` stdio 보정(`os.devnull`)과 심볼릭 링크·경계 검사가 적용된 회전 로그 파일(`<runtime_root>/logs/voxel_frontier.log`) 구성을 먼저 완료해 import 단계 오류 유실을 차단한다.
    - `app.main()`도 `sys.frozen` 시 `_ensure_stdio_streams()` 호출 후 `resolve_runtime_root()`로 런타임 경로 준비 및 `RotatingFileHandler` 기반 로깅을 구성한다.
-   - `--self-check` 플래그 지정 시 창 생성 없이 번들 import(`ursina`, `panda3d`, `PIL`, `pyperclip`, `screeninfo`, `voxel_frontier`), `load_i18n("ko")`(`1,280`키), 아틀라스/오디오 생성, `model_loader.validate_model_registry()`(`models=0`, 필수 64-hex `sha256`·`height`·`schema_version` Fail-Closed), `SimulationEngine` 1틱 실행, `saves/` 미생성을 검증해 `self-check OK` 로그를 남기고 종료 코드 `0`을 반환한다(오류 시 대화상자 없이 `1` 반환).
+   - `--self-check` 플래그 지정 시 창 생성 없이 번들 import(`ursina`, `panda3d`, `PIL`, `pyperclip`, `screeninfo`, `voxel_frontier`), `load_i18n("ko")`(`1,282`키), 아틀라스/오디오(`31` WAV) 생성, `model_loader.validate_model_registry()`(`models=0`, 필수 64-hex `sha256`·`height`·`schema_version` Fail-Closed), `SimulationEngine` 1틱 실행, `saves/` 미생성을 검증해 `self-check OK` 로그를 남기고 종료 코드 `0`을 반환한다(오류 시 대화상자 없이 `1` 반환).
    - `--no-save` 플래그(또는 `main()`/`VoxelFrontierApp.__init__()` 모두 `smoke_frames > 0` 기본값) 시 `SaveStore` 미초기화(`saves/` 미생성)
    - `data/i18n/ko.json` 로드 (언어 코드 패턴·경계 검증)
-   - 절차적 텍스처 아틀라스(`ATLAS_VERSION=4`, `8×8` `32×32×2` = `512×512` `voxel_atlas.png` + `128×128` 캐릭터/몬스터/NPC 텍스처) 및 절차적 WAV(`SYNTH_VERSION=3`, 멀티바 BGM `6` + SFX `23` = `29`트랙) 생성·자체 검증
+   - 절차적 텍스처 아틀라스(`ATLAS_VERSION=5`, `8×8` `32×32×2` = `512×512` `voxel_atlas.png` + `128×128` 캐릭터/몬스터/NPC 텍스처) 및 절차적 WAV(`SYNTH_VERSION=3`, 멀티바 BGM `6` + SFX `25` = `31`트랙) 생성·자체 검증
    - Ursina 앱 생성(`window.fps_counter.enabled = False`) + 직교 카메라(`clip_plane_near=-80.0`, `clip_plane_far=220.0`, 제로-롤 명시 회전 `rotation=(35.2644°, cam_yaw, 0.0)`, 스프링 추종·부드러운 FOV·평행이동 전용 트라우마 쉐이크) 설정 + GLSL 130 셰이더(폴백 안전) + 한글 폰트 적용 + `HudController` `20`개 확장 콜백(`on_graphics_quality`, `on_shop_buy`, `on_shop_sell`, `on_portal_travel`, `on_inn_rest`, `on_sort_backpack`, `on_consolidate_backpack`, `on_equip_skill`, `on_unequip_skill`, `on_open_skills` 포함) 연결
    - 메인 메뉴 화면 표시 (`title_screen`)
 3. 월드 진입 시:
@@ -119,10 +119,15 @@ voxel_frontier/
 ├── requirements.txt              # 런타임 의존성 전용
 ├── requirements-dev.txt          # 개발/테스트 의존성 (pytest)
 ├── tools/
-│   └── import_glb.py             # 개발환경 전용 Opt-in 100만+ 폴리곤 .glb 변환 CLI (3,263 LOC, 순수 Python+Pillow, numpy 미사용, 원자적 스테이징·SEC-F010 방어)
+│   ├── import_glb.py             # 개발환경 전용 Opt-in 100만+ 폴리곤 .glb 변환 CLI (순수 Python+Pillow, numpy 미사용, 원자적 스테이징·SEC-F010 방어)
+│   ├── generate_icons.py         # 개발환경 전용 자체 32×32 도트 픽셀아트 아이콘 아틀라스 & packaging/icon.ico 생성·검증 CLI
+│   └── icon_art/                 # 카테고리별 도트 실루엣·팔레트 생성 모듈
 ├── docs/
 │   ├── design/
-│   │   └── v0.8.0_expansion_spec.md # v0.8.0 5배 확장·리쉬 AI·Opt-in .glb 마스터 설계 명세
+│   │   ├── v0.8.0_expansion_spec.md # v0.8.0 5배 확장·리쉬 AI·Opt-in .glb 마스터 설계 명세
+│   │   ├── pixel_icon_spec.md    # v0.9.0 32×32 도트 픽셀아트 아이콘 스타일 가이드 및 명세
+│   │   └── icon_previews/        # 카테고리별 확대 콘택트 시트 PNG (7장)
+│   ├── screenshots/              # README 쇼케이스용 실제 1280×720 Xvfb 캡처 (01~04.png)
 │   └── audit/
 │       ├── audit_report_1.md ~ audit_report_11.md # Turn 1~11 독립 감사 리포트 (v0.7.1 최종 승인 PASS)
 │       ├── audit_report_12.md    # Turn 12 v0.8.0 전수 실실행 종합 감사 리포트 (HOLD → 2 Critical + 17 Major + 11 Minor 보완)
@@ -133,10 +138,10 @@ voxel_frontier/
 ├── logs/                         # 런타임 회전 로그 (심볼릭 링크 거부, gitignore)
 ├── .cache/                       # 런타임 생성 오디오/아틀라스 캐시 (gitignore)
 ├── src/
-│   └── voxel_frontier/           # 58개 .py 모듈 (ko.json·registry.json 포함 60, 44,452 LOC)
+│   └── voxel_frontier/           # 59개 .py 모듈, 47,463 LOC
 │       ├── __init__.py
 │       ├── __main__.py
-│       ├── app.py                # Ursina 엔트리포인트, 34 EventKind, 4스킬 R/V/C/X(안전지대 외곽 비탑승 전투 시 4번 스킬 우선)·K/J/Victory 일시정지·검색창 입력 격리·7슬롯 해제·7제작대 탭·--self-check models=0
+│       ├── app.py                # Ursina 엔트리포인트, 34 EventKind, 4스킬 R/V/C/X·K/J/Victory 일시정지·_CAM_CRIT_FOV_PUNCH=-1.4·boss_slam/crit_hit·--self-check models=0
 │       ├── core/
 │       │   ├── __init__.py
 │       │   ├── config.py         # VOXEL_FRONTIER_HOME / sys.frozen / OS 사용자 데이터 경로 해석
@@ -159,14 +164,17 @@ voxel_frontier/
 │       │   │   ├── skills.py     # 15 SKILLS + DEFAULT_UNLOCKED_SKILLS/DEFAULT_EQUIPPED_SKILLS
 │       │   │   └── status_effects.py # 9 StatusEffectDef (STATUS_EFFECTS, poison=3.5 SSoT)
 │       │   ├── i18n/
-│       │   │   └── ko.json       # 한국어 UI 문자열 테이블 (1,280키, 약어 충돌 0건)
+│       │   │   └── ko.json       # 한국어 UI 문자열 테이블 (1,282키, 오타/용어 불일치·약어 충돌 0건)
+│       │   ├── icons/
+│       │   │   ├── atlas.png     # 32×32 도트 픽셀아트 아틀라스 (1024×512 RGBA, 465 고유 + 8 별칭)
+│       │   │   └── registry.json # 아이콘 좌표/SHA 레지스트리 (schema_version=1, 473 ID)
 │       │   └── models/
 │       │       └── registry.json # Opt-in .glb 레지스트리 (초기 {"schema_version": 1, "models": {}}, 번들 .glb 0건)
 │       ├── world/
 │       │   ├── __init__.py
 │       │   ├── generator.py      # 무한 바이옴/광석 8종 지표 노두·SNOW>=29/원목 3/약초 8 + sample_column() 비트 동일 유지
 │       │   ├── chunk.py          # Chunk 캐시, 정수 고속 충돌 테이블, 4종 원목 인식, SEC-F008 보호 블록 델타 필터
-│       │   ├── mesher.py         # ATLAS_GRID=8, 40블록, 약초 교차 쿼드(16v/8t), Panda3D 전면 와인딩(bad_winding=0)
+│       │   ├── mesher.py         # ATLAS_GRID=8, 40블록, 약초 교차 쿼드(16v/8t), 수심 코너 스무딩/수중 AO 완화, bad_winding=0
 │       │   ├── physics.py        # 복셀 AABB 충돌, 수면 부력, 로드 전용 DDA 레이캐스트
 │       │   └── settlements.py    # 결정론적 SettlementPlan(LRU-32), 거점/A* 도로/아치형 다리/안전지대
 │       ├── game/
@@ -174,7 +182,7 @@ voxel_frontier/
 │       │   ├── entities.py       # PlayerState, MonsterEntity(3페이즈/리쉬), ProjectileEntity(관통·치명·상태전파), CropState(6종)
 │       │   ├── inventory.py      # EquipmentMap(7슬롯+"armor"↔"body"), classify_item_category(380/380), 54배낭/36상자, 10세트, 낚싯대 슬롯
 │       │   ├── crafting.py       # 8 제작대 can_craft, CraftAvailability, 원자적 롤백 execute_craft
-│       │   ├── combat.py         # 15스킬 execute_skill(LOS/안전지대/관통/장판/예고), 7무기군, 화살통/마도서, 치명/흡혈/반사
+│       │   ├── combat.py         # 15스킬 execute_skill(LOS/안전지대/관통/장판/예고), 7무기군, 콤보 히트스톱, 치명/흡혈/반사
 │       │   ├── day_night.py      # DayNightClock to_dict/from_dict, advance_to_morning()
 │       │   ├── economy.py        # 2계층 제로-차익거래(22구매/374판매/6보호, hyb=0/1 차익 0, 마진 1.2797), HARVEST_YIELD_ELIGIBLE_BLOCKS
 │       │   ├── save_store.py     # 2단계 3파일 원자적 커밋, 심볼릭 링크·손상 JSON·meta.slot_id 방어
@@ -183,27 +191,28 @@ voxel_frontier/
 │       │   ├── lifestyle.py      # 6작물, 12어종 낚시(설산 경계 강·dy=-12..0·crystal_fishing_rod 7.5/0.25), 100소비품(스킬서 9·미끼 5·폭탄 3·상태 정화)
 │       │   ├── defense.py        # 4포탑(투사체 명중 상태이상), 5함정, 철문/강화성벽, 로드 청크 가드
 │       │   ├── transport.py      # 공유 _teleport_player_to(), 관성 수레/나룻배, 탈것 회수, 웨이포인트
-│       │   ├── bosses.py         # 40몬스터/16보스, 특수 화살 6종·폭탄 3종·장판, 3단계 리쉬/부하/디스폰/elite_camps(2Hz·쿨다운 보호·remaining_escorts), MAX_ACTIVE_MOBS=36, 14점 안전지대
+│       │   ├── bosses.py         # 40몬스터/16보스(toast.boss_phase3), 특수 화살 6종·폭탄 3종·장판, 3단계 리쉬/elite_camps(2Hz), MAX_ACTIVE_MOBS=36, 14점 안전지대
 │       │   ├── milestones.py     # 개척 마일스톤 8종 평가 및 보상
 │       │   ├── settlements_runtime.py # 우호 NPC, 포탈, 여관 휴식(부정 상태 정화)
 │       │   ├── status.py         # 9종 공용 상태이상 엔진(poison=3.5 SSoT, DoT/보스 면역/보호막/정화/직렬화 정제)
 │       │   └── simulation.py     # 코디네이터 (1,980 LOC) + 천연 harvest_yield_bonus 가드·DoT 즉시 사망·작물 고유 씨앗·4스킬·7슬롯 스탯 캐시
 │       ├── audio/
 │       │   ├── __init__.py
-│       │   └── synth.py          # SYNTH_VERSION=3 순수 Python WAV 29종 (멀티바 BGM 6 + SFX 23)
+│       │   └── synth.py          # SYNTH_VERSION=3 순수 Python WAV 31종 (멀티바 BGM 6 + SFX 25: boss_slam/crit_hit 추가)
 │       └── render/
 │           ├── __init__.py
-│           ├── atlas.py          # ATLAS_VERSION=4 (8×8 512×512) + 고속 128×128 캐릭터 텍스처 + PIL 그림자/비네트
-│           ├── shaders.py        # 인라인 GLSL 130 지형·수면 셰이더 + 폴백 헬퍼
+│           ├── atlas.py          # ATLAS_VERSION=5 (8×8 512×512, 토로이달 보로노이 커스틱) + 고속 128×128 캐릭터 텍스처 + PIL 그림자/비네트
+│           ├── shaders.py        # 인라인 GLSL 130 지형·수면 셰이더(주기 연속 도메인 워핑 해안선/리플·4방향 파동 법선) + 폴백 헬퍼
 │           ├── mesh_builders.py  # 40몬스터(중간보스 왕관/레어보스 링)·영웅·5역할 NPC(역할·변형 공유 128×128 텍스처)
 │           ├── model_loader.py   # Opt-in .glb 지연 로더·필수 64-hex SHA-256/height/schema 검증·SHA/템플릿 캐시·setPos/setColorScale·0ms 폴백
-│           ├── vfx.py            # 엔티티 풀링 기반 바운스 3D 파편·슬래시·충격파·예고 링·PhysicsCue VFX
-│           ├── ui_theme.py       # 시맨틱/거점/보스 티어/상태이상/미니맵 정예·레어보스 토큰 및 한글 폰트 로더
+│           ├── icon_loader.py    # data/icons/ 심링크/경로탈출 차단 로더·최근접 Texture 캐시·안전 폴백 (1,110 LOC)
+│           ├── vfx.py            # 엔티티 풀링 기반 바운스 3D 파편·49무기 티어 슬래시·15스킬 보조 VFX·충격파·예고 링·PhysicsCue VFX
+│           ├── ui_theme.py       # 시맨틱/거점/보스 티어/상태이상/BG_MODAL_DIM/미니맵 정예·레어보스 토큰 및 한글 폰트 로더
 │           ├── world_renderer.py # 40구조물·settlement_nodes·6슬롯 PointLight·double_sided=False 청크·셰이더/입자
-│           ├── entity_renderer.py# 40몬스터·5역할 NPC·Opt-in try_build_glb_rig() Panda3D 호환 훅·절차적 폴백·플로팅 텍스트 풀
+│           ├── entity_renderer.py# 40몬스터·5역할 NPC·15스킬 VFX·16보스 테마/수직 경고 광휘·9상태이상 3D 표시·Opt-in GLB 훅·플로팅 텍스트 풀
 │           ├── audio_player.py   # set_ambient/stop_ambient(60Hz setVolume dirty-check), SFX/BGM 채널
-│           └── hud.py            # 7슬롯(전 슬롯 [정보]·10종 확장 스탯 툴팁)·54배낭(380/380 필터)·36상자·8제작대 11탭/검색·상점 필터·4스킬바·show_skills·상태이상 바·SEC-F013 정제
-└── tests/                        # 55 테스트 모듈, 868 수집 항목 (기존 + M1~M5 + G1~G5 + S1~S4 + Turn 4~9/12 + Meta-Audit #1 + v0.8.0 Phase 1~4 + e2e)
+│           └── hud.py            # 도트 아이콘 8개 화면 연동·12/12 모달 딤+play_root 분리·_CRAFT_PER_PAGE=8·2줄 제작대·스킬바 0.58·<0.52 0개소·SEC-F013 정제
+└── tests/                        # 57 테스트 모듈, 888 수집 항목 (기존 + M1~M5 + G1~G5 + S1~S4 + Turn 4~9/12 + Meta-Audit #1 + v0.8.0 + 아이콘 + UI/VFX Phase A~C + e2e)
     ├── test_world_generation.py ... test_turn9_audit_regressions.py
     ├── test_v080_phase1.py       # v0.8.0 Phase 1 기반·7슬롯·9상태이상·v4 마이그레이션·3단계 리쉬
     ├── test_v080_phase2.py       # v0.8.0 Phase 2 380아이템·298레시피·제로차익·15스킬·40몬스터/16보스
@@ -211,6 +220,8 @@ voxel_frontier/
     ├── test_v080_phase4_hud.py   # v0.8.0 Phase 4 UI/HUD 개편·K 스킬 모달·0회 dirty-check·_click_kw
     ├── test_turn12_audit_regressions.py # Turn 12 감사 회귀 스위트 (17건: 2 Critical + 17 Major + 11 Minor + XPF-F008)
     ├── test_meta_audit_1_regressions.py # Meta-Audit #1 회귀 스위트 (9건: META-F001~F009)
+    ├── test_icon_pipeline.py     # v0.9.0 32×32 도트 픽셀아트 아이콘 파이프라인·보안·폴백·번들링 회귀
+    ├── test_ui_vfx_phase_abc.py  # v0.9.0 Phase A~C UI/문구/물 셰이더/전투 연출/오디오 회귀 (9건)
     └── e2e/                      # Tier 1~4(기존 + gfx-phys-v1 + settlement), 콘텐츠 무결성(380/380 + 실월드 도달성), 계약/AST 보안, 렌더 스텁
 ```
 
@@ -533,6 +544,11 @@ class BlockId(IntEnum):  # 40종 (0..39)
 - **Phase 4 (UI/HUD 전면 개편 & `ko.json` `1,280`키)**: `hud.py` `7`슬롯 장비(전 슬롯 `[정보]`·10종 확장 스탯 툴팁)·세트 요약·`54`배낭(`380/380` 통일 필터/정렬/병합)·`36`상자·`8`제작대 `11`탭/검색(포커스 시 전역 단축키 억제)·상점 카테고리 필터·`4`스킬바(`R/V/C/X`)·`show_skills(sim)`(`K`/`Esc`)·상태이상 바(`STATUS_NEG_BG`/`STATUS_POS_BG`)·보스 티어/호위 바·미니맵 정예/레어보스 핍(정상 프레임 `.text` 쓰기 `0`회, 전 모달 `**_click_kw`), `app.py` `5`종 신규 콜백·`K` 키·`_skills_open` 격리·`7`슬롯 해제·`7`제작대 탭, `ko.json` `1,280`키(약어 충돌 `0`건).
 - **Turn 12~13 종합 감사 보완 및 최종 승인 (`docs/audit/audit_report_12.md` → `audit_report_13.md` `PASS`)**: `Critical` 2건(`DBG-F036` `harvest_yield_bonus` 배치 블록 복제 차단, `DBG-F037` `large_chest` 영속화 보존) + `Major` 17건(`IMP-F024`~`F026`, `DBG-F038`~`F049`, `SEC-F009`~`F010`) + `Minor` 11건(`IMP-F027`~`F030`, `DBG-F050`~`F053`, `SEC-F011`~`F013`) + `XPF-F008`(`tests/test_turn12_audit_regressions.py`) 전량 수정 및 Turn 13 독립 재감사 **`31/31 + 5` `Verified` (`PASS`)** 확정.
 - **Meta-Audit #1 & Meta Re-Audit #1 플레이 가능성·프레임 안정성 하드닝 (`docs/audit/meta_audit_report_1.md` → `meta_audit_report_2.md`, `v0.8.1`)**: `META-F001`~`META-F009` + `META-F011` 전량 수정 — `SEA_LEVEL=14` 유지 + 설산 경계 강 낚시·`dy=-12..0` 탐색(`30/30` 시드), 신규 `8`종 광석 지표 노두(`surf > 0`)·`SNOW >= 29`(`23.3%`)·`tin`/`silver`/`rune_stone` 보조 드랍, `K`/`J`/`Victory` 모달 시뮬레이션 일시정지, `elite_camps` 처치 레어보스 정리·쿨다운 보호 축출·`remaining_escorts` 영속화, `128×128` NPC 텍스처 공유·`2.99 ms/tex`(첫 도시 `15.41 ms`), `sim.step()` 2 Hz 스캔·정수 충돌 테이블·$O(1)$ 조회(`3.47–3.87 ms/tick`), 실월드 도달성 E2E + CI `compileall ... tools`, `X` 안전지대 외곽 비탑승 전투 4번 스킬 우선 및 `is_in_safe_zone()` 안전지대 내부 탈것 회수(`META-F011`), 레거시 `v1~v3 → v4` 레벨 스킬 소급 해금 및 `tests/test_meta_audit_1_regressions.py`(`9`건) 추가.
+
+### `v0.9.0` 도트 픽셀아트 아이콘 아틀라스 · UI/문구 정비 · 물 셰이더 & 전투 연출 Phase A~C (`docs/design/pixel_icon_spec.md`)
+- **자체 도트 픽셀아트 아이콘 (`090e447`)**: `tools/generate_icons.py` + `tools/icon_art/` (순수 Python+Pillow, `numpy`/Aseprite 미사용), `data/icons/{atlas.png,registry.json}` (`32×32 px`, `1024×512 RGBA`, `465` 고유 + `8` 별칭 = `473` ID, 여유 `47`슬롯), `packaging/icon.ico` (`16/32/48/256 px`), `render/icon_loader.py` 보안/지연 로더(최근접 필터링·안전 폴백), `hud.py` 8개 화면 연동 및 `tests/test_icon_pipeline.py` 추가.
+- **UI/문구 정비 (Phase A~C)**: `ko.json` `1,280 → 1,282`키(`벽정`/`창공`/`빙철`/`흑요`/`기력` `0`건, `crystal_sword` `"수정 검"`, `controls_hint` `154 → 68자`, `toast.boss_phase3`·`label.crit_hit`), `hud.py` `12/12` 모달 `BG_MODAL_DIM`+`play_root` 분리, `< 0.52` 초소형 폰트 `34 → 0`개소, 스킬 바 `(0.214, 0.052)`/`text_size=0.58`, `_CRAFT_PER_PAGE = 8`(`38p`)+2줄 제작대 상태, `_short_name` 호출 `9 → 3`곳.
+- **물 셰이더 · 전투 연출 · 보스 시인성 · 상태이상 3D 표시 · 오디오**: `shaders.py` GLSL `#version 130` 주기 연속 도메인 워핑 해안선/리플·4방향 파동 법선, `atlas.py` `ATLAS_VERSION=5` 토로이달 보로노이 커스틱, `mesher.py` 수심 코너 스무딩/수중 AO 완화, 스킬 `15/15` 전용 색+보조 VFX(`EventKind.SKILL_CAST`당 `ring` 1개 유지), 무기 베기 `49/49` 티어, 보스 `16/16` 테마+수직 경고 광휘+`toast.boss_phase3`, 몬스터 상태이상 `9/9` 3D 시각화(`MAX_PARTICLES=120`), `_CAM_CRIT_FOV_PUNCH=-1.4`, `COMBO_HIT_STOP=(0.032,0.040,0.072)`, `boss_slam.wav`/`crit_hit.wav`(`SYNTH_VERSION=3`, `31` WAV), `tests/test_ui_vfx_phase_abc.py`(`9`건), `docs/screenshots/{01..04}.png` 재촬영 (`57` 모듈 `888/888 PASS`).
 
 ## 16. 명령 및 검증 기준
 - 런타임 의존성 설치: `pip install -r requirements.txt`

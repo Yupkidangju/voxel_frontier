@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 빌드 및 실행 가이드 (`BUILD_GUIDE.md`)
 
-> 문서 버전: `0.8.1` (`v0.8.0` Phases 1~4 + Meta-Audit #1 & Meta Re-Audit #1 하드닝 완료, Opt-in `tools/import_glb.py` CLI 포함) | 기준 문서: `spec.md`, `.gitlab-ci.yml`, `.github/workflows/windows-release.yml`, `voxel_frontier.spec`, `SECURITY.md`
+> 문서 버전: `0.9.0` (도트 픽셀아트 아이콘 아틀라스 + UI 가독성/물 셰이더/전투 연출 Phase A~C 완료, Opt-in `tools/import_glb.py` & `tools/generate_icons.py` 포함) | 기준 문서: `spec.md`, `.gitlab-ci.yml`, `.github/workflows/windows-release.yml`, `voxel_frontier.spec`, `SECURITY.md`
 
 ## 1. 사전 요구 사항
 - Python `3.11+` (검증 환경: `3.12.16`)
@@ -32,8 +32,8 @@ python3 -m pip install -e ".[dev]"
 - 세이브 경로: `<runtime_root>/saves/<slot_id>/` (`meta.json`, `player.json`, `world_delta.json`, 스키마 `v4` — `v1~v3` 무손실 자동 마이그레이션, `54`칸 배낭·`36`칸 `chest`/`large_chest`·`7`슬롯 장비·다중 보스 3페이즈/호위·`elite_camps` 보존; `--no-save` 시 미생성)
 - 로그 경로: `<runtime_root>/logs/voxel_frontier.log` (UTF-8 파일 로깅; UI 토스트/오류 창에 내부 예외 원문 미노출)
 - 생성 캐시 경로:
-  - `<runtime_root>/.cache/audio/*.wav` (`SYNTH_VERSION=3`, `29`개 WAV + `.synth_version` 마커, 손상 시 자동 재생성)
-  - `<runtime_root>/.cache/voxel_atlas.png` (`ATLAS_VERSION=4`, `8×8` 타일 `32×32×2` = `512×512` RGBA PNG + `vf_atlas_version` 메타·CRC 검증; `128×128` 캐릭터 텍스처·접지 그림자·화면 비네트는 순수 PIL 인메모리 생성)
+  - `<runtime_root>/.cache/audio/*.wav` (`SYNTH_VERSION=3`, `31`개 WAV + `.synth_version` 마커, 손상 시 자동 재생성)
+  - `<runtime_root>/.cache/voxel_atlas.png` (`ATLAS_VERSION=5`, `8×8` 타일 `32×32×2` = `512×512` RGBA PNG + `vf_atlas_version` 메타·CRC 검증; `128×128` 캐릭터 텍스처·접지 그림자·화면 비네트는 순수 PIL 인메모리 생성)
 - Opt-in `.glb` 모델 레지스트리 경로: `src/voxel_frontier/data/models/registry.json` (기본값 `{"schema_version": 1, "models": {}}`, 번들 `.glb` `0`건 — 미등록 시 기존 절차적 모델로 `0ms` 폴백)
 - 도트 픽셀아트 아이콘 아틀라스 경로: `src/voxel_frontier/data/icons/` (`atlas.png` + `registry.json`, `32×32 px` 타일 `32×16 = 512`슬롯 `1024×512 px` RGBA, 고유 `465`종 + 별칭 `8`종 = `473` ID, 여유 `47`슬롯) 및 앱 아이콘 `packaging/icon.ico` (`16/32/48/256 px` RGBA PNG-in-ICO)
 
@@ -89,7 +89,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 tools/generate_icons.py --self-
 
 ### 단위/통합 및 E2E 테스트 실행
 ```bash
-# 전체 테스트 (총 56 모듈, 879 수집 항목: 기존 + M1~M5 + G1~G5 + S1~S4 + Turn 4~9/12 + Meta-Audit #1 회귀 + v0.8.0 Phase 1~4 + 아이콘 파이프라인 + tests/e2e/)
+# 전체 테스트 (총 57 모듈, 888 수집 항목: 기존 + M1~M5 + G1~G5 + S1~S4 + Turn 4~9/12 + Meta-Audit #1 회귀 + v0.8.0 Phase 1~4 + 아이콘 파이프라인 + UI/VFX Phase A~C 회귀 + tests/e2e/)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider
 
 # 빠른 단위/통합 테스트 전용 (E2E 제외)
@@ -109,7 +109,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/e2e
 # 정적 컴파일, 격리 자가진단(--self-check) 및 무결성/보안/스텁 검사
 PYTHONDONTWRITEBYTECODE=1 python3 -m compileall -q src tests packaging tools
 VOXEL_FRONTIER_HOME=/tmp/vf-selfcheck PYTHONPATH=src python3 -m voxel_frontier --self-check
-# 기대 출력: self-check OK: i18n=1280 wavs=29 atlas=77133 bytes models=0 frozen=False (saves/ 미생성)
+# 기대 출력: self-check OK: i18n=1282 wavs=31 atlas=76923 bytes models=0 frozen=False (saves/ 미생성)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider tests/e2e/test_content_integrity.py tests/e2e/test_contracts_and_security.py tests/e2e/test_presentation_stubs.py
 ```
 
@@ -132,7 +132,7 @@ python3 -m build --outdir dist
 
 ```bash
 # 현재 저장소는 GitHub(origin)에 연결되어 있으며, GitLab 미러링 시 아래처럼 태그 푸시 가능
-git tag v0.8.1
+git tag v0.9.0
 git push gitlab main --tags
 ```
 
@@ -157,8 +157,8 @@ $env:VF_BUILD_CONSOLE="1"; pyinstaller --noconfirm --clean voxel_frontier.spec
 
 ```bash
 # GitHub Release 발행 (pyproject.toml 버전과 일치하는 태그를 main 반영 후 푸시)
-git tag -a v0.8.1 -m "Release v0.8.1"
-git push origin v0.8.1
+git tag -a v0.9.0 -m "Release v0.9.0"
+git push origin v0.9.0
 ```
 - **참고 (오류 로그·대화상자 폴백)**: 로그는 `<runtime_root>/logs/voxel_frontier.log`(`RotatingFileHandler`, `2 MB × 3` 백업, 심볼릭 링크 거부)에 기록됩니다. 번들 실행(`sys.frozen`, `win32`) 중 대화형 모드에서 치명적 오류 발생 시 `tkinter` 대신 `ctypes.windll.user32.MessageBoxW`로 예외 클래스명과 로그 경로만 안내하고 종료 코드 `1`을 반환하며, `--smoke-frames`/`--self-check` 실행 시에는 대화상자를 억제합니다.
 - **참고 (압축 구조)**: `VoxelFrontier-<version>-windows-x64.zip`은 단일 루트 폴더 `VoxelFrontier/` 아래에 실행 파일과 `_internal/`을 담아 배포합니다.

@@ -61,7 +61,7 @@ from voxel_frontier.data.catalog import (
 TILE_PX = 32
 GRID = ATLAS_GRID  # 8×8 = 64 타일 슬롯
 UPSCALE = 2  # 최종 512×512 (32×32 고밀도 타일 × 2배 선명 업스케일)
-ATLAS_VERSION = 4
+ATLAS_VERSION = 5
 ATLAS_VERSION_KEY = "vf_atlas_version"
 _IEND_TRAILER = b"\x00\x00\x00\x00IEND\xaeB`\x82"
 
@@ -283,22 +283,40 @@ def _paint_sand(px, tile_idx: int) -> None:
 
 
 def _paint_water(px, tile_idx: int) -> None:
-    """5. 물: 경계 없는 주기적 이중 주파수 커스틱(caustic) 패턴 (alpha=255)."""
+    """5. 물: 경계 없는 등방성 토로이달 보로노이 셀 광휘 + 3옥타브 노이즈 (alpha=255)."""
     ox, oy = _tile_origin(tile_idx)
+    cells_n = 4
+    cell_span = TILE_PX / float(cells_n)  # 8.0
+    sites: list[tuple[float, float]] = []
+    for gy in range(cells_n):
+        for gx in range(cells_n):
+            sx = (gx + 0.15 + 0.70 * _hash_unit(gx, gy, 152)) * cell_span
+            sy = (gy + 0.15 + 0.70 * _hash_unit(gx, gy, 153)) * cell_span
+            sites.append((sx, sy))
+
+    half_tile = TILE_PX * 0.5
     for y in range(TILE_PX):
         for x in range(TILE_PX):
-            ax = (x / float(TILE_PX)) * math.tau
-            ay = (y / float(TILE_PX)) * math.tau
-            # 교차하는 2개 수면 굴절광 능선
-            w1 = math.sin(ax * 2.0 + ay * 1.0 + math.sin(ay * 2.0) * 0.7)
-            w2 = math.cos(ax * 1.0 - ay * 2.0 + math.cos(ax * 2.0) * 0.7)
-            caustic = (1.0 - abs(w1)) * 0.55 + (1.0 - abs(w2)) * 0.45
-            caustic_sharp = caustic * caustic
-            n_soft = _tileable_noise(x, y, 8, 151)
-            v = 210.0 + caustic_sharp * 42.0 + (n_soft - 0.5) * 12.0
-            r = _clamp_u8(max(204.0, min(255.0, v - 4.0)))
-            g = _clamp_u8(max(210.0, min(255.0, v + 2.0)))
-            b = _clamp_u8(max(216.0, min(255.0, v + 6.0)))
+            d1 = 1e9
+            d2 = 1e9
+            for sx, sy in sites:
+                dx = ((x - sx + half_tile) % TILE_PX) - half_tile
+                dy = ((y - sy + half_tile) % TILE_PX) - half_tile
+                d = math.hypot(dx, dy)
+                if d < d1:
+                    d2 = d1
+                    d1 = d
+                elif d < d2:
+                    d2 = d
+            edge = max(0.0, min(1.0, 1.0 - (d2 - d1) / 3.8))
+            caustic = edge * edge * 0.55
+            n16 = _tileable_noise(x, y, 16, 151)
+            n8 = _tileable_noise(x, y, 8, 154)
+            n4 = _tileable_noise(x, y, 4, 155)
+            v = 216.0 + caustic * 20.0 + (n16 - 0.5) * 10.0 + (n8 - 0.5) * 12.0 + (n4 - 0.5) * 6.0
+            r = _clamp_u8(max(202.0, min(250.0, v - 4.0)))
+            g = _clamp_u8(max(208.0, min(254.0, v + 2.0)))
+            b = _clamp_u8(max(214.0, min(255.0, v + 6.0)))
             px[ox + x, oy + y] = (r, g, b, 255)
 
 

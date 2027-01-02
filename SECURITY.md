@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 보안 정책 및 경계 명세 (`SECURITY.md`)
 
-> 문서 버전: `0.8.1` (`v0.8.0` Phases 1~4 + Turn 12~13 재감사 `PASS` + Meta-Audit #1 하드닝 완료 · `SEC-F009`~`SEC-F013` 검증, `schema_version=4` · Opt-in `.glb` 경계) | 기준 문서: `spec.md` §17, `DESIGN_DECISIONS.md`
+> 문서 버전: `0.9.0` (도트 아이콘 아틀라스 `icon_loader.py` fail-closed 보안 · UI/물 셰이더/전투 연출 Phase A~C 완료 · `SEC-F009`~`SEC-F013` 검증, `schema_version=4` · Opt-in `.glb` 경계) | 기준 문서: `spec.md` §17, `DESIGN_DECISIONS.md`
 
 ---
 
@@ -48,7 +48,7 @@
   - PyInstaller 창 모드(`sys.frozen`, `win32`, 비대화형 플래그 제외) 치명적 오류 대화상자(`ctypes.windll.user32.MessageBoxW`) 역시 상세 트레이스백 대신 예외 클래스명(`type(exc).__name__`)과 로그 경로만 표시합니다(`tkinter` 미사용).
 - **스모크·자가진단 격리 (`--no-save`, `--self-check`)**:
   - `--no-save` 플래그(및 `main()`/`VoxelFrontierApp.__init__()` 공통 `smoke_frames > 0` 기본값) 시 `SaveStore` 자체를 초기화하지 않아 `saves/` 디렉터리를 생성하지 않습니다.
-  - `--self-check`(`app.py:_run_self_check()`)는 필수 모듈 import·`ko.json`·아틀라스·29 WAV·`model_loader.validate_model_registry()`·`SimulationEngine` 1틱 및 실행 전 부재했던 `saves/`가 새로 생성되지 않았음을 검증하며, `.github/workflows/windows-release.yml`에서 패키징 전 `VoxelFrontier.exe --self-check`로 실실행됩니다.
+  - `--self-check`(`app.py:_run_self_check()`)는 필수 모듈 import·`ko.json`·아틀라스·31 WAV·`model_loader.validate_model_registry()`·`SimulationEngine` 1틱 및 실행 전 부재했던 `saves/`가 새로 생성되지 않았음을 검증하며, `.github/workflows/windows-release.yml`에서 패키징 전 `VoxelFrontier.exe --self-check`로 실실행됩니다.
 - **CI 공급망 핀닝 (`SEC-F005`)**: `.github/workflows/windows-release.yml`의 모든 외부 GitHub Actions(`uses:`)는 Node 24 호환 40자리 전체 커밋 SHA로 고정되어 있습니다.
 
 ### 2.3 다국어 리소스 로더 (`src/voxel_frontier/data/catalog/i18n.py`)
@@ -86,8 +86,9 @@
   - **`SEC-F013` (`hud.py` 적대적 수치 정제)**: `hud.py` 전 수치 처리 경로(`_safe_clamped_int`/`_safe_pct_int`/`_safe_finite_float`, 레어보스 펄스 `(play_sec % 1.0) * 2.0`, `bonuses`/`_clamp_vol`/`_upgrade_delta_label`/`_cardinal_dir`)와 `world_renderer.py`/`entity_renderer.py`에서 `±1e308`, `NaN`, `Inf`, `10**5000`, `None`, `bool`, `[]` 및 float32 `[-1e6, 1e6]` 범위 초과 입력을 크래시 없이 fail-closed 처리합니다.
 - **미니맵 델타 검증 (`render/hud.py`)**: `_CANON_INT_RE = re.compile(r"\A-?(?:0|[1-9][0-9]*)\Z")` 기반 정규 키·소유권·높이·반경(`±51`)·유효 `BlockId`(`0..39`) 검사.
 - **절차적 에셋 캐시 자가 검증, 심볼릭 링크 차단 (`SEC-F006`) 및 순수 PIL 마스크**:
-  - `render/atlas.py`: `_reject_symlink_atlas_path()`로 `.cache/`·`voxel_atlas.png`의 심볼릭 링크를 사전 거부하고 `is_relative_to()` 경계를 확인하며, 임시 파일은 `tempfile.NamedTemporaryFile(..., delete=False)`(`O_CREAT | O_EXCL`) 후 `os.replace()`로 원자적 교체합니다. `ATLAS_VERSION=4` (`8×8` 타일, `32×32×2` = `512×512` RGBA PNG) 메타(`vf_atlas_version`), PNG `_IEND_TRAILER` CRC 확인, `PIL.Image.verify()`, 포맷/모드/`512×512` 크기 검증. `build_character_texture_128`/`build_radial_shadow_image`/`build_vignette_image`는 순수 `PIL.Image`로 메모리 생성(캐시 상한 `128`).
-  - `audio/synth.py`: `_reject_symlink_cache_dir()`/`_reject_symlink_cache_file()`로 심볼릭 링크를 사전 거부하고 `SYNTH_VERSION=3` `29` WAV 손상 시 자동 재생성.
+  - `render/atlas.py`: `_reject_symlink_atlas_path()`로 `.cache/`·`voxel_atlas.png`의 심볼릭 링크를 사전 거부하고 `is_relative_to()` 경계를 확인하며, 임시 파일은 `tempfile.NamedTemporaryFile(..., delete=False)`(`O_CREAT | O_EXCL`) 후 `os.replace()`로 원자적 교체합니다. `ATLAS_VERSION=5` (`8×8` 타일, `32×32×2` = `512×512` RGBA PNG, 토로이달 보로노이 수면 커스틱) 메타(`vf_atlas_version`), PNG `_IEND_TRAILER` CRC 확인, `PIL.Image.verify()`, 포맷/모드/`512×512` 크기 검증. `build_character_texture_128`/`build_radial_shadow_image`/`build_vignette_image`는 순수 `PIL.Image`로 메모리 생성(캐시 상한 `128`).
+  - `render/icon_loader.py`: `data/icons/{atlas.png,registry.json}` 로드 시 심볼릭 링크·경로 탈출·비정상 좌표/크기/JSON을 fail-closed로 거부하고, 최근접 필터링(`filtering=None`) 텍스처 캐시 누락·손상 시 기존 단색 스와치로 안전 폴백합니다(`numpy`/`eval`/`exec`/`pickle` 금지).
+  - `audio/synth.py`: `_reject_symlink_cache_dir()`/`_reject_symlink_cache_file()`로 심볼릭 링크를 사전 거부하고 `SYNTH_VERSION=3` `31` WAV(`boss_slam.wav`/`crit_hit.wav` 포함) 손상 시 자동 재생성.
 - **물리 · 셰이더 · VFX · 카메라 · 비네트 Fail-Closed 경계 (`v0.6.0`+)**:
   - `world/physics.py` & `game/*`: `_is_finite_num` `OverflowError` 차단, `PhysicsCue` 큐 틱당 `64` 상한, `MAX_ACTIVE_MOBS = 36` 하드 캡, 미로드 청크 `ensure_chunk` 금지(`is_chunk_loaded_at`/`*_if_loaded`).
   - `render/shaders.py`: 유니폼 값 타입 허용 목록, float32 `[0.0, 1e6]` 클램프, GLSL 130 `pow(max(..., 1e-5), exp)` 방어, `DirectionalLight(shadows=True)`/`lit_with_shadows_shader` 영구 배제.

@@ -2166,7 +2166,17 @@ def _execute_boss_special_pattern(
     pat = getattr(edef, "special_pattern", "") or ""
     aoe_r = _BOSS_AOE_RADIUS.get(mob.enemy_id, 4.2 if edef.tier == "rare_boss" else 3.8)
     player_center = Vec3(p.pos.x, p.pos.y + 0.9, p.pos.z)
-    events.append(make_event(EventKind.BOSS_AOE, enemy_id=mob.enemy_id, pos=mob.pos.to_list(), radius=aoe_r))
+    events.append(
+        make_event(
+            EventKind.BOSS_AOE,
+            enemy_id=mob.enemy_id,
+            pos=mob.pos.to_list(),
+            radius=aoe_r,
+            color=edef.body_color,
+            pattern=pat,
+            phase=mob.boss_phase,
+        )
+    )
 
     if pat in ("warlord_charge_warcry", "triple_leap_pack_howl"):
         # 돌진 충격파 + 부하 가속
@@ -2298,8 +2308,22 @@ def update_boss_ai(
         mob.telegraph_timer = 0.0
         mob.telegraph_radius = 0.0
         mob.attack_windup = 0.0
-        events.append(make_event(EventKind.BOSS_AOE, enemy_id=mob.enemy_id, pos=mob.pos.to_list(), radius=5.0))
-        events.append(make_event(EventKind.TOAST, text=tr("toast.boss_phase2", name=tr(edef.name_key))))
+        events.append(
+            make_event(
+                EventKind.BOSS_AOE,
+                enemy_id=mob.enemy_id,
+                pos=mob.pos.to_list(),
+                radius=5.0,
+                color=edef.body_color,
+                pattern=getattr(edef, "special_pattern", "") or "",
+                phase=mob.boss_phase,
+            )
+        )
+        boss_name = tr(edef.name_key)
+        if mob.boss_phase >= 3:
+            events.append(make_event(EventKind.TOAST, text=tr("toast.boss_phase3", name=boss_name)))
+        else:
+            events.append(make_event(EventKind.TOAST, text=tr("toast.boss_phase2", name=boss_name)))
         if dist_p <= 5.0 and dy_p <= 3.5 and p.dash_inv_timer <= 0.0:
             kx, kz = normalize_2d(p.pos.x - mob.pos.x, p.pos.z - mob.pos.z)
             if kx == 0.0 and kz == 0.0:
@@ -2355,7 +2379,17 @@ def update_boss_ai(
     atk_mult = status_engine.attack_damage_multiplier(mob)
     player_center = Vec3(p.pos.x, p.pos.y + 0.9, p.pos.z)
     if mob.enemy_id == "forest_guardian":
-        events.append(make_event(EventKind.BOSS_AOE, enemy_id=mob.enemy_id, pos=mob.pos.to_list(), radius=4.5))
+        events.append(
+            make_event(
+                EventKind.BOSS_AOE,
+                enemy_id=mob.enemy_id,
+                pos=mob.pos.to_list(),
+                radius=4.5,
+                color=edef.body_color,
+                pattern=getattr(edef, "special_pattern", "") or "",
+                phase=mob.boss_phase,
+            )
+        )
         if dist_p <= 4.5 and dy_p <= 3.5:
             damage_player(
                 sim,
@@ -2373,7 +2407,17 @@ def update_boss_ai(
                 if spawn_monster(sim, minion_id, int(mob.pos.x) + offset_x, int(mob.pos.z), is_raider=True) is None:
                     spawn_monster(sim, minion_id, int(mob.pos.x) - offset_x, int(mob.pos.z), is_raider=True)
     elif mob.enemy_id == "mountain_golem_boss":
-        events.append(make_event(EventKind.BOSS_AOE, enemy_id=mob.enemy_id, pos=mob.pos.to_list(), radius=4.2))
+        events.append(
+            make_event(
+                EventKind.BOSS_AOE,
+                enemy_id=mob.enemy_id,
+                pos=mob.pos.to_list(),
+                radius=4.2,
+                color=edef.body_color,
+                pattern=getattr(edef, "special_pattern", "") or "",
+                phase=mob.boss_phase,
+            )
+        )
         if dist_p <= 4.2 and dy_p <= 3.5:
             damage_player(
                 sim,
@@ -2405,7 +2449,17 @@ def update_boss_ai(
             spread=spread, speed=13.5, damage=int(edef.atk * 0.9 * atk_mult),
             ttl=2.2, color_hex="#A78BFA", gravity=0.0, kind="orb",
         )
-        events.append(make_event(EventKind.BOSS_AOE, enemy_id=mob.enemy_id, pos=mob.pos.to_list(), radius=3.5))
+        events.append(
+            make_event(
+                EventKind.BOSS_AOE,
+                enemy_id=mob.enemy_id,
+                pos=mob.pos.to_list(),
+                radius=3.5,
+                color=edef.body_color,
+                pattern=getattr(edef, "special_pattern", "") or "",
+                phase=mob.boss_phase,
+            )
+        )
         if dist_p <= 3.5 and dy_p <= 3.5 and p.dash_inv_timer <= 0.0:
             kx, kz = normalize_2d(p.pos.x - mob.pos.x, p.pos.z - mob.pos.z)
             if kx == 0.0 and kz == 0.0:
@@ -2914,6 +2968,8 @@ def perform_attack(sim: SimulationEngine, is_heavy: bool, events: list[GameEvent
                 rolled_crit or step == 2 or is_heavy,
                 events,
                 aggro_on_hit=True,
+                combo_step=step,
+                is_heavy=is_heavy,
             )
             if applied > 0.0:
                 if lifesteal > 0.0:
@@ -2957,6 +3013,8 @@ def damage_monster(
     *,
     extra_lift: float = 0.0,
     aggro_on_hit: bool = False,
+    combo_step: int = 0,
+    is_heavy: bool = False,
 ) -> float:
     """몬스터에 보호막 흡수·피해·질량/강인도 기반 넉백을 적용하고 실제 적용 피해량을 반환한다."""
     if not _is_finite_real(dmg):
@@ -3014,6 +3072,7 @@ def damage_monster(
         cur_vy = _finite_or(mob.vel.y, 0.0)
         mob.vel.y = max(cur_vy, lift)
     safe_hit_stop = clamp(float(hit_stop), 0.0, 0.5) if _is_finite_real(hit_stop) else 0.0
+    safe_combo = int(combo_step) if isinstance(combo_step, int) and not isinstance(combo_step, bool) else 0
     events.append(
         make_event(
             EventKind.HIT,
@@ -3024,6 +3083,10 @@ def damage_monster(
             is_enemy=True,
             knock_dir=[round(kx, 4), round(kz, 4)],
             knock_mag=round(eff_knock, 4),
+            killed=(mob.hp <= 0.0),
+            combo_step=safe_combo,
+            is_heavy=bool(is_heavy),
+            enemy_id=mob.enemy_id,
         )
     )
     if mob.hp <= 0.0:

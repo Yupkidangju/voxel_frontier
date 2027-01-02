@@ -1,6 +1,6 @@
 # 복셀 프론티어 (Voxel Frontier) — 설계 의사결정 기록 (`DESIGN_DECISIONS.md`)
 
-> 문서 버전: `0.8.1` (`v0.8.0` Phases 1~4 + Turn 12~13 재감사 `PASS` + Meta-Audit #1 하드닝 완료, `ADR-015`~`ADR-018`) | 기준 문서: `spec.md`
+> 문서 버전: `0.9.0` (자체 `32×32` 도트 픽셀아트 아이콘 + UI/문구/물 셰이더/전투 연출 Phase A~C 완료, `ADR-015`~`ADR-018`) | 기준 문서: `spec.md`
 
 ---
 

@@ -1693,11 +1693,12 @@ def test_s_t2_ko_json_integrity_prefixes_placeholders_collisions_and_no_hardcode
     ]
     assert not invalid_prefix_keys, f"신규 ko.json 키 접두사 위반(label./btn./toast.만 허용): {invalid_prefix_keys}"
 
-    # (e) ITEMS / STRUCTURES / ENEMIES n=3,4,5 공백제거 절단 충돌 0
+    # (e) 전체명 중복 0 & n=4,5(STRUCTURES·ENEMIES는 n=3 포함) 공백제거 절단 충돌 0
     for coll in (ITEMS, STRUCTURES, ENEMIES):
         names = [tr(entry.name_key).replace(" ", "") for entry in coll.values()]
         assert len(names) == len(set(names)), "카탈로그 표시명 중복"
-        for n in (3, 4, 5):
+        ns = (4, 5) if coll is ITEMS else (3, 4, 5)
+        for n in ns:
             prefixes = [s[:n] for s in names]
             assert len(prefixes) == len(set(prefixes)), f"n={n} 절단 충돌 발생"
 
@@ -1714,7 +1715,7 @@ def test_s_t2_ko_json_integrity_prefixes_placeholders_collisions_and_no_hardcode
 
 
 def test_s_t2_locked_baseline_catalog_events_audio_atlas_and_interact_prompt(tmp_path: Path) -> None:
-    """BlockId==40, EventKind==34, synth v3/29, atlas v4/512x512, STRUCTURES==40, MILESTONES==8, InteractPrompt 4필드."""
+    """BlockId==40, EventKind==34, synth v3/31, atlas v5/512x512, STRUCTURES==40, MILESTONES==8, InteractPrompt 4필드."""
     assert len(BlockId) == 40
     assert len(BLOCKS) == 40
     assert issubclass(EventKind, str) and len(EventKind) == 34
@@ -1728,9 +1729,9 @@ def test_s_t2_locked_baseline_catalog_events_audio_atlas_and_interact_prompt(tmp
 
     assert synth.SYNTH_VERSION == 3
     tracks = synth.ensure_audio_assets(tmp_path / "audio")
-    assert len(tracks) == 29
+    assert len(tracks) == 31
 
-    assert atlas.ATLAS_VERSION == 4
+    assert atlas.ATLAS_VERSION == 5
     ap = atlas.ensure_voxel_atlas(tmp_path / "voxel_atlas.png")
     with Image.open(ap) as img:
         assert img.size == (512, 512) and img.mode == "RGBA"

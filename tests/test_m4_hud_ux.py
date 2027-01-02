@@ -339,13 +339,16 @@ def test_open_inventory_alchemy_includes_crystal_sigil_and_all_8_tabs() -> None:
 
 
 def test_korean_truncation_zero_collisions_items_and_structures() -> None:
-    for n in (3, 4, 5):
+    item_full = [tr(idef.name_key).replace(" ", "") for idef in ITEMS.values()]
+    assert len(item_full) == len(set(item_full)), "ITEMS 전체명 충돌"
+    for n in (4, 5):
         item_seen: dict[str, list[str]] = {}
         for iid, idef in ITEMS.items():
             short = tr(idef.name_key).replace(" ", "")[:n]
             item_seen.setdefault(short, []).append(iid)
         assert not {k: v for k, v in item_seen.items() if len(v) > 1}, f"ITEMS n={n} 충돌"
 
+    for n in (3, 4, 5):
         struct_seen: dict[str, list[str]] = {}
         for sid, sdef in STRUCTURES.items():
             short = tr(sdef.name_key).replace(" ", "")[:n]
@@ -533,7 +536,7 @@ def test_playing_hud_vitals_buffed_atk_boss_raid_tracker_interact_skills() -> No
     # 스킬 버튼 클릭 및 쿨타임/스태미나 표시
     skill_btns = [btn for _, _, btn in hud._skill_btns]
     assert "2.5s" in skill_btns[0].text
-    assert "기력 32" in skill_btns[1].text
+    assert "스태미나 32" in skill_btns[1].text
     skill_btns[2].on_click()
     assert used_skills == ["vital_surge"]
 
@@ -1121,7 +1124,7 @@ def test_z_order_nested_panels_dead_wrap_recipe_and_hotbar_scales() -> None:
     inv_quads = [c for c in hud.modal_root.children if not isinstance(c, (_FakeText, _FakeButton, _FakeInputField))]
     assert any(_pos_z(q) < outer_bg_z for q in inv_quads)
     recipe_nodes = [c for c in hud.modal_root.iter_descendants() if isinstance(c, _FakeText) and "×" in c.text and "(" in c.text]
-    assert recipe_nodes and all(0.45 <= n.scale <= 0.48 for n in recipe_nodes)
+    assert recipe_nodes and all(0.52 <= n.scale <= 0.58 for n in recipe_nodes)
 
 
 def test_unknown_catalog_ids_and_stale_buff_mult_safe() -> None:

@@ -24,13 +24,131 @@ from voxel_frontier.render.shaders import apply_additive_blend, apply_alpha_tran
 
 _WORLD_BOUND = 1e6
 
-_WEAPON_TIER_COLORS: tuple[tuple[str, str], ...] = (
-    ("crystal", "#38E0F0"),
-    ("iron", "#E2E8F0"),
-    ("copper", "#F59E0B"),
-    ("stone", "#CBD5E1"),
-    ("wood", "#FDE68A"),
+_WEAPON_TIER_COLORS: tuple[tuple[str, str, str], ...] = (
+    # Longest / most-specific prefixes first so frost_iron/frostwyrm/architect never collide.
+    ("architect", "#A855F7", "#F0ABFC"),
+    ("frostwyrm", "#0EA5E9", "#BAE6FD"),
+    ("frost_iron", "#7DD3FC", "#E0F2FE"),
+    ("volcanic", "#EA580C", "#FDBA74"),
+    ("reaper", "#991B1B", "#FCA5A5"),
+    ("obsidian", "#7E22CE", "#D8B4FE"),
+    ("aether", "#C084FC", "#F3E8FF"),
+    ("rune", "#60A5FA", "#DBEAFE"),
+    ("shadow", "#6D28D9", "#C4B5FD"),
+    ("amber", "#F59E0B", "#FDE68A"),
+    ("frost", "#38BDF8", "#E0F2FE"),
+    ("silver", "#F1F5F9", "#FFFFFF"),
+    ("bronze", "#CD7F32", "#FDBA74"),
+    ("crystal", "#38E0F0", "#67E8F9"),
+    ("iron", "#CBD5E1", "#E2E8F0"),
+    ("copper", "#D97742", "#FDBA74"),
+    ("treant", "#22C55E", "#86EFAC"),
+    ("hunter", "#B45309", "#FCD34D"),
+    ("pine", "#A16207", "#FDE047"),
+    ("stone", "#9CA3AF", "#E5E7EB"),
+    ("wood", "#EAB676", "#FEF3C7"),
 )
+
+# All 15 active skills mapped to distinct (primary_hex, accent_hex, secondary_kind).
+# secondary_kind never uses "ring" (SKILL_CAST emits exactly 1 ring per cast).
+SKILL_VFX_THEMES: dict[str, tuple[str, str, str]] = {
+    "whirlwind": ("#38BDF8", "#BAE6FD", "shockwave"),
+    "ground_slam": ("#F97316", "#FEF08A", "shockwave"),
+    "piercing_lunge": ("#EF4444", "#FCA5A5", "tracer"),
+    "shield_bash": ("#FACC15", "#FEF08A", "spark"),
+    "berserk_roar": ("#DC2626", "#FB923C", "spark"),
+    "arrow_volley": ("#FBBF24", "#FEF08A", "tracer"),
+    "venom_rain": ("#22C55E", "#86EFAC", "droplet"),
+    "shadow_step": ("#7C3AED", "#C4B5FD", "afterimage"),
+    "grappling_hook": ("#06B6D4", "#CFFAFE", "tracer"),
+    "hunters_mark": ("#FB7185", "#FECDD3", "pillar"),
+    "vital_surge": ("#4ADE80", "#BBF7D0", "mote"),
+    "frost_nova": ("#67E8F9", "#E0F2FE", "debris"),
+    "chain_lightning": ("#60A5FA", "#FEF08A", "tracer"),
+    "meteor_strike": ("#EA580C", "#FDE047", "pillar"),
+    "crystal_aegis": ("#A78BFA", "#38E0F0", "pillar"),
+}
+
+# All 16 bosses mapped to distinct (primary_hex, accent_hex, pattern_family).
+BOSS_VFX_THEMES: dict[str, tuple[str, str, str]] = {
+    # Forest / Meadow
+    "goblin_warlord": ("#84CC16", "#FDE047", "charge"),
+    "alpha_bloodwolf": ("#DC2626", "#FCA5A5", "charge"),
+    "broodmother_arachne": ("#7E22CE", "#4ADE80", "projectile"),
+    "elder_treant_warden": ("#16A34A", "#86EFAC", "aoe"),
+    "forest_guardian": ("#10B981", "#6EE7B7", "aoe"),
+    # Snow / Frost / Mountain
+    "frost_tyrant_yeti": ("#7DD3FC", "#E0F2FE", "charge"),
+    "frostwyrm_drake": ("#0EA5E9", "#BAE6FD", "projectile"),
+    "mountain_golem_boss": ("#94A3B8", "#FDBA74", "aoe"),
+    # Volcanic / Obsidian / Magma
+    "obsidian_crusher": ("#A855F7", "#F97316", "aoe"),
+    "volcanic_behemoth": ("#EA580C", "#FDE047", "aoe"),
+    # Ancient Crystal
+    "crystal_arbiter": ("#06B6D4", "#67E8F9", "projectile"),
+    "ancient_rune_sentinel": ("#3B82F6", "#93C5FD", "projectile"),
+    "crystal_lord": ("#8B5CF6", "#38E0F0", "projectile"),
+    # Rare / Void / Reaper / Gold
+    "golden_slime_king": ("#FACC15", "#FEF08A", "aoe"),
+    "midnight_reaper": ("#9333EA", "#F43F5E", "charge"),
+    "void_architect": ("#C026D3", "#38BDF8", "projectile"),
+}
+
+
+def _classify_boss_pattern(pattern: Any) -> str:
+    """Classify a boss special_pattern string into charge / projectile / aoe."""
+    if not isinstance(pattern, str) or not pattern.strip():
+        return "aoe"
+    pat = pattern.lower()
+    if any(tok in pat for tok in ("charge", "leap", "blink", "dash", "rush")):
+        return "charge"
+    if any(tok in pat for tok in ("laser", "barrage", "shot", "breath", "rift", "prison", "web")):
+        return "projectile"
+    return "aoe"
+
+
+def _is_hex_color(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    s = value.strip()
+    if not s.startswith("#") or len(s) not in (4, 7):
+        return False
+    return all(ch in "0123456789abcdefABCDEF" for ch in s[1:])
+
+
+def _rgb_to_hex(rgb: tuple[int, int, int]) -> str:
+    return f"#{_clamp_byte(rgb[0]):02X}{_clamp_byte(rgb[1]):02X}{_clamp_byte(rgb[2]):02X}"
+
+
+def resolve_skill_vfx_theme(skill_id: Any) -> tuple[str, str, str]:
+    """Return (primary_hex, accent_hex, secondary_kind) for a skill id."""
+    if isinstance(skill_id, str):
+        theme = SKILL_VFX_THEMES.get(skill_id)
+        if theme is not None:
+            return theme
+    return ("#4ADE80", "#BBF7D0", "spark")
+
+
+def resolve_boss_vfx_theme(
+    enemy_id: Any,
+    body_color: Any = None,
+    pattern: Any = None,
+) -> tuple[str, str, str]:
+    """Return (primary_hex, accent_hex, pattern_family) for a boss."""
+    eid = enemy_id if isinstance(enemy_id, str) else ""
+    theme = BOSS_VFX_THEMES.get(eid)
+    has_pat = isinstance(pattern, str) and bool(pattern.strip())
+    if theme is not None:
+        fam = _classify_boss_pattern(pattern) if has_pat else theme[2]
+        return (theme[0], theme[1], fam)
+    fam = _classify_boss_pattern(pattern)
+    if _is_hex_color(body_color):
+        prim = body_color.strip()
+        rgb = _hex_to_rgb255(prim)
+        accent = _rgb_to_hex(_rgb_tinted(rgb, 1.35))
+        return (prim, accent, fam)
+    return ("#F43F5E", "#FDBA74", fam)
+
 
 
 def _finite_opt(val: Any) -> float | None:
@@ -148,11 +266,9 @@ def resolve_slash_color(weapon_id: str | None, weapon_kind: str = "", *, is_heav
     wkind = weapon_kind if isinstance(weapon_kind, str) else ""
     cstep = _safe_int(combo_step, 0, 0, 100)
     heavy = bool(is_heavy)
-    for prefix, hex_col in _WEAPON_TIER_COLORS:
+    for prefix, base_hex, fin_hex in _WEAPON_TIER_COLORS:
         if prefix in wid:
-            if heavy or cstep >= 2:
-                return "#67E8F9" if prefix == "crystal" else "#FEF08A"
-            return hex_col
+            return fin_hex if (heavy or cstep >= 2) else base_hex
     if heavy or cstep >= 2:
         return "#FEF08A"
     if wkind == "weapon_axe":
@@ -166,6 +282,7 @@ _POOL_CAPS: dict[str, int] = {
     "cube_unlit_alpha": 64,
     "cube_lit_debris": 64,
     "cube_afterimage": 16,
+    "cube_pillar": 16,
     "ring": 16,
     "slash": 8,
 }
@@ -775,6 +892,78 @@ def spawn_afterimage(
     )
 
 
+def spawn_pillar(
+    root: Any,
+    particles: list[Particle],
+    x: float,
+    y: float,
+    z: float,
+    hex_col: str,
+    *,
+    height: float = 3.8,
+    width: float = 0.22,
+    ttl: float = 0.45,
+    alpha: int = 130,
+    max_particles: int = 120,
+) -> None:
+    """수직 가산 블렌드 빛기둥(kind='pillar') VFX를 생성한다."""
+    if root is None or not isinstance(particles, list):
+        return
+    from ursina import Entity, color
+
+    sx = _safe_world_coord(x, 0.0)
+    sy = _safe_world_coord(y, 0.0)
+    sz = _safe_world_coord(z, 0.0)
+    cap = _safe_int(max_particles, 120, 1, 10000)
+    h = _safe_float(height, 3.8, 0.4, 24.0)
+    w = _safe_float(width, 0.22, 0.05, 6.0)
+    rgb = _hex_to_rgb255(hex_col)
+    a_byte = _clamp_byte(alpha)
+
+    evict_particles(particles, 1, cap)
+    pool_key = "cube_pillar"
+    rid = id(root)
+    py_center = sy + h * 0.5
+    ent = _acquire_pooled_entity(root, pool_key)
+    if ent is not None:
+        ent.color = color.rgba32(rgb[0], rgb[1], rgb[2], a_byte)
+        ent.position = (sx, py_center, sz)
+        ent.rotation_x = 0.0
+        ent.rotation_y = 0.0
+        ent.rotation_z = 0.0
+        ent.scale = (w, h, w)
+    else:
+        ent = Entity(
+            parent=root,
+            model="cube",
+            color=color.rgba32(rgb[0], rgb[1], rgb[2], a_byte),
+            position=(sx, py_center, sz),
+            scale=(w, h, w),
+            unlit=True,
+            double_sided=False,
+        )
+        apply_additive_blend(ent)
+    particles.append(
+        Particle(
+            ent,
+            0.0,
+            0.0,
+            0.0,
+            ttl,
+            rgb,
+            kind="pillar",
+            target_radius=h,
+            pos=(sx, py_center, sz),
+            gravity=0.0,
+            base_scale=w,
+            start_radius=w,
+            base_alpha=a_byte,
+            root_id=rid,
+            pool_key=pool_key,
+        )
+    )
+
+
 def spawn_tracer(
     root: Any,
     particles: list[Particle],
@@ -1325,6 +1514,12 @@ def update_particles(
         elif k == "tracer":
             pt.ent.color = color.rgba32(r, g, b, _clamp_byte(pt.base_alpha * life_ratio))
 
+        elif k == "pillar":
+            w = max(0.04, pt.start_radius * (0.30 + 0.70 * life_ratio))
+            h = max(0.2, pt.target_radius * (0.85 + 0.35 * prog))
+            pt.ent.scale = (w, h, w)
+            pt.ent.color = color.rgba32(r, g, b, _clamp_byte(pt.base_alpha * life_ratio))
+
         else:
             pt.vy -= pt.gravity * phys_dt
             nx = pt.px + pt.vx * phys_dt
@@ -1410,5 +1605,5 @@ def update_particles(
             else:
                 s = max(0.02, pt.base_scale * (0.25 + 0.75 * life_ratio))
                 pt.ent.scale = (s, s, s)
-                if pt.base_alpha < 250 or k in ("dust", "droplet", "wake"):
+                if pt.base_alpha < 250 or k in ("dust", "droplet", "wake", "mote"):
                     pt.ent.color = color.rgba32(r, g, b, _clamp_byte(pt.base_alpha * life_ratio))

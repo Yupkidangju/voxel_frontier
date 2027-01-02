@@ -393,7 +393,7 @@ def test_atlas_v3_constants_size_metadata_determinism_and_recovery(tmp_path: Pat
     assert atlas_mod.TILE_PX == 32
     assert atlas_mod.GRID == 8
     assert atlas_mod.UPSCALE == 2
-    assert atlas_mod.ATLAS_VERSION == 4
+    assert atlas_mod.ATLAS_VERSION == 5
 
     target = tmp_path / "한글폴더" / "voxel_atlas.png"
     out = atlas_mod.ensure_voxel_atlas(target)
@@ -404,7 +404,7 @@ def test_atlas_v3_constants_size_metadata_determinism_and_recovery(tmp_path: Pat
         assert img.format == "PNG"
         assert img.mode == "RGBA"
         assert img.size == (512, 512)
-        assert img.info.get(atlas_mod.ATLAS_VERSION_KEY) == "4"
+        assert img.info.get(atlas_mod.ATLAS_VERSION_KEY) == "5"
 
     valid_bytes = target.read_bytes()
     mtime_before = target.stat().st_mtime_ns

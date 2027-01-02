@@ -481,11 +481,11 @@ def test_gp_t4_scenario_headless_self_check_atlas_v3_audio_29_and_clean_logs(
     assert atlas_file.exists(), ".cache/voxel_atlas.png 미생성"
     with Image.open(atlas_file) as img:
         assert img.format == "PNG" and img.mode == "RGBA" and img.size == (512, 512)
-        assert img.info.get(atlas.ATLAS_VERSION_KEY) == "4"
+        assert img.info.get(atlas.ATLAS_VERSION_KEY) == "5"
 
     audio_dir = sc_home / ".cache" / "audio"
     wavs = sorted(audio_dir.glob("*.wav"))
-    assert len(wavs) == 29, f"오디오 WAV 개수 불일치: {len(wavs)}"
+    assert len(wavs) == 31, f"오디오 WAV 개수 불일치: {len(wavs)}"
     for w in wavs:
         raw = w.read_bytes()
         assert len(raw) > 44 and raw[:4] == b"RIFF" and raw[8:12] == b"WAVE"

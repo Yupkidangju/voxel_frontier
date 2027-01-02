@@ -2121,7 +2121,7 @@ def test_gp_t1_a5_atlas_v3_resolution_tile_craft_and_helper_images(tmp_path: Pat
     """atlas v3가 256x256 RGBA 16타일 고품질 픽셀과 순수 PIL 그림자/비네트 이미지를 생성한다."""
     from voxel_frontier.render.atlas import build_radial_shadow_image, build_vignette_image
 
-    assert atlas.ATLAS_VERSION == 4
+    assert atlas.ATLAS_VERSION == 5
     assert atlas.TILE_PX == 32
     assert atlas.GRID == 8
     assert atlas.UPSCALE == 2
@@ -2134,7 +2134,7 @@ def test_gp_t1_a5_atlas_v3_resolution_tile_craft_and_helper_images(tmp_path: Pat
         assert img.format == "PNG"
         assert img.mode == "RGBA"
         assert img.size == (512, 512)
-        assert img.info.get(atlas.ATLAS_VERSION_KEY) == "4"
+        assert img.info.get(atlas.ATLAS_VERSION_KEY) == "5"
 
         tile_digests: set[bytes] = set()
         for gy in range(8):

@@ -4,7 +4,7 @@
 
 **산과 들, 강과 설산을 누비며 캐고 · 짓고 · 만들고 · 베어 넘기는 2.5D 복셀 핵&슬래시 생존 RPG**
 
-[![Version](https://img.shields.io/badge/Release-v0.8.1-2ea44f?style=for-the-badge)](https://github.com/Yupkidangju/voxel_frontier/releases/latest)
+[![Version](https://img.shields.io/badge/Release-v0.9.0-2ea44f?style=for-the-badge)](https://github.com/Yupkidangju/voxel_frontier/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-0969da?style=for-the-badge)](#바로-플레이하기)
 [![Language](https://img.shields.io/badge/Language-%ED%95%9C%EA%B5%AD%EC%96%B4-ff7b72?style=for-the-badge)](#)
 [![License](https://img.shields.io/badge/License-Apache--2.0-8957e5?style=for-the-badge)](LICENSE)
@@ -45,7 +45,7 @@
 
 ### ⛏️ 1. 눈에 보이는 모든 블록이 자원이 되는 무한 복셀 월드
 - 시드 기반으로 끝없이 펼쳐지는 **4대 바이옴**(*들판·강변 / 울창한 숲 / 바위·설산 / 고대 수정지대*)을 자유롭게 탐험합니다.
-- 흙·나무·돌부터 구리·주석·철·은·빙철·흑요석·호박·고대 금·룬석·에테르 광석, 바이옴별 희귀 약초까지 **40종의 복셀 블록**을 채굴하고 지형을 원하는 대로 바꿀 수 있습니다.
+- 흙·나무·돌부터 구리·주석·철·은·서리철·흑요석·호박·고대 금·룬석·에테르 광석, 바이옴별 희귀 약초까지 **40종의 복셀 블록**을 채굴하고 지형을 원하는 대로 바꿀 수 있습니다.
 - `Tab` / `B` 키로 **고스트 프리뷰**를 켜고 성벽, 문, 계단, 횃불, 가로등, 보관함, 제작대, 포탑, 함정을 직관적으로 배치할 수 있습니다.
 
 ### ⚔️ 2. 손맛 살아있는 핵&슬래시 전투 & 나만의 스킬 빌드
@@ -91,7 +91,7 @@
 ## 🚀 바로 플레이하기
 
 ### 1) Windows에서 가장 간편하게 실행하기 (설치 불필요)
-1. [최신 GitHub Release 페이지](https://github.com/Yupkidangju/voxel_frontier/releases/latest)에서 `VoxelFrontier-v0.8.1-windows-x64.zip` 파일을 다운로드합니다.
+1. [최신 GitHub Release 페이지](https://github.com/Yupkidangju/voxel_frontier/releases/latest)에서 `VoxelFrontier-v0.9.0-windows-x64.zip` 파일을 다운로드합니다.
 2. 원하는 폴더에 압축을 풉니다.
 3. 압축이 풀린 `VoxelFrontier` 폴더 안의 **`VoxelFrontier.exe`** 를 실행하면 바로 플레이할 수 있습니다!
 
@@ -133,7 +133,7 @@ PYTHONPATH=src python3 -m voxel_frontier
 <summary>개발자 문서 목록 펼치기</summary>
 
 - [BUILD_GUIDE.md](BUILD_GUIDE.md) — 개발 환경 설치, 헤드리스/오프스크린 테스트, Opt-in `.glb` 변환 CLI(`tools/import_glb.py`), Windows PyInstaller 빌드 & CI/CD 가이드
-- [CHANGELOG.md](CHANGELOG.md) — 버전별 상세 변경 이력 (`v0.8.1` ~ `v0.1.0`)
+- [CHANGELOG.md](CHANGELOG.md) — 버전별 상세 변경 이력 (`v0.9.0` ~ `v0.1.0`)
 - [spec.md](spec.md) — 마스터 기술 명세서, 타입 계약, 수식, 데이터 기준표
 - [designs.md](designs.md) — UI/UX, 화면 흐름, 컬러 토큰 및 이벤트 매핑
 - [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) — 핵심 아키텍처 의사결정 기록 (`ADR-001`~`ADR-018`)

@@ -54,7 +54,7 @@ _CAM_MAX_LOOKAHEAD = 1.25
 _CAM_FOV_RATE = 9.5
 _CAM_DASH_FOV_KICK = 1.8
 _CAM_BOSS_FOV_BONUS = 2.2
-_CAM_CRIT_FOV_PUNCH = -0.45
+_CAM_CRIT_FOV_PUNCH = -1.4
 _CAM_DIP_RATE = 18.0
 _CAM_DIP_IMPULSE_DECAY = 12.0
 _CAM_DIP_LAND_SCALE = 0.28
@@ -2094,17 +2094,25 @@ class VoxelFrontierApp:
             elif k == EventKind.HIT:
                 hit_pos = pl.get("pos")
                 has_pos, dist = self._resolve_event_dist(hit_pos)
-                _play_sfx("hit", volume_scale=self._spatial_volume_scale(hit_pos, 1.0, 28.0))
+                is_crit = bool(pl.get("is_crit"))
+                is_killed = bool(pl.get("killed"))
+                raw_cs = pl.get("combo_step", 0)
+                combo_step = raw_cs if isinstance(raw_cs, int) and not isinstance(raw_cs, bool) else 0
+                sfx_name = "crit_hit" if is_crit else "hit"
+                _play_sfx(sfx_name, volume_scale=self._spatial_volume_scale(hit_pos, 1.0, 28.0))
                 if (not has_pos) or (dist is not None and dist <= 12.0):
                     hit_stop_val = min(_MAX_HIT_STOP, max(0.0, _strict_finite_float(pl.get("hit_stop", 0.03), 0.0)))
+                    if is_killed or combo_step == 2:
+                        hit_stop_val = min(_MAX_HIT_STOP, hit_stop_val + 0.025)
                     cur_hs = max(0.0, min(_MAX_HIT_STOP, _strict_finite_float(getattr(self, "_hit_stop", 0.0), 0.0)))
                     self._hit_stop = max(cur_hs, hit_stop_val) if hit_stop_val > 0.0 else cur_hs
+                    shake_amp = 0.25 if (is_killed or combo_step == 2) else (0.20 if is_crit else 0.12)
                     self._trigger_shake(
                         0.09,
-                        0.20 if pl.get("is_crit") else 0.12,
+                        shake_amp,
                         self._extract_event_shake_dir(pl),
                     )
-                    if pl.get("is_crit"):
+                    if is_crit:
                         cur_kick = _strict_finite_float(getattr(self, "_fov_kick", 0.0), 0.0)
                         self._fov_kick = min(cur_kick, _CAM_CRIT_FOV_PUNCH)
             elif k == EventKind.ATTACK_SWING:
@@ -2158,7 +2166,7 @@ class VoxelFrontierApp:
             elif k == EventKind.BOSS_AOE:
                 aoe_pos = pl.get("pos")
                 has_pos, dist = self._resolve_event_dist(aoe_pos)
-                _play_sfx("raid_horn", volume_scale=self._spatial_volume_scale(aoe_pos, 0.85, 34.0))
+                _play_sfx("boss_slam", volume_scale=self._spatial_volume_scale(aoe_pos, 0.85, 34.0))
                 if (not has_pos) or (dist is not None and dist <= 18.0):
                     self._trigger_shake(0.18, 0.30, self._extract_event_shake_dir(pl))
             elif k == EventKind.BOSS_DEFEATED:

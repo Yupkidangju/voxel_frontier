@@ -51,6 +51,46 @@ _NPC_NAMEPLATE_RADIUS = 16.0
 _NPC_TURN_RADIUS = 5.0
 _VALID_NPC_ROLES = frozenset({"shopkeeper", "innkeeper", "portal_keeper", "guard", "villager"})
 
+# Strict tint priority after hurt_flash (freeze > chill/slow_timer > burn > poison > bleed > stun > armor_break > haste > shield)
+_STATUS_TINT_PRIORITY: tuple[tuple[str, tuple[int, int, int], float], ...] = (
+    ("freeze", (160, 245, 255), 0.72),
+    ("chill", (56, 189, 248), 0.60),
+    ("burn", (249, 115, 22), 0.58),
+    ("poison", (34, 197, 94), 0.55),
+    ("bleed", (220, 38, 38), 0.52),
+    ("stun", (250, 204, 21), 0.52),
+    ("armor_break", (251, 113, 133), 0.52),
+    ("haste", (251, 191, 36), 0.42),
+    ("shield", (167, 139, 250), 0.46),
+)
+_STATUS_PARTICLE_HEADROOM = 12
+
+
+def _set_depth_offset_safe(ent: Any, offset: int) -> None:
+    """Safely invoke Panda3D setDepthOffset if available (FakeEntity-compatible)."""
+    fn = getattr(ent, "setDepthOffset", None)
+    if callable(fn):
+        try:
+            fn(int(offset))
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _extract_active_status_ids(mob: Any) -> set[str]:
+    """Safely collect active (>0 remaining) status_effects keys from a mob."""
+    raw = getattr(mob, "status_effects", None)
+    if not isinstance(raw, dict):
+        return set()
+    active: set[str] = set()
+    for key, entry in raw.items():
+        if not isinstance(key, str) or not key or not isinstance(entry, dict):
+            continue
+        rem = _finite_opt(entry.get("remaining"))
+        if rem is not None and rem > 0.0:
+            active.add(key)
+    return active
+
+
 # 기존 테스트 호환용 별칭
 _Particle = vfx.Particle
 
@@ -445,6 +485,8 @@ class EntityRenderer:
         self._npc_shadows: dict[str, Entity] = {}
         self._vehicle_shadows: dict[str, Entity] = {}
         self._telegraph_nodes: dict[str, tuple[Entity, Entity, bool]] = {}
+        self._telegraph_beacons: dict[str, Entity] = {}
+        self._status_vfx_timers: dict[str, float] = {}
         self._proj_trail_timers: dict[str, float] = {}
 
         # 낚시 찌 + 기존 계약용 fishing_line + 6세그먼트 카테너리 낚싯줄
@@ -771,6 +813,17 @@ class EntityRenderer:
                 _safe_destroy(inner)
             tels.clear()
 
+        beacons = getattr(self, "_telegraph_beacons", None)
+        if isinstance(beacons, dict):
+            for beacon in beacons.values():
+                beacon.enabled = False
+                _safe_destroy(beacon)
+            beacons.clear()
+
+        st_timers = getattr(self, "_status_vfx_timers", None)
+        if isinstance(st_timers, dict):
+            st_timers.clear()
+
         trails = getattr(self, "_proj_trail_timers", None)
         if isinstance(trails, dict):
             trails.clear()
@@ -870,17 +923,22 @@ class EntityRenderer:
                 self._swing_dir = -1.0 if (combo % 2 == 1) else 1.0
                 raw_wkind = pl.get("weapon_kind", "")
                 wkind = raw_wkind if isinstance(raw_wkind, str) else ""
+                raw_wid = pl.get("weapon_id")
+                wid = raw_wid if isinstance(raw_wid, str) and raw_wid else getattr(self, "_last_weapon_id", None)
                 if wkind in ("weapon_staff", "weapon_bow"):
+                    burst_col = (
+                        vfx.resolve_slash_color(wid, wkind, is_heavy=is_heavy, combo_step=combo)
+                        if isinstance(wid, str) and wid
+                        else ("#A78BFA" if wkind == "weapon_staff" else "#FDE68A")
+                    )
                     self._spawn_burst(
                         hero_pos[0],
                         hero_pos[1] + 1.0,
                         hero_pos[2],
-                        "#A78BFA" if wkind == "weapon_staff" else "#FDE68A",
+                        burst_col,
                         vfx.scale_count(4, quality),
                     )
                 else:
-                    raw_wid = pl.get("weapon_id")
-                    wid = raw_wid if isinstance(raw_wid, str) and raw_wid else getattr(self, "_last_weapon_id", None)
                     vfx.spawn_slash_arc(
                         self.root,
                         self.particles,
@@ -899,8 +957,13 @@ class EntityRenderer:
                 pos = _safe_pos(pl.get("pos"), hero_pos)
                 dmg = pl.get("damage", 0)
                 is_crit = bool(pl.get("is_crit", False))
+                is_killed = bool(pl.get("killed", False))
+                is_heavy_hit = bool(pl.get("is_heavy", False))
+                combo_step = _safe_int(pl.get("combo_step"), 0, 0, 10)
+                finisher = is_heavy_hit or combo_step >= 2
                 kb_dir = pl.get("knock_dir") if pl.get("knock_dir") is not None else pl.get("knockback_dir")
-                cnt = vfx.scale_count(8 if is_crit else 6, quality)
+                cnt = vfx.scale_count(10 if is_crit else (8 if finisher else 6), quality)
+                spark_col = "#FDE047" if is_crit else ("#FEF08A" if finisher else "#F8FAFC")
                 if isinstance(kb_dir, (list, tuple)) and len(kb_dir) >= 2:
                     kx = _safe_float(kb_dir[0], 0.0, -10.0, 10.0)
                     kz = _safe_float(kb_dir[1], 0.0, -10.0, 10.0)
@@ -912,14 +975,64 @@ class EntityRenderer:
                         pos[2],
                         (kx, 0.65, kz),
                         (kx * 2.0, 1.5, kz * 2.0),
-                        "#FDE047" if is_crit else "#F8FAFC",
+                        spark_col,
                         cnt,
-                        speed=4.2 if is_crit else 3.2,
+                        speed=4.6 if is_crit else (3.9 if finisher else 3.2),
                         max_particles=MAX_PARTICLES,
                     )
                 else:
-                    self._spawn_burst(pos[0], pos[1] + 0.8, pos[2], "#FDE047" if is_crit else "#F8FAFC", cnt)
-                self._spawn_float_text(pos[0], pos[1] + 1.4, pos[2], str(dmg), "#FACC15" if is_crit else "#F8FAFC", scale=12 if is_crit else 9, ttl=0.65)
+                    self._spawn_burst(pos[0], pos[1] + 0.8, pos[2], spark_col, cnt)
+                if is_crit:
+                    self._spawn_float_text(
+                        pos[0],
+                        pos[1] + 1.5,
+                        pos[2],
+                        tr("label.crit_hit", dmg=dmg),
+                        "#FDE047",
+                        scale=14,
+                        ttl=0.78,
+                    )
+                else:
+                    self._spawn_float_text(
+                        pos[0],
+                        pos[1] + 1.4,
+                        pos[2],
+                        str(dmg),
+                        "#FEF08A" if finisher else "#F8FAFC",
+                        scale=10 if finisher else 9,
+                        ttl=0.65,
+                    )
+                if is_killed:
+                    raw_eid = pl.get("enemy_id")
+                    edef_hit = ENEMIES.get(raw_eid) if isinstance(raw_eid, str) else None
+                    kill_col = edef_hit.body_color if edef_hit is not None else "#F8FAFC"
+                    vfx.spawn_burst(
+                        self.root,
+                        self.particles,
+                        pos[0],
+                        pos[1] + 0.85,
+                        pos[2],
+                        kill_col,
+                        vfx.scale_count(8, quality, min_count=3),
+                        max_particles=MAX_PARTICLES,
+                        speed_range=(2.2, 5.2),
+                        up_range=(2.2, 5.0),
+                        scale=0.15,
+                        ttl_range=(0.28, 0.56),
+                    )
+                    vfx.spawn_debris_burst(
+                        self.root,
+                        self.particles,
+                        pos[0],
+                        pos[1] + 0.65,
+                        pos[2],
+                        kill_col,
+                        vfx.scale_count(5, quality, min_count=2),
+                        max_particles=MAX_PARTICLES,
+                        speed_scale=1.1,
+                        scale_range=(0.09, 0.16),
+                        exact_last_color=False,
+                    )
             elif k == EventKind.BLOCK_BROKEN:
                 x = _world_coord_or(pl.get("x"), hero_pos[0])
                 y = _world_coord_or(pl.get("y"), hero_pos[1])
@@ -952,24 +1065,221 @@ class EntityRenderer:
                 raw_sid = pl.get("skill_id", "")
                 sid = raw_sid if isinstance(raw_sid, str) else ""
                 radius = _safe_float(pl.get("radius"), 3.0, 0.5, 20.0)
-                col = "#38BDF8" if sid == "whirlwind" else ("#F97316" if sid == "ground_slam" else "#4ADE80")
-                self._spawn_burst(pos[0], pos[1] + 0.5, pos[2], col, vfx.scale_count(12, quality))
+                col, accent_col, sec_kind = vfx.resolve_skill_vfx_theme(sid)
+                self._spawn_burst(pos[0], pos[1] + 0.5, pos[2], col, vfx.scale_count(10, quality))
                 # 정확히 1개의 kind=="ring" (target_radius == radius) 계약 유지
                 self._spawn_ring(pos[0], pos[1] + 0.14, pos[2], col, radius, ttl=0.42)
-                if sid in ("whirlwind", "ground_slam"):
+                if sec_kind == "shockwave":
                     vfx.spawn_ring_vfx(
                         self.root,
                         self.particles,
                         pos[0],
                         pos[1] + 0.10,
                         pos[2],
-                        "#FEF08A" if sid == "ground_slam" else "#BAE6FD",
+                        accent_col,
                         max(0.6, radius * 0.72),
                         ttl=0.30,
                         kind="shockwave",
                         alpha=165,
                         inner_r=0.70,
                         max_particles=MAX_PARTICLES,
+                    )
+                    if sid == "ground_slam":
+                        vfx.spawn_debris_burst(
+                            self.root,
+                            self.particles,
+                            pos[0],
+                            pos[1] + 0.25,
+                            pos[2],
+                            col,
+                            vfx.scale_count(5, quality, min_count=2),
+                            max_particles=MAX_PARTICLES,
+                            speed_scale=1.15,
+                            exact_last_color=False,
+                        )
+                    else:
+                        vfx.spawn_burst(
+                            self.root,
+                            self.particles,
+                            pos[0],
+                            pos[1] + 0.85,
+                            pos[2],
+                            accent_col,
+                            vfx.scale_count(6, quality, min_count=2),
+                            max_particles=MAX_PARTICLES,
+                            speed_range=(3.2, 5.6),
+                            up_range=(0.4, 1.4),
+                            scale=0.11,
+                        )
+                elif sec_kind == "pillar":
+                    vfx.spawn_pillar(
+                        self.root,
+                        self.particles,
+                        pos[0],
+                        pos[1] + 0.06,
+                        pos[2],
+                        accent_col if sid == "crystal_aegis" else col,
+                        height=5.0 if sid == "meteor_strike" else 3.6,
+                        width=0.28 if sid == "meteor_strike" else 0.18,
+                        ttl=0.48,
+                        alpha=135 if sid == "meteor_strike" else 125,
+                        max_particles=MAX_PARTICLES,
+                    )
+                    if sid == "meteor_strike":
+                        vfx.spawn_debris_burst(
+                            self.root,
+                            self.particles,
+                            pos[0],
+                            pos[1] + 0.35,
+                            pos[2],
+                            accent_col,
+                            vfx.scale_count(5, quality, min_count=2),
+                            max_particles=MAX_PARTICLES,
+                            speed_scale=1.2,
+                            exact_last_color=False,
+                        )
+                    else:
+                        vfx.spawn_burst(
+                            self.root,
+                            self.particles,
+                            pos[0],
+                            pos[1] + 1.0,
+                            pos[2],
+                            accent_col,
+                            vfx.scale_count(5, quality, min_count=2),
+                            max_particles=MAX_PARTICLES,
+                            gravity=2.0,
+                            speed_range=(1.4, 3.0),
+                            up_range=(1.5, 3.2),
+                            scale=0.11,
+                        )
+                elif sec_kind == "tracer":
+                    yaw_rad = math.radians(hero_yaw)
+                    fx = math.sin(yaw_rad)
+                    fz = math.cos(yaw_rad)
+                    if sid == "arrow_volley":
+                        n_tr = vfx.scale_count(3, quality, min_count=1)
+                        angles = (-0.22, 0.0, 0.22)[:n_tr]
+                        tlen = min(radius * 0.65, 7.0)
+                        for ang in angles:
+                            rx = fx * math.cos(ang) - fz * math.sin(ang)
+                            rz = fx * math.sin(ang) + fz * math.cos(ang)
+                            self._spawn_tracer(
+                                (pos[0], pos[1] + 1.15, pos[2]),
+                                (pos[0] + rx * tlen, pos[1] + 0.9, pos[2] + rz * tlen),
+                                accent_col,
+                                ttl=0.26,
+                            )
+                    elif sid == "chain_lightning":
+                        n_tr = vfx.scale_count(3, quality, min_count=1)
+                        for idx in range(n_tr):
+                            ang = (math.tau * idx / max(1, n_tr)) + yaw_rad
+                            ox = pos[0] + math.cos(ang) * min(radius * 0.45, 3.6)
+                            oz = pos[2] + math.sin(ang) * min(radius * 0.45, 3.6)
+                            self._spawn_tracer(
+                                (ox, pos[1] + 4.2, oz),
+                                (pos[0] + math.cos(ang) * 0.35, pos[1] + 0.4, pos[2] + math.sin(ang) * 0.35),
+                                accent_col,
+                                ttl=0.24,
+                            )
+                    else:
+                        tlen = min(radius, 8.5 if sid == "grappling_hook" else 5.0)
+                        self._spawn_tracer(
+                            (pos[0], pos[1] + 0.95, pos[2]),
+                            (pos[0] + fx * tlen, pos[1] + 0.95, pos[2] + fz * tlen),
+                            accent_col,
+                            ttl=0.28,
+                        )
+                elif sec_kind == "droplet":
+                    vfx.spawn_burst(
+                        self.root,
+                        self.particles,
+                        pos[0],
+                        pos[1] + 2.6,
+                        pos[2],
+                        accent_col,
+                        vfx.scale_count(8, quality, min_count=3),
+                        max_particles=MAX_PARTICLES,
+                        kind="droplet",
+                        gravity=12.0,
+                        speed_range=(0.8, 2.8),
+                        up_range=(-1.2, 0.4),
+                        scale=0.12,
+                        ttl_range=(0.35, 0.65),
+                        alpha=220,
+                    )
+                elif sec_kind == "afterimage":
+                    vfx.spawn_afterimage(
+                        self.root,
+                        self.particles,
+                        pos[0],
+                        pos[1],
+                        pos[2],
+                        hero_yaw,
+                        hex_col=col,
+                        ttl=0.28,
+                        max_particles=MAX_PARTICLES,
+                    )
+                    vfx.spawn_burst(
+                        self.root,
+                        self.particles,
+                        pos[0],
+                        pos[1] + 0.7,
+                        pos[2],
+                        accent_col,
+                        vfx.scale_count(5, quality, min_count=2),
+                        max_particles=MAX_PARTICLES,
+                        gravity=3.0,
+                        speed_range=(1.8, 3.6),
+                        up_range=(1.0, 2.5),
+                        scale=0.11,
+                    )
+                elif sec_kind == "mote":
+                    vfx.spawn_burst(
+                        self.root,
+                        self.particles,
+                        pos[0],
+                        pos[1] + 0.6,
+                        pos[2],
+                        accent_col,
+                        vfx.scale_count(8, quality, min_count=3),
+                        max_particles=MAX_PARTICLES,
+                        kind="mote",
+                        gravity=-2.2,
+                        speed_range=(0.6, 1.8),
+                        up_range=(1.4, 3.0),
+                        scale=0.12,
+                        ttl_range=(0.45, 0.78),
+                        alpha=220,
+                    )
+                elif sec_kind == "debris":
+                    vfx.spawn_debris_burst(
+                        self.root,
+                        self.particles,
+                        pos[0],
+                        pos[1] + 0.5,
+                        pos[2],
+                        accent_col,
+                        vfx.scale_count(6, quality, min_count=3),
+                        max_particles=MAX_PARTICLES,
+                        speed_scale=1.1,
+                        scale_range=(0.10, 0.17),
+                        exact_last_color=False,
+                    )
+                else:
+                    vfx.spawn_burst(
+                        self.root,
+                        self.particles,
+                        pos[0],
+                        pos[1] + 0.9,
+                        pos[2],
+                        accent_col,
+                        vfx.scale_count(7, quality, min_count=3),
+                        max_particles=MAX_PARTICLES,
+                        gravity=4.5 if sid == "berserk_roar" else 11.0,
+                        speed_range=(2.0, 4.4),
+                        up_range=(2.8, 5.4) if sid == "berserk_roar" else (1.4, 3.4),
+                        scale=0.13,
                     )
             elif k == EventKind.LEVEL_UP:
                 lv = pl.get("level", 1)
@@ -1039,23 +1349,46 @@ class EntityRenderer:
             elif k == EventKind.BOSS_AOE:
                 pos = _safe_pos(pl.get("pos"), hero_pos)
                 radius = _safe_float(pl.get("radius"), 4.5, 0.5, 24.0)
-                self._spawn_burst(pos[0], pos[1] + 0.8, pos[2], "#F43F5E", vfx.scale_count(16, quality))
+                raw_eid = pl.get("enemy_id", "")
+                eid = raw_eid if isinstance(raw_eid, str) else ""
+                edef_aoe = ENEMIES.get(eid) if eid else None
+                raw_col = pl.get("color")
+                body_col = raw_col if isinstance(raw_col, str) and raw_col else (edef_aoe.body_color if edef_aoe is not None else None)
+                raw_pat = pl.get("pattern")
+                pat = raw_pat if isinstance(raw_pat, str) and raw_pat else (edef_aoe.special_pattern if edef_aoe is not None else "")
+                phase = _safe_int(pl.get("phase"), 1, 1, 10)
+                primary_col, accent_col, pat_family = vfx.resolve_boss_vfx_theme(eid, body_color=body_col, pattern=pat)
+                self._spawn_burst(pos[0], pos[1] + 0.8, pos[2], primary_col, vfx.scale_count(16 if phase >= 3 else 14, quality))
                 # 정확히 1개의 kind=="ring" (target_radius == radius) 계약 유지
-                self._spawn_ring(pos[0], pos[1] + 0.16, pos[2], "#F43F5E", radius, ttl=0.52)
+                self._spawn_ring(pos[0], pos[1] + 0.16, pos[2], primary_col, radius, ttl=0.52)
                 vfx.spawn_ring_vfx(
                     self.root,
                     self.particles,
                     pos[0],
                     pos[1] + 0.12,
                     pos[2],
-                    "#FDBA74",
+                    accent_col,
                     max(0.8, radius * 0.72),
                     ttl=0.38,
                     kind="shockwave",
-                    alpha=175,
-                    inner_r=0.72,
+                    alpha=185,
+                    inner_r=0.70,
                     max_particles=MAX_PARTICLES,
                 )
+                if pat_family == "aoe" or phase >= 2:
+                    vfx.spawn_pillar(
+                        self.root,
+                        self.particles,
+                        pos[0],
+                        pos[1] + 0.10,
+                        pos[2],
+                        accent_col if phase >= 3 else primary_col,
+                        height=5.2 if phase >= 3 else 4.0,
+                        width=0.30 if phase >= 3 else 0.22,
+                        ttl=0.45,
+                        alpha=130 if phase >= 3 else 120,
+                        max_particles=MAX_PARTICLES,
+                    )
             elif k in (EventKind.BOSS_SPAWN, EventKind.BOSS_DEFEATED):
                 pos = _safe_pos(pl.get("pos"), hero_pos)
                 col = "#A855F7" if k == EventKind.BOSS_SPAWN else "#FACC15"
@@ -1606,17 +1939,47 @@ class EntityRenderer:
         *,
         pos_valid: bool = True,
     ) -> None:
-        """보스 AoE 예고 타이머 활성 시 지면 펄스 예고 링을 표시·갱신하고 종료 시 해제한다."""
+        """보스 AoE 예고 타이머 활성 시 지면 펄스 예고 링 및 수직 차징 광휘를 표시·갱신하고 종료 시 해제한다."""
         mob_eid = getattr(mob, "entity_id", None)
         if not isinstance(mob_eid, str) or not mob_eid:
             return
         tel_t = _safe_float(getattr(mob, "telegraph_timer", 0.0), 0.0, 0.0, 30.0)
         tel_r = _safe_float(getattr(mob, "telegraph_radius", 0.0), 0.0, 0.0, 24.0)
         entry = self._telegraph_nodes.get(mob_eid)
+        beacons = getattr(self, "_telegraph_beacons", None)
+        beacon = beacons.get(mob_eid) if isinstance(beacons, dict) else None
 
         if pos_valid and tel_t > 0.0 and tel_r > 0.1:
+            raw_enemy_id = getattr(mob, "enemy_id", "")
+            enemy_id = raw_enemy_id if isinstance(raw_enemy_id, str) else ""
+            edef = ENEMIES.get(enemy_id) if enemy_id else None
+            primary_col, accent_col, pat_family = vfx.resolve_boss_vfx_theme(
+                enemy_id,
+                body_color=edef.body_color if edef is not None else None,
+                pattern=edef.special_pattern if edef is not None else "",
+            )
+            p_rgb = _hex_to_rgb255(primary_col)
+            a_rgb = _hex_to_rgb255(accent_col)
+            if pat_family == "charge":
+                outer_rgb = (
+                    _clamp_byte(p_rgb[0] * 0.55 + 251.0 * 0.45),
+                    _clamp_byte(p_rgb[1] * 0.55 + 146.0 * 0.45),
+                    _clamp_byte(p_rgb[2] * 0.55 + 60.0 * 0.45),
+                )
+                pulse_rate = 18.0
+            elif pat_family == "projectile":
+                outer_rgb = (
+                    _clamp_byte(p_rgb[0] * 0.65 + 103.0 * 0.35),
+                    _clamp_byte(p_rgb[1] * 0.65 + 232.0 * 0.35),
+                    _clamp_byte(p_rgb[2] * 0.65 + 249.0 * 0.35),
+                )
+                pulse_rate = 16.0
+            else:
+                outer_rgb = p_rgb
+                pulse_rate = 14.0
+
             if entry is None:
-                outer_mesh = build_ring_mesh(16, inner_r=0.80, outer_r=1.0)
+                outer_mesh = build_ring_mesh(16, inner_r=0.70, outer_r=1.0)
                 inner_mesh = build_ring_mesh(16, inner_r=0.08, outer_r=1.0)
                 is_quad = outer_mesh == "quad"
                 outer = Entity(
@@ -1624,32 +1987,49 @@ class EntityRenderer:
                     name=f"boss_telegraph_outer_{mob_eid}",
                     model=outer_mesh,
                     rotation_x=90.0 if is_quad else 0.0,
-                    color=color.rgba32(244, 63, 94, 210),
+                    color=color.rgba32(outer_rgb[0], outer_rgb[1], outer_rgb[2], 225),
                     unlit=True,
                     double_sided=True,
                 )
                 apply_additive_blend(outer)
+                _set_depth_offset_safe(outer, 2)
                 inner = Entity(
                     parent=self.root,
                     name=f"boss_telegraph_inner_{mob_eid}",
                     model=inner_mesh,
                     rotation_x=90.0 if is_quad else 0.0,
-                    color=color.rgba32(251, 146, 60, 120),
+                    color=color.rgba32(a_rgb[0], a_rgb[1], a_rgb[2], 145),
                     unlit=True,
                     double_sided=True,
                 )
                 apply_additive_blend(inner)
+                _set_depth_offset_safe(inner, 3)
                 entry = (outer, inner, is_quad)
                 self._telegraph_nodes[mob_eid] = entry
+
+            if isinstance(beacons, dict) and beacon is None:
+                beacon = Entity(
+                    parent=self.root,
+                    name=f"boss_telegraph_beacon_{mob_eid}",
+                    model="cube",
+                    color=color.rgba32(a_rgb[0], a_rgb[1], a_rgb[2], 110),
+                    scale=(0.35, 3.8, 0.35),
+                    unlit=True,
+                    double_sided=True,
+                )
+                apply_additive_blend(beacon)
+                _set_depth_offset_safe(beacon, 2)
+                beacons[mob_eid] = beacon
 
             outer, inner, is_quad = entry
             outer.enabled = True
             inner.enabled = True
-            gy = ground_y + 0.045
+            my = _world_coord_or(getattr(getattr(mob, "pos", None), "y", ground_y), ground_y)
+            gy = max(ground_y + 0.16, my + 0.05) if (my - ground_y) < 1.5 else (ground_y + 0.16)
             outer.position = (mx, gy, mz)
-            inner.position = (mx, gy + 0.008, mz)
+            inner.position = (mx, gy + 0.012, mz)
 
-            pulse = 0.5 + 0.5 * math.sin(play_t * 14.0)
+            pulse = 0.5 + 0.5 * math.sin(play_t * pulse_rate)
             windup = _safe_float(getattr(mob, "attack_windup", 0.0), 0.0, 0.0, 1.0)
             fill_frac = max(0.20, min(1.0, windup if windup > 0.05 else (0.35 + 0.55 * pulse)))
             inner_r = tel_r * fill_frac
@@ -1661,12 +2041,22 @@ class EntityRenderer:
                 outer.scale = (tel_r, 1.0, tel_r)
                 inner.scale = (inner_r, 1.0, inner_r)
 
-            outer.color = color.rgba32(244, 63, 94, _clamp_byte(165.0 + 75.0 * pulse))
-            inner.color = color.rgba32(251, 113, 133, _clamp_byte(70.0 + 75.0 * fill_frac))
-        elif entry is not None:
-            outer, inner, _ = entry
-            outer.enabled = False
-            inner.enabled = False
+            outer.color = color.rgba32(outer_rgb[0], outer_rgb[1], outer_rgb[2], _clamp_byte(195.0 + 55.0 * pulse))
+            inner.color = color.rgba32(a_rgb[0], a_rgb[1], a_rgb[2], _clamp_byte(95.0 + 90.0 * fill_frac))
+            if beacon is not None:
+                beacon.enabled = True
+                bh = 3.2 + 2.4 * fill_frac
+                bw = 0.24 + 0.28 * pulse
+                beacon.position = (mx, gy + bh * 0.5, mz)
+                beacon.scale = (bw, bh, bw)
+                beacon.color = color.rgba32(a_rgb[0], a_rgb[1], a_rgb[2], _clamp_byte(70.0 + 95.0 * fill_frac))
+        else:
+            if entry is not None:
+                outer, inner, _ = entry
+                outer.enabled = False
+                inner.enabled = False
+            if beacon is not None:
+                beacon.enabled = False
 
     def _sync_npcs(
         self,
@@ -2233,6 +2623,15 @@ class EntityRenderer:
                     tel_entry[1].enabled = False
                     _safe_destroy(tel_entry[0])
                     _safe_destroy(tel_entry[1])
+                beacons_map = getattr(self, "_telegraph_beacons", None)
+                if isinstance(beacons_map, dict):
+                    b_ent = beacons_map.pop(mid, None)
+                    if b_ent is not None:
+                        b_ent.enabled = False
+                        _safe_destroy(b_ent)
+                st_timers_map = getattr(self, "_status_vfx_timers", None)
+                if isinstance(st_timers_map, dict):
+                    st_timers_map.pop(mid, None)
 
         for mid, mob in valid_monsters:
             ent = self.mob_nodes.get(mid)
@@ -2286,6 +2685,17 @@ class EntityRenderer:
             mob_rig = getattr(ent, "_glb_rig", None)
             hurt_flash = _safe_float(getattr(mob, "hurt_flash", 0.0), 0.0, 0.0, 1e4)
             slow_timer = _safe_float(getattr(mob, "slow_timer", 0.0), 0.0, 0.0, 1e4)
+            active_statuses = _extract_active_status_ids(mob)
+            chosen_tint: tuple[tuple[int, int, int], float] | None = None
+            for eff_id, eff_rgb, eff_w in _STATUS_TINT_PRIORITY:
+                if eff_id == "chill":
+                    if slow_timer > 0.0 or "chill" in active_statuses:
+                        chosen_tint = (eff_rgb, eff_w)
+                        break
+                elif eff_id in active_statuses:
+                    chosen_tint = (eff_rgb, eff_w)
+                    break
+
             if mob_rig is not None:
                 if hurt_flash > 0.0:
                     tint_rgba = (
@@ -2293,12 +2703,14 @@ class EntityRenderer:
                         if bool(getattr(mob_rig, "texture_applied", False))
                         else (1.0, 1.0, 1.0, 1.0)
                     )
-                elif slow_timer > 0.0:
+                elif chosen_tint is not None:
                     br, bg, bb = getattr(ent, "_base_rgb", (255, 255, 255))
+                    (tr_c, tg_c, tb_c), tw = chosen_tint
+                    inv_w = 1.0 - tw
                     tint_rgba = (
-                        _clamp_byte(br * 0.4 + 56.0 * 0.6) / 255.0,
-                        _clamp_byte(bg * 0.4 + 189.0 * 0.6) / 255.0,
-                        _clamp_byte(bb * 0.4 + 248.0 * 0.6) / 255.0,
+                        _clamp_byte(br * inv_w + tr_c * tw) / 255.0,
+                        _clamp_byte(bg * inv_w + tg_c * tw) / 255.0,
+                        _clamp_byte(bb * inv_w + tb_c * tw) / 255.0,
                         1.0,
                     )
                 else:
@@ -2313,15 +2725,54 @@ class EntityRenderer:
                 body = ent._body  # type: ignore[attr-defined]
                 if hurt_flash > 0.0:
                     body.color = color.rgb32(255, 255, 255)
-                elif slow_timer > 0.0:
+                elif chosen_tint is not None:
                     br, bg, bb = ent._base_rgb  # type: ignore[attr-defined]
+                    (tr_c, tg_c, tb_c), tw = chosen_tint
+                    inv_w = 1.0 - tw
                     body.color = color.rgb32(
-                        _clamp_byte(br * 0.4 + 56.0 * 0.6),
-                        _clamp_byte(bg * 0.4 + 189.0 * 0.6),
-                        _clamp_byte(bb * 0.4 + 248.0 * 0.6),
+                        _clamp_byte(br * inv_w + tr_c * tw),
+                        _clamp_byte(bg * inv_w + tg_c * tw),
+                        _clamp_byte(bb * inv_w + tb_c * tw),
                     )
                 else:
                     body.color = ent._base_color  # type: ignore[attr-defined]
+
+            if pos_valid and active_statuses:
+                st_timers = getattr(self, "_status_vfx_timers", None)
+                particles = getattr(self, "particles", None)
+                if isinstance(st_timers, dict) and isinstance(particles, list):
+                    s_cd = _safe_float(st_timers.get(mid, 0.0), 0.0, 0.0, 5.0) - phys_dt
+                    if s_cd <= 0.0:
+                        st_timers[mid] = 0.28 if getattr(self, "_quality", "high") == "high" else 0.55
+                        mob_h = float(edef.size[1]) if edef is not None else 1.4
+                        emitted = 0
+                        for eff_id, _, _ in _STATUS_TINT_PRIORITY:
+                            if eff_id not in active_statuses:
+                                continue
+                            if len(particles) >= MAX_PARTICLES - _STATUS_PARTICLE_HEADROOM or emitted >= 2:
+                                break
+                            emitted += 1
+                            if eff_id == "burn":
+                                vfx.spawn_burst(self.root, particles, mx, my + mob_h * 0.55, mz, "#F97316", 1, max_particles=MAX_PARTICLES, kind="mote", gravity=-2.4, speed_range=(0.3, 0.9), up_range=(1.4, 2.6), scale=0.10, ttl_range=(0.28, 0.48), alpha=230)
+                            elif eff_id == "poison":
+                                vfx.spawn_burst(self.root, particles, mx, my + mob_h * 0.5, mz, "#22C55E", 1, max_particles=MAX_PARTICLES, kind="droplet", gravity=1.8, speed_range=(0.3, 0.8), up_range=(0.8, 1.8), scale=0.10, ttl_range=(0.30, 0.50), alpha=220)
+                            elif eff_id == "bleed":
+                                vfx.spawn_burst(self.root, particles, mx, my + mob_h * 0.55, mz, "#DC2626", 1, max_particles=MAX_PARTICLES, kind="droplet", gravity=9.0, speed_range=(0.4, 1.1), up_range=(0.5, 1.4), scale=0.09, ttl_range=(0.24, 0.40), alpha=235)
+                            elif eff_id == "freeze":
+                                vfx.spawn_burst(self.root, particles, mx, my + mob_h * 0.6, mz, "#67E8F9", 1, max_particles=MAX_PARTICLES, kind="spark", gravity=1.5, speed_range=(0.4, 1.0), up_range=(0.4, 1.2), scale=0.12, ttl_range=(0.32, 0.52), alpha=235)
+                            elif eff_id == "stun":
+                                orb_ang = play_t * 6.0
+                                vfx.spawn_burst(self.root, particles, mx + math.cos(orb_ang) * 0.42, my + mob_h + 0.35, mz + math.sin(orb_ang) * 0.42, "#FACC15", 1, max_particles=MAX_PARTICLES, kind="spark", gravity=0.0, speed_range=(0.0, 0.2), up_range=(0.0, 0.1), scale=0.11, ttl_range=(0.30, 0.38), alpha=245)
+                            elif eff_id == "armor_break":
+                                vfx.spawn_burst(self.root, particles, mx, my + mob_h * 0.65, mz, "#FB7185", 1, max_particles=MAX_PARTICLES, kind="spark", gravity=2.5, speed_range=(0.6, 1.3), up_range=(1.2, 2.2), scale=0.10, ttl_range=(0.25, 0.42), alpha=235)
+                            elif eff_id == "shield":
+                                vfx.spawn_burst(self.root, particles, mx, my + mob_h * 0.55, mz, "#A78BFA", 1, max_particles=MAX_PARTICLES, kind="mote", gravity=-0.6, speed_range=(0.4, 0.9), up_range=(0.5, 1.3), scale=0.10, ttl_range=(0.32, 0.52), alpha=200)
+                            elif eff_id == "haste":
+                                vfx.spawn_burst(self.root, particles, mx, my + 0.4, mz, "#FBBF24", 1, max_particles=MAX_PARTICLES, kind="spark", gravity=0.5, speed_range=(0.5, 1.2), up_range=(0.4, 1.0), scale=0.09, ttl_range=(0.22, 0.36), alpha=225)
+                            elif eff_id == "chill":
+                                vfx.spawn_burst(self.root, particles, mx, my + mob_h * 0.5, mz, "#BAE6FD", 1, max_particles=MAX_PARTICLES, kind="mote", gravity=2.0, speed_range=(0.3, 0.8), up_range=(0.1, 0.7), scale=0.08, ttl_range=(0.28, 0.45), alpha=205)
+                    else:
+                        st_timers[mid] = s_cd
 
             self._animate_monster_parts(ent, mob, play_t)
 
@@ -2329,7 +2780,25 @@ class EntityRenderer:
                 crown = getattr(ent, "_crown", None)
                 aura = getattr(ent, "_p2_aura", None)
                 boss_phase = _safe_int(getattr(mob, "boss_phase", 1), 1, 0, 10)
-                if boss_phase >= 2:
+                if boss_phase >= 3:
+                    pulse = 1.0 + 0.065 * math.sin(play_t * 11.0)
+                    ent.scale = (pulse, pulse, pulse)
+                    if crown is not None:
+                        crown.color = color.rgb32(255, 45, 110)
+                    if aura is not None:
+                        aura.enabled = True
+                        p_col, _, _ = vfx.resolve_boss_vfx_theme(
+                            enemy_id,
+                            body_color=edef.body_color if edef is not None else None,
+                            pattern=edef.special_pattern if edef is not None else "",
+                        )
+                        pr, pg, pb = _hex_to_rgb255(p_col)
+                        aura_r = _clamp_byte(pr * 0.45 + 220.0 * 0.55)
+                        aura_g = _clamp_byte(pg * 0.45 + 28.0 * 0.55)
+                        aura_b = _clamp_byte(pb * 0.45 + 130.0 * 0.55)
+                        aura_a = _clamp_byte(92.0 + 68.0 * (0.5 + 0.5 * math.sin(play_t * 16.0)))
+                        aura.color = color.rgba32(aura_r, aura_g, aura_b, aura_a)
+                elif boss_phase >= 2:
                     pulse = 1.0 + 0.04 * math.sin(play_t * 8.0)
                     ent.scale = (pulse, pulse, pulse)
                     if crown is not None:

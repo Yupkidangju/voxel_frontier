@@ -1307,4 +1307,4 @@ def test_packaging_and_ast_contracts() -> None:
 
     # ko.json key count preserved
     ko = json.loads(KO_JSON_PATH.read_text(encoding="utf-8"))
-    assert len(ko) == 1280
+    assert len(ko) == 1282

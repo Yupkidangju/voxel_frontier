@@ -750,8 +750,55 @@ def _synth_milestone() -> list[float]:
     )
 
 
+def _synth_boss_slam() -> list[float]:
+    """보스 AoE 강타/충격파용 저역 피치 드롭과 저역 통과 서브 텀프 노이즈."""
+    dur = 0.52
+    n_noise = max(1, int(SAMPLE_RATE * 0.32))
+    rng = random.Random(41)
+    lp = 0.0
+    thump_noise: list[float] = []
+    for i in range(n_noise):
+        t = i / max(1, n_noise - 1)
+        white = rng.uniform(-1.0, 1.0)
+        lp += 0.08 * (white - lp)
+        env = min(1.0, t / 0.012) * ((1.0 - t) ** 1.7)
+        thump_noise.append(lp * env * 1.15)
+    return _mix_layers(
+        [
+            (0.0, _tone_sweep(135.0, 36.0, dur, amp=0.62, noise=0.0, seed=42, attack=0.012, decay_pow=1.35, wave_mode="triangle")),
+            (0.0, _tone_sweep(190.0, 48.0, 0.34, amp=0.34, noise=0.0, seed=43, attack=0.008, decay_pow=2.0, wave_mode="soft_square")),
+            (0.0, thump_noise),
+        ],
+        gain=0.95,
+    )
+
+
+def _synth_crit_hit() -> list[float]:
+    """치명타 적중용 선명한 고역 금속성 스냅과 배음 핑."""
+    n_tick = max(1, int(SAMPLE_RATE * 0.042))
+    rng = random.Random(44)
+    prev = 0.0
+    snap_noise: list[float] = []
+    for i in range(n_tick):
+        t = i / max(1, n_tick - 1)
+        cur = rng.uniform(-1.0, 1.0)
+        hp = (cur - prev) * 0.5
+        prev = cur
+        env = min(1.0, t / 0.04) * ((1.0 - t) ** 2.1)
+        snap_noise.append(hp * env * 0.62)
+    return _mix_layers(
+        [
+            (0.0, _tone_sweep(1180.0, 420.0, 0.14, amp=0.44, noise=0.0, seed=45, attack=0.006, decay_pow=2.3, wave_mode="triangle")),
+            (0.0, _tone_sweep(2360.0, 1480.0, 0.12, amp=0.30, noise=0.0, seed=46, attack=0.004, decay_pow=2.6, wave_mode="sine")),
+            (0.0, _tone_sweep(3540.0, 2600.0, 0.09, amp=0.18, noise=0.0, seed=47, attack=0.003, decay_pow=3.0, wave_mode="sine")),
+            (0.0, snap_noise),
+        ],
+        gain=0.95,
+    )
+
+
 def _build_specs() -> dict[str, Callable[[], list[float]]]:
-    """전체 29종 효과음 및 앰비언트 합성 명세 사전을 반환한다."""
+    """전체 31종 효과음 및 앰비언트 합성 명세 사전을 반환한다."""
     return {
         # 기존 효과음 12종
         "swing": lambda: _tone_sweep(420.0, 140.0, 0.11, amp=0.28, noise=0.45, seed=2),
@@ -766,6 +813,9 @@ def _build_specs() -> dict[str, Callable[[], list[float]]]:
         "turret_shot": lambda: _tone_sweep(720.0, 280.0, 0.08, amp=0.28, noise=0.25, seed=8),
         "ui_click": lambda: _tone_sweep(640.0, 480.0, 0.045, amp=0.22, noise=0.0),
         "raid_horn": lambda: _tone_sweep(146.83, 138.59, 0.65, amp=0.44, noise=0.06, seed=9, wave_mode="triangle"),
+        # 전용 전투 효과음 2종
+        "boss_slam": _synth_boss_slam,
+        "crit_hit": _synth_crit_hit,
         # 신규 효과음 11종
         "eat": _synth_eat,
         "dead": _synth_dead,

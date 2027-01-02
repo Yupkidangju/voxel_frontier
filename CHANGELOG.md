@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2027-01-02
+
+> **`v0.9.0` 도트 픽셀아트 아이콘 전수 도입 · UI 가독성/레이아웃/문구 정비 · 물 셰이더 & 전투/보스/상태이상 연출 대개편**: 자체 `32×32 px` 도트 픽셀아트 아이콘 아틀라스(`090e447`, Tier 1+2 고유 `465`종 + 별칭 `8`종 = `473` ID, `packaging/icon.ico`)와 UI 가독성·모달 분리·문구 통일(Track 1·2), 물 셰이더·다중 셀 커스틱·수중 AO(`ATLAS_VERSION=5`, Track 3), 15종 스킬/49종 무기 티어/16종 보스 테마·경고 광휘/9종 상태이상 3D 표시/전용 전투 오디오(`boss_slam`, `crit_hit`, `31`트랙, Track 4), 그리고 전체 회귀 **`888/888 PASS`**(`57` 모듈)을 묶어 발행하는 마이너 릴리스입니다.
+
+### 자체 도트 픽셀아트 아이콘 아틀라스 & UI 연동 (`090e447`, Tier 1 + Tier 2 일괄)
+- **생성 파이프라인 & 아틀라스**: `tools/generate_icons.py` + `tools/icon_art/`(순수 Python + Pillow, `numpy`/외부 Aseprite 의존성 없음)로 결정적 `32×32 px` 도트 아틀라스(`src/voxel_frontier/data/icons/atlas.png`, `1024×512 px` RGBA, `512`슬롯) + `registry.json`(고유 `465`종 + `alias_of` `8`종 = `473` ID, 여유 `47`슬롯) 및 다중 해상도 `packaging/icon.ico`(`16/32/48/256 px` RGBA PNG-in-ICO) 구축.
+- **런타임 로더 (`render/icon_loader.py`) & UI 연동 (`render/hud.py`)**: 심볼릭 링크·경로 탈출·FIFO 블로킹·손상 JSON/PNG 차단 및 `color_hex` 폴백, 지연 `ursina`/`panda3d` import, `FT_nearest` + weakref 안전 캐시, 8개 UI/HUD 화면 전체 연동(정적 프레임 제로 할당 dirty-check 유지), `voxel_frontier.spec`/`pyproject.toml` `data/icons` 번들링 및 `tests/test_icon_pipeline.py` 추가.
+- **콘택트 시트 프리뷰 (`docs/design/icon_previews/` 7종)** 및 규격서 `docs/design/pixel_icon_spec.md`·`BUILD_GUIDE.md` 재생성 가이드 반영.
+
+### UI 가독성·레이아웃·문구 정비 & 물 셰이더·전투 연출 개선 (Phase A~C, 독립 `VICTORY CONFIRMED`)
+- **Track 1 (`data/i18n/ko.json`, `1,280 → 1,282`키)**: `"벽정"` 오타 `13`키→`"수정"`, `item.crystal_sword` `"수정 대검"→"수정 검"` 충돌 해소, 재질·자원 용어 통일(`창공→에테르`, `빙철→서리철`, 단독 `흑요→흑요석`, `기력→스태미나`, 잔존 `0`건), 하단 조작키 바 `label.controls_hint` `154자 → 68자` 축약, `toast.boss_phase3`·`label.crit_hit` 추가.
+- **Track 2 (`render/hud.py`, `render/ui_theme.py`)**: `12/12` 전 모달 `BG_MODAL_DIM` + `collider="box"` 딤 및 `play_root.enabled=False`/복원 분리, `< 0.52` 초소형 폰트 `34 → 0`개소(본문 `>= 0.54`), 하단 조작키 바 `scale=0.60`, 스킬 바 `[R][V][C][X]` 확대(`(0.214, 0.052)`, `text_size=0.58`) 및 쿨타임/준비 대비 강화, `_CRAFT_PER_PAGE = 5 → 8`(`60p → 38p`) + 2줄 제작대 상태 줄, `_short_name` 호출 `9 → 3`곳 축소.
+- **Track 3 (`render/shaders.py`, `render/atlas.py`, `world/mesher.py`)**: GLSL `#version 130` 주기 연속 도메인 워핑 노이즈로 해안선 톱니 및 강 대각선 줄무늬 완화, 4방향 비평행 파동 법선 섭동, `ATLAS_VERSION=5` 토로이달 보로노이 커스틱, `v_uv` 오프셋 제거(`0.16` 믹스), 수심 코너 스무딩·`adj_is_water` 수중 AO 삼각형 완화 (`WATER_*_ALPHA`·법선 계약 보존).
+- **Track 4 (`render/vfx.py`, `render/entity_renderer.py`, `game/bosses.py`, `game/combat.py`, `app.py`, `audio/synth.py`)**: 스킬 `15/15` 전용 테마 색+보조 VFX(`SKILL_CAST`당 `kind=="ring"` 1개 유지), 무기 베기 티어 `49/49`(`21/21` 접두), 보스 `16/16` 테마 `BOSS_AOE`·수직 경고 광휘·`toast.boss_phase3`, 몬스터 상태이상 `9/9` 3D 시각화(`MAX_PARTICLES=120`), `_CAM_CRIT_FOV_PUNCH = -1.4`·`COMBO_HIT_STOP = (0.032, 0.040, 0.072)`, 전용 전투 WAV `boss_slam.wav`·`crit_hit.wav` 추가(`SYNTH_VERSION=3`, `31`트랙, `EventKind=34` 유지).
+- **Track 5 (`tests/test_ui_vfx_phase_abc.py`, `docs/screenshots/*`, `README.md`)**: 신규 회귀 테스트 `9`건 추가, 기존 고정 테스트 `15`개 갱신, `README.md`·`1280×720` 실엔진 OpenGL 스크린샷 `4`장 전체 최신화 (전체 `57` 모듈 **`888/888 passed`**, `0 failed, 0 skipped`).
+
 ## [0.8.1] - 2027-01-01
 
 > **`v0.8.1` 플레이 가능성 · 프레임 안정성 하드닝 패치 (`docs/audit/meta_audit_report_1.md` → `meta_audit_report_2.md`, `META-F001`~`META-F009` + `META-F011`)**: `v0.8.0`(`59f9ec0`) 단독 Meta-Audit #1에서 실증된 6건의 고영향 결함(`META-F001`~`META-F006`)과 3건의 보완 항목(`META-F007`~`META-F009`)이 Meta Re-Audit #1(`cea53ae`)에서 독립 검증(`Verified`)되었고, 재감사에서 적발된 `META-F011`(`app.py:1328` `is_in_safe_zone()` 오타)까지 교정·회귀 테스트로 잠근 안정화 패치 릴리스입니다.

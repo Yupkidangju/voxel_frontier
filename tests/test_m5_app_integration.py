@@ -249,7 +249,7 @@ def test_dispatch_events_all_34_event_kinds_and_sfx_mapping() -> None:
             make_event(EventKind.STRUCTURE_DAMAGED, pos=[5.0, 10.0, 0.0]),
         ])
         assert app._shake_timer == 0.0
-        assert rec["sfx"][0][0] == "raid_horn" and 0.0 < rec["sfx"][0][1] < 0.85
+        assert rec["sfx"][0][0] == "boss_slam" and 0.0 < rec["sfx"][0][1] < 0.85
 
         # 3번째 제단 안치 시 milestone 효과음 확인
         rec["sfx"].clear()
@@ -1112,7 +1112,7 @@ def test_invalid_and_bool_pos_attenuated_and_no_shake() -> None:
             rec["sfx"].clear()
             app._shake_timer = 0.0
             app._dispatch_events([make_event(EventKind.BOSS_AOE, pos=bad_pos, radius=4.0)])
-            assert rec["sfx"][-1] == ("raid_horn", pytest.approx(0.0))
+            assert rec["sfx"][-1] == ("boss_slam", pytest.approx(0.0))
             assert app._shake_timer == 0.0
 
         for bad_coord in ("bad", float("nan"), True):
