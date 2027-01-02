@@ -47,6 +47,21 @@ from voxel_frontier.game import inventory as _inv_mod
 from voxel_frontier.game.entities import xp_to_next_level
 from voxel_frontier.game.simulation import SimulationEngine
 from voxel_frontier.render.atlas import build_vignette_image
+from voxel_frontier.render.icon_loader import (
+    apply_icon_to_entity,
+    craft_cat_icon_id,
+    filter_icon_id,
+    get_icon_texture,
+    has_icon,
+    item_icon_id,
+    make_icon_quad,
+    milestone_icon_id,
+    set_icon_id,
+    skill_icon_id,
+    slot_icon_id,
+    status_icon_id,
+    ui_icon_id,
+)
 from voxel_frontier.render.ui_theme import (
     ACCENT_CRAFT,
     ACCENT_DANGER,
@@ -165,6 +180,20 @@ _Z_PLAY = 0.0
 _Z_MODAL = -0.10
 _Z_TOAST = -0.20
 _Z_HURT_FLASH = -0.25
+
+_STATUS_ICON_POOL_SIZE = 9
+_PHASE_ICON_IDS: dict[str, str] = {
+    "day": "phase_day",
+    "dusk": "phase_dusk",
+    "night": "phase_night",
+    "dawn": "phase_dawn",
+}
+# Cached identity-stable colors for icon_loader._set_color_if_changed (`is not`)
+_ICON_WHITE = color.white if hasattr(color, "white") else color.rgba(1.0, 1.0, 1.0, 1.0)
+_ICON_CLEAR = color.clear if hasattr(color, "clear") else color.rgba(0.0, 0.0, 0.0, 0.0)
+_ICON_DIM_COLOR = color.rgba(0.45, 0.45, 0.45, 0.85)
+_ICON_LOCKED_COLOR = color.rgba(0.35, 0.35, 0.35, 0.72)
+_ICON_SLOT_EMPTY_TINT = color.rgba(0.75, 0.78, 0.85, 0.72)
 
 _VALID_MINIMAP_BLOCK_IDS: frozenset[int] = frozenset(int(b) for b in BLOCKS)
 _CANON_INT_RE = re.compile(r"\A-?(?:0|[1-9][0-9]*)\Z")
@@ -286,6 +315,61 @@ def _resolve_set_display_name(sim: object, set_id: str) -> str:
 def _short_name(name: str, max_len: int = 5) -> str:
     clean = name.replace(" ", "")
     return clean[:max_len]
+
+
+def _est_text_em(text: str) -> float:
+    """Panda3D TextNode.calcWidth(NotoSansCJK) 기준의 순수 파이썬 문자열 폭(em) 근사치."""
+    total = 0.0
+    for ch in text:
+        code = ord(ch)
+        if code < 128:
+            if ch == " ":
+                total += 0.25
+            elif ch in ",.":
+                total += 0.28
+            elif ch in "()[]":
+                total += 0.34
+            elif ch == "/":
+                total += 0.39
+            else:
+                total += 0.56
+        elif ch == "×":
+            total += 1.00
+        else:
+            total += 0.93
+    return total
+
+
+def _format_recipe_header(
+    out_name: str,
+    out_qty: int,
+    st_tag: str,
+    ing_items: list[tuple[str, int, int]],
+    *,
+    max_em: float = 35.0,
+) -> str:
+    """레시피 헤더가 [상세] 버튼(x=0.5175)을 침범하지 않도록 필요 시에만 재료명을 점진 축약한다."""
+    prefix = f"{out_name}×{out_qty} {st_tag} ("
+    full_ings = ", ".join(f"{name} {have}/{need}" for name, have, need in ing_items)
+    candidate = f"{prefix}{full_ings})"
+    if _est_text_em(candidate) <= max_em:
+        return candidate
+    for max_len in (3, 2):
+        short_ings = ", ".join(f"{_short_name(name, max_len)} {have}/{need}" for name, have, need in ing_items)
+        candidate = f"{prefix}{short_ings})"
+        if _est_text_em(candidate) <= max_em:
+            return candidate
+    compact_ings = ", ".join(f"{_short_name(name, 2)} {have}/{need}" for name, have, need in ing_items)
+    avail = max(4.0, max_em - _est_text_em(prefix) - _est_text_em("...)"))
+    acc: list[str] = []
+    used = 0.0
+    for ch in compact_ings:
+        cw = _est_text_em(ch)
+        if used + cw > avail:
+            break
+        acc.append(ch)
+        used += cw
+    return f"{prefix}{''.join(acc).rstrip(' ,/')}...)"
 
 
 def _hex_to_rgba(hex_str: str) -> tuple[int, int, int, int]:
@@ -869,6 +953,10 @@ class HudController:
         self._skills_page = 0
         self._skills_selected_slot = 0
         self._skill_slot_ids: list[str] = [sid for sid, _ in _SKILL_SLOTS]
+        self._hotbar_icon_ids: list[str | None] = [None] * HOTBAR_SIZE
+        self._skill_icon_states: list[tuple[str, bool] | None] = [None] * len(_SKILL_SLOTS)
+        self._status_icon_states: list[tuple[str, str, bool] | None] = [None] * _STATUS_ICON_POOL_SIZE
+        self._last_phase_icon_id: str | None = None
         self._selected_info_id: str | None = None
         self._milestones_open = False
         self._victory_open = False
@@ -1183,20 +1271,42 @@ class HudController:
         self._lv_txt = Text(parent=self.play_root, text=tr("label.level", lv=1), position=(-0.835, 0.455), scale=0.90, color=BORDER_GOLD)
         self._atk_txt = Text(parent=self.play_root, text="", position=(-0.72, 0.455), scale=0.72, color=TEXT_MUTED)
 
-        def make_bar(y: float, bar_col) -> tuple[Entity, Text]:
+        def make_bar(y: float, bar_col, icon_name: str) -> tuple[Entity, Text]:
+            make_icon_quad(
+                self.play_root,
+                ui_icon_id(icon_name),
+                scale=(0.020, 0.020),
+                position=(-0.836, y, -0.002),
+                tint=_ICON_WHITE,
+                empty_color=_ICON_CLEAR,
+                entity_cls=Entity,
+                texture_cls=Texture,
+                color_ns=color,
+            )
             Entity(parent=self.play_root, model="quad", scale=(0.20, 0.020), position=(-0.59, y, 0.005), color=BAR_TRACK)
             fill = Entity(parent=self.play_root, model="quad", scale=(0.20, 0.020), position=(-0.69, y, 0.002), origin=(-0.5, 0), color=bar_col)
-            txt = Text(parent=self.play_root, text="", position=(-0.835, y + 0.010), scale=0.60, color=TEXT_PRIMARY)
+            txt = Text(parent=self.play_root, text="", position=(-0.820, y + 0.010), scale=0.52, color=TEXT_PRIMARY)
             return fill, txt
 
-        self._hp_fill, self._hp_txt = make_bar(0.405, HP_BAR)
-        self._st_fill, self._st_txt = make_bar(0.365, STAMINA_BAR)
-        self._hg_fill, self._hg_txt = make_bar(0.325, HUNGER_BAR)
-        self._xp_fill, self._xp_txt = make_bar(0.285, XP_BAR)
+        self._hp_fill, self._hp_txt = make_bar(0.405, HP_BAR, "hp")
+        self._st_fill, self._st_txt = make_bar(0.365, STAMINA_BAR, "stamina")
+        self._hg_fill, self._hg_txt = make_bar(0.325, HUNGER_BAR, "hunger")
+        self._xp_fill, self._xp_txt = make_bar(0.285, XP_BAR, "xp")
+        make_icon_quad(
+            self.play_root,
+            ui_icon_id("gold"),
+            scale=(0.020, 0.020),
+            position=(-0.836, 0.256, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
+        )
         self._gold_txt = Text(
             parent=self.play_root,
             text=tr("label.gold_amount", gold=0),
-            position=(-0.835, 0.262, 0.0),
+            position=(-0.820, 0.262, 0.0),
             scale=0.64,
             color=GOLD_COLOR,
         )
@@ -1206,17 +1316,89 @@ class HudController:
         self._tracker_txt = Text(parent=self.play_root, text="", position=(-0.835, 0.208), scale=0.68, color=BORDER_GOLD)
         self._aura_txt = Text(parent=self.play_root, text="", position=(-0.835, 0.168), scale=0.58, color=ACCENT_INFO)
 
-        # 분리된 공격/이속 버프 배지 + 활성 상태이상 바
-        self._buff_atk_txt = Text(parent=self.play_root, text="", position=(-0.835, 0.122), scale=0.62, color=ACCENT_WARNING, background=True)
+        # 분리된 공격/이속 버프 배지 + 활성 상태이상 바 + 9슬롯 상태이상 아이콘 풀
+        self._buff_atk_icon = make_icon_quad(
+            self.play_root,
+            ui_icon_id("atk"),
+            scale=(0.022, 0.022),
+            position=(-0.832, 0.115, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            enabled=False,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
+        )
+        self._buff_atk_txt = Text(parent=self.play_root, text="", position=(-0.812, 0.122), scale=0.62, color=ACCENT_WARNING, background=True)
         self._buff_atk_txt.enabled = False
-        self._buff_spd_txt = Text(parent=self.play_root, text="", position=(-0.835, 0.088), scale=0.62, color=STAMINA_BAR, background=True)
+        self._buff_spd_icon = make_icon_quad(
+            self.play_root,
+            ui_icon_id("move_speed"),
+            scale=(0.022, 0.022),
+            position=(-0.832, 0.081, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            enabled=False,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
+        )
+        self._buff_spd_txt = Text(parent=self.play_root, text="", position=(-0.812, 0.088), scale=0.62, color=STAMINA_BAR, background=True)
         self._buff_spd_txt.enabled = False
         self._status_effect_txt = Text(parent=self.play_root, text="", position=(-0.835, 0.052), scale=0.58, color=ACCENT_WARNING, background=True)
         self._status_effect_txt.enabled = False
+        self._status_icon_bgs: list[Entity] = []
+        self._status_icons: list[Entity] = []
+        self._status_badge_txts: list[Text] = []
+        self._status_icon_states = [None] * _STATUS_ICON_POOL_SIZE
+        for sidx in range(_STATUS_ICON_POOL_SIZE):
+            sx = -0.830 + sidx * 0.042
+            sbg = Entity(
+                parent=self.play_root,
+                model="quad",
+                scale=(0.034, 0.034),
+                position=(sx, -0.002, 0.002),
+                color=STATUS_NEG_BG,
+                enabled=False,
+            )
+            sico = make_icon_quad(
+                self.play_root,
+                None,
+                scale=(0.030, 0.030),
+                position=(sx, -0.002, -0.002),
+                empty_color=_ICON_CLEAR,
+                enabled=False,
+                entity_cls=Entity,
+                texture_cls=Texture,
+                color_ns=color,
+            )
+            sbadge = Text(
+                parent=self.play_root,
+                text="",
+                position=(sx, -0.025, -0.003),
+                origin=(0, 0),
+                scale=0.32,
+                color=TEXT_PRIMARY,
+                enabled=False,
+            )
+            self._status_icon_bgs.append(sbg)
+            self._status_icons.append(sico)
+            self._status_badge_txts.append(sbadge)
 
         # 상단 중앙 보스 HP 바
         self._boss_root = Entity(parent=self.play_root, enabled=False)
         _make_panel(self._boss_root, (0.64, 0.072), (0, 0.435), bg=BG_PANEL_DARK, border=ACCENT_DANGER)
+        self._boss_icon = make_icon_quad(
+            self._boss_root,
+            ui_icon_id("boss"),
+            scale=(0.030, 0.030),
+            position=(-0.295, 0.448, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
+        )
         self._boss_name_txt = Text(parent=self._boss_root, text="", position=(0, 0.452), origin=(0, 0), scale=0.78, color=BORDER_GOLD)
         Entity(parent=self._boss_root, model="quad", scale=(0.56, 0.022), position=(0, 0.418, 0.005), color=BAR_TRACK)
         self._boss_hp_fill = Entity(parent=self._boss_root, model="quad", scale=(0.56, 0.022), position=(-0.28, 0.418, 0.002), origin=(-0.5, 0), color=BOSS_BAR_P1)
@@ -1224,11 +1406,33 @@ class HudController:
         # 상단 중앙 야간 습격 지속 배너
         self._raid_root = Entity(parent=self.play_root, enabled=False)
         _make_panel(self._raid_root, (0.54, 0.042), (0, 0.365), bg=BG_BANNER_RAID, border=ACCENT_DANGER)
+        self._raid_icon = make_icon_quad(
+            self._raid_root,
+            ui_icon_id("raid"),
+            scale=(0.026, 0.026),
+            position=(-0.245, 0.365, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
+        )
         self._raid_txt = Text(parent=self._raid_root, text="", position=(0, 0.365), origin=(0, 0), scale=0.72, color=TEXT_PRIMARY)
 
         # 상단 중앙 안전지대 배지 (보스전 미활성 시 거점 안전지대 내부에서 표시)
         self._safe_zone_root = Entity(parent=self.play_root, enabled=False)
         _make_panel(self._safe_zone_root, (0.46, 0.042), (0, 0.435), bg=BG_SAFE_ZONE, border=BORDER_SAFE_ZONE)
+        self._safe_zone_icon = make_icon_quad(
+            self._safe_zone_root,
+            ui_icon_id("safe_zone"),
+            scale=(0.026, 0.026),
+            position=(-0.205, 0.435, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
+        )
         self._safe_zone_txt = Text(
             parent=self._safe_zone_root,
             text="",
@@ -1251,7 +1455,19 @@ class HudController:
 
         # 우상단 정보 카드 + 미니맵 + 나침반/수정지대 방향 힌트
         _make_panel(self.play_root, (0.32, 0.12), (0.69, 0.405))
-        self._day_txt = Text(parent=self.play_root, text="", position=(0.55, 0.44), scale=0.88, color=TEXT_PRIMARY)
+        self._phase_icon = make_icon_quad(
+            self.play_root,
+            ui_icon_id("phase_day"),
+            scale=(0.026, 0.026),
+            position=(0.548, 0.432, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
+        )
+        self._last_phase_icon_id = "phase_day" if getattr(self._phase_icon, "texture", None) is not None else None
+        self._day_txt = Text(parent=self.play_root, text="", position=(0.568, 0.44), scale=0.88, color=TEXT_PRIMARY)
         self._biome_txt = Text(parent=self.play_root, text="", position=(0.55, 0.40), scale=0.80, color=BORDER_GOLD)
         self._coord_txt = Text(parent=self.play_root, text="", position=(0.55, 0.365), scale=0.74, color=TEXT_MUTED)
 
@@ -1295,7 +1511,10 @@ class HudController:
 
         # 클릭 가능한 액티브 스킬 4슬롯 (R/V/C/X)
         self._skill_btns: list[tuple[str, str, Button]] = []
+        self._skill_icon_bgs: list[Entity] = []
+        self._skill_icons: list[Entity] = []
         self._skill_slot_ids = [sid for sid, _ in _SKILL_SLOTS]
+        self._skill_icon_states = []
         for i, (sid, key_lbl) in enumerate(_SKILL_SLOTS):
             x = -0.273 + i * 0.182
             sdef = SKILLS.get(sid) if sid else None
@@ -1304,20 +1523,48 @@ class HudController:
                 init_txt = f"[{key_lbl}] {_short_name(tr(sdef.name_key), 5)} · {cost_str}"
                 init_bg = SKILL_READY_BG
                 init_fg = TEXT_PRIMARY
+                init_icon_id = skill_icon_id(sid)
             else:
                 init_txt = tr("label.skill_slot_empty", hotkey=key_lbl)
                 init_bg = SKILL_CD_BG
                 init_fg = TEXT_DISABLED
+                init_icon_id = None
+            sk_bg = Entity(
+                parent=self.play_root,
+                model="quad",
+                scale=(0.038, 0.038),
+                position=(x - 0.068, -0.268, 0.005),
+                color=BG_PANEL_DARK,
+            )
+            sk_icon = make_icon_quad(
+                self.play_root,
+                init_icon_id,
+                scale=(0.034, 0.034),
+                position=(x - 0.068, -0.268, -0.002),
+                tint=_ICON_WHITE,
+                empty_color=_ICON_CLEAR,
+                entity_cls=Entity,
+                texture_cls=Texture,
+                color_ns=color,
+            )
+            if sdef is not None:
+                self._skill_icon_states.append(
+                    (sid, False) if getattr(sk_icon, "texture", None) is not None else None
+                )
+            else:
+                self._skill_icon_states.append(("", True))
             btn = Button(
                 parent=self.play_root,
                 text=init_txt,
-                scale=(0.174, 0.042),
-                position=(x, -0.268, 0.0),
+                scale=(0.136, 0.042),
+                position=(x + 0.019, -0.268, 0.0),
                 color=init_bg,
                 text_color=init_fg,
-                text_size=0.50,
+                text_size=0.46,
                 on_click=lambda idx=i, k=key_lbl: self._trigger_skill_slot_click(idx, k),
             )
+            self._skill_icon_bgs.append(sk_bg)
+            self._skill_icons.append(sk_icon)
             self._skill_btns.append((sid, key_lbl, btn))
 
         # 하단 건축 모드 배지 & 선택 핫바 전체 이름 & 조작 힌트
@@ -1340,24 +1587,89 @@ class HudController:
         # 핫바 9슬롯
         self._hotbar_bgs: list[Entity] = []
         self._hotbar_swatches: list[Entity] = []
+        self._hotbar_num_texts: list[Text] = []
         self._hotbar_texts: list[Text] = []
+        self._hotbar_icon_ids = [None] * HOTBAR_SIZE
         for i in range(HOTBAR_SIZE):
             x = -0.36 + i * 0.09
             border = Entity(parent=self.play_root, model="quad", scale=(0.084, 0.084), position=(x, -0.404, 0.01), color=BORDER_PANEL)
             Entity(parent=self.play_root, model="quad", scale=(0.076, 0.076), position=(x, -0.404, 0.005), color=BG_PANEL_DARK)
-            swatch = Entity(parent=self.play_root, model="quad", scale=(0.030, 0.030), position=(x, -0.391, 0.002), color=color.clear)
-            txt = Text(parent=self.play_root, text=str(i + 1), position=(x, -0.424, -0.001), origin=(0, 0), scale=0.52, color=TEXT_PRIMARY)
+            swatch = make_icon_quad(
+                self.play_root,
+                None,
+                scale=(0.056, 0.056),
+                position=(x, -0.402, 0.002),
+                empty_color=_ICON_CLEAR,
+                entity_cls=Entity,
+                texture_cls=Texture,
+                color_ns=color,
+            )
+            num_txt = Text(
+                parent=self.play_root,
+                text=str(i + 1),
+                position=(x - 0.030, -0.372, -0.002),
+                origin=(-0.5, 0.5),
+                scale=0.40,
+                color=TEXT_MUTED,
+            )
+            txt = Text(
+                parent=self.play_root,
+                text="",
+                position=(x + 0.032, -0.432, -0.002),
+                origin=(0.5, -0.5),
+                scale=0.52,
+                color=TEXT_PRIMARY,
+            )
             btn = Button(
                 parent=self.play_root,
                 scale=(0.080, 0.080),
                 position=(x, -0.404, 0.0),
-                color=color.clear,
+                color=_ICON_CLEAR,
                 on_click=lambda idx=i: self.on_select_hotbar(idx),
             )
             btn.highlight_color = HOTBAR_HOVER_RGBA
             self._hotbar_bgs.append(border)
             self._hotbar_swatches.append(swatch)
+            self._hotbar_num_texts.append(num_txt)
             self._hotbar_texts.append(txt)
+        self._preload_hud_icons()
+
+    def _preload_hud_icons(self) -> None:
+        """플레이 HUD 동적 아이콘(아이템·스킬·상태이상·시간대)을 초기화 시 1회 캐시해 프레임 중 텍스처 할당을 차단한다."""
+        all_ids: list[str] = []
+        for phase_icon_name in _PHASE_ICON_IDS.values():
+            iid = ui_icon_id(phase_icon_name)
+            if iid is not None:
+                all_ids.append(iid)
+        for sid in SKILLS:
+            iid = skill_icon_id(sid)
+            if iid is not None:
+                all_ids.append(iid)
+        for status_id in STATUS_EFFECTS:
+            iid = status_icon_id(status_id)
+            if iid is not None:
+                all_ids.append(iid)
+        for item_id in ITEMS:
+            iid = item_icon_id(item_id)
+            if iid is not None:
+                all_ids.append(iid)
+
+        consec_tex_fail = 0
+        missing_count = 0
+        loaded_any = False
+        for iid in all_ids:
+            if get_icon_texture(iid, texture_cls=Texture) is not None:
+                loaded_any = True
+                consec_tex_fail = 0
+                continue
+            if has_icon(iid):
+                consec_tex_fail += 1
+                if consec_tex_fail >= 3:
+                    return
+            else:
+                missing_count += 1
+                if not loaded_any and consec_tex_fail == 0 and missing_count >= 5:
+                    return
 
     def _trigger_skill_slot_click(self, slot_idx: int, key_lbl: str) -> None:
         if (
@@ -1432,13 +1744,36 @@ class HudController:
         if target_sim is None:
             for idx, mdef in enumerate(MILESTONES):
                 y = 0.25 - idx * 0.055
+                make_icon_quad(
+                    self.modal_root,
+                    milestone_icon_id(mdef.milestone_id),
+                    scale=(0.036, 0.036),
+                    position=(-0.515, y - 0.008, -0.002),
+                    tint=_ICON_WHITE,
+                    empty_color=_ICON_CLEAR,
+                    entity_cls=Entity,
+                    texture_cls=Texture,
+                    color_ns=color,
+                )
                 Text(
                     parent=self.modal_root,
                     text=tr("label.ms_row_todo", title=tr(mdef.title_key), hint=tr(mdef.hint_key), xp=mdef.xp_reward),
-                    position=(-0.50, y),
+                    position=(-0.485, y),
                     scale=0.64,
                     color=TEXT_PRIMARY,
                 )
+                if mdef.bonus_item and mdef.bonus_item in ITEMS and mdef.bonus_qty > 0:
+                    make_icon_quad(
+                        self.modal_root,
+                        item_icon_id(mdef.bonus_item),
+                        scale=(0.026, 0.026),
+                        position=(0.485, y - 0.008, -0.002),
+                        tint=_ICON_WHITE,
+                        empty_color=_ICON_CLEAR,
+                        entity_cls=Entity,
+                        texture_cls=Texture,
+                        color_ns=color,
+                    )
             return
 
         bosses = target_sim.boss_progress()
@@ -1494,6 +1829,17 @@ class HudController:
 
         for mi, ms in enumerate(target_sim.milestone_progress()):
             y = 0.075 - mi * 0.052
+            make_icon_quad(
+                self.modal_root,
+                milestone_icon_id(ms.milestone_id),
+                scale=(0.036, 0.036),
+                position=(-0.515, y - 0.008, -0.002),
+                tint=_ICON_WHITE if ms.completed else _ICON_LOCKED_COLOR,
+                empty_color=_ICON_CLEAR,
+                entity_cls=Entity,
+                texture_cls=Texture,
+                color_ns=color,
+            )
             if ms.completed:
                 row = tr("label.ms_row_done", title=ms.title, xp=ms.xp_reward)
                 col = ACCENT_SUCCESS
@@ -1502,7 +1848,18 @@ class HudController:
                 col = TEXT_PRIMARY
             if ms.bonus_item and ms.bonus_item in ITEMS and ms.bonus_qty > 0:
                 row += tr("label.ms_reward_item", item=tr(ITEMS[ms.bonus_item].name_key), qty=ms.bonus_qty)
-            Text(parent=self.modal_root, text=row, position=(-0.50, y), scale=0.62, color=col)
+                make_icon_quad(
+                    self.modal_root,
+                    item_icon_id(ms.bonus_item),
+                    scale=(0.026, 0.026),
+                    position=(0.485, y - 0.008, -0.002),
+                    tint=_ICON_WHITE,
+                    empty_color=_ICON_CLEAR,
+                    entity_cls=Entity,
+                    texture_cls=Texture,
+                    color_ns=color,
+                )
+            Text(parent=self.modal_root, text=row, position=(-0.485, y), scale=0.62, color=col)
 
     def show_victory_modal(self, sim: SimulationEngine | None = None) -> None:
         """3대 보스 모두 토벌 시 축하 및 자유 탐험 계속 오버레이를 표시한다."""
@@ -1800,6 +2157,17 @@ class HudController:
         Text(parent=modal_root, text=tr("label.paused"), position=(0, 0.325), origin=(0, 0), scale=1.42, color=BORDER_GOLD)
         Button(parent=modal_root, text=tr("btn.resume"), scale=(0.34, 0.052), position=(0, 0.240), color=ACCENT_CRAFT, text_color=TEXT_PRIMARY, **_click_kw(getattr(self, "on_resume", None)))
         Button(parent=modal_root, text=tr("btn.save_now"), scale=(0.34, 0.052), position=(0, 0.180), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, **_click_kw(getattr(self, "on_save_now", None)))
+        make_icon_quad(
+            modal_root,
+            ui_icon_id("save"),
+            scale=(0.028, 0.028),
+            position=(-0.198, 0.180, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
+        )
 
         def _toggle_mute() -> None:
             cur_muted = _safe_bool(getattr(self, "_is_muted", False))
@@ -1819,6 +2187,17 @@ class HudController:
             color=BTN_DEFAULT,
             text_color=TEXT_PRIMARY,
             on_click=_toggle_mute,
+        )
+        make_icon_quad(
+            modal_root,
+            ui_icon_id("mute" if is_muted else "unmute"),
+            scale=(0.028, 0.028),
+            position=(-0.198, 0.120, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
         )
 
         # 효과음 / 배경음 볼륨 조절 (25% 단위)
@@ -1866,6 +2245,17 @@ class HudController:
             color=BTN_DEFAULT,
             text_color=TEXT_PRIMARY,
             on_click=_toggle_quality,
+        )
+        make_icon_quad(
+            modal_root,
+            ui_icon_id("settings"),
+            scale=(0.028, 0.028),
+            position=(-0.198, -0.050, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
         )
 
         def _toggle_fs() -> None:
@@ -1941,6 +2331,67 @@ class HudController:
         Text(parent=modal_root, text=desc_txt, position=(0, 0.02), origin=(0, 0), scale=0.72, color=TEXT_PRIMARY)
         Button(parent=modal_root, text=tr("btn.respawn"), scale=(0.26, 0.068), position=(0, -0.09), color=ACCENT_CRAFT, text_color=TEXT_PRIMARY, **_click_kw(getattr(self, "on_respawn", None)))
 
+    def _make_slot_icon_overlay(
+        self,
+        parent: Entity,
+        st: object,
+        *,
+        scale: tuple[float, float],
+        position: tuple[float, float],
+        icon_size: float,
+        text_size: float,
+        on_click_cb: Callable[[], None] | None,
+    ) -> None:
+        """슬롯 버튼 위에 캐시된 픽셀아트 아이콘과 수량 배지를 얹고, 누락·실패 시 _slot_visual로 폴백한다."""
+        iid = _safe_getattr(st, "item_id", None) if st is not None else None
+        idef = ITEMS.get(iid) if isinstance(iid, str) else None
+        icon_id = item_icon_id(iid) if idef is not None else None
+        tex = get_icon_texture(icon_id, texture_cls=Texture) if (idef is not None and icon_id is not None) else None
+        if idef is not None and tex is not None:
+            node = Entity(
+                parent=parent,
+                model="quad",
+                texture=tex,
+                color=_ICON_WHITE,
+                scale=(icon_size, icon_size),
+                position=(position[0], position[1] + 0.003, -0.002),
+            )
+            if getattr(node, "texture", None) is not tex:
+                node.texture = tex
+            Button(
+                parent=parent,
+                text="",
+                scale=scale,
+                position=(position[0], position[1], 0.0),
+                color=hex_color(idef.color_hex, 0.22),
+                text_color=TEXT_PRIMARY,
+                text_size=text_size,
+                **_click_kw(on_click_cb),
+            )
+            qty = _safe_int_value(_safe_getattr(st, "quantity", 0), lo=0, hi=_MAX_HUD_INT) or 0
+            if qty > 1:
+                Text(
+                    parent=parent,
+                    text=str(qty),
+                    position=(position[0] + scale[0] * 0.42, position[1] - scale[1] * 0.38, -0.004),
+                    origin=(0.5, -0.5),
+                    scale=0.44,
+                    color=TEXT_PRIMARY,
+                )
+            return
+
+        txt, bg = _slot_visual(st)
+        Button(
+            parent=parent,
+            text=txt,
+            scale=scale,
+            position=(position[0], position[1], 0.0),
+            color=bg,
+            text_color=TEXT_PRIMARY,
+            text_size=text_size,
+            **_click_kw(on_click_cb),
+        )
+
     def _render_item_tooltip(self, item_id: str | None) -> None:
         _make_panel(self.modal_root, (0.62, 0.118), (0.35, -0.275), bg=BG_TOOLTIP, border=BORDER_PANEL, nested=True)
         if not isinstance(item_id, str):
@@ -1951,10 +2402,29 @@ class HudController:
             Text(parent=self.modal_root, text=tr("label.tooltip_empty"), position=(0.06, -0.275), scale=0.62, color=TEXT_MUTED)
             return
 
+        Entity(
+            parent=self.modal_root,
+            model="quad",
+            scale=(0.088, 0.088),
+            position=(0.095, -0.275, 0.002),
+            color=SLOT_BG,
+        )
+        make_icon_quad(
+            self.modal_root,
+            item_icon_id(item_id),
+            scale=(0.080, 0.080),
+            position=(0.095, -0.275, -0.002),
+            fallback_color=hex_color(idef.color_hex),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
+        )
         name = tr(idef.name_key)
         desc = tr(idef.desc_key) if idef.desc_key else ""
-        Text(parent=self.modal_root, text=tr("label.tooltip_header", name=name), position=(0.06, -0.236), scale=0.72, color=BORDER_GOLD)
-        Text(parent=self.modal_root, text=desc, position=(0.06, -0.272), scale=0.58, color=TEXT_PRIMARY)
+        Text(parent=self.modal_root, text=tr("label.tooltip_header", name=name), position=(0.152, -0.236), scale=0.72, color=BORDER_GOLD)
+        Text(parent=self.modal_root, text=desc, position=(0.152, -0.272), scale=0.58, color=TEXT_PRIMARY)
 
         stats: list[str] = []
         if idef.atk > 0:
@@ -2014,8 +2484,8 @@ class HudController:
             biome_name = tr(BIOMES[bdef.biome].name_key) if bdef.biome in BIOMES else ""
             stats.append(tr("label.tt_boss_biome", boss=tr(bdef.name_key), biome=biome_name))
         if stats:
-            stat_scale = 0.50 if len(stats) > 5 else 0.56
-            Text(parent=self.modal_root, text=" · ".join(stats), position=(0.06, -0.308), scale=stat_scale, color=ACCENT_INFO)
+            stat_scale = 0.46 if len(stats) > 5 else 0.54
+            Text(parent=self.modal_root, text=" · ".join(stats), position=(0.152, -0.308), scale=stat_scale, color=ACCENT_INFO)
 
     def show_inventory(self, sim: SimulationEngine) -> None:
         self._last_sim = sim
@@ -2051,34 +2521,67 @@ class HudController:
             else:
                 self.show_skills(sim)
 
+        make_icon_quad(
+            self.modal_root,
+            ui_icon_id("sort"),
+            scale=(0.022, 0.022),
+            position=(-0.343, 0.395, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
+        )
         Button(
             parent=self.modal_root,
             text=tr("btn.sort_backpack"),
-            scale=(0.082, 0.038),
-            position=(-0.295, 0.395),
+            scale=(0.062, 0.038),
+            position=(-0.299, 0.395, 0.0),
             color=BTN_DEFAULT,
             text_color=TEXT_PRIMARY,
-            text_size=0.52,
+            text_size=0.50,
             **_click_kw(_do_sort),
+        )
+        make_icon_quad(
+            self.modal_root,
+            ui_icon_id("merge"),
+            scale=(0.022, 0.022),
+            position=(-0.249, 0.395, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
         )
         Button(
             parent=self.modal_root,
             text=tr("btn.consolidate_backpack"),
-            scale=(0.082, 0.038),
-            position=(-0.205, 0.395),
+            scale=(0.062, 0.038),
+            position=(-0.205, 0.395, 0.0),
             color=BTN_DEFAULT,
             text_color=TEXT_PRIMARY,
-            text_size=0.52,
+            text_size=0.50,
             **_click_kw(_do_consolidate),
+        )
+        make_icon_quad(
+            self.modal_root,
+            ui_icon_id("skills"),
+            scale=(0.022, 0.022),
+            position=(-0.155, 0.395, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
         )
         Button(
             parent=self.modal_root,
             text=tr("btn.open_skills"),
-            scale=(0.112, 0.038),
-            position=(-0.095, 0.395),
+            scale=(0.092, 0.038),
+            position=(-0.096, 0.395, 0.0),
             color=ACCENT_CRAFT,
             text_color=TEXT_PRIMARY,
-            text_size=0.52,
+            text_size=0.50,
             **_click_kw(_do_open_skills),
         )
         Button(
@@ -2103,14 +2606,32 @@ class HudController:
             info = sim.upgrade_info(up_key)
             has_eq = st is not None and st.item_id in ITEMS
             name = tr(ITEMS[st.item_id].name_key) if has_eq else tr("label.eq_default")
+            Entity(
+                parent=self.modal_root,
+                model="quad",
+                scale=(0.032, 0.032),
+                position=(x - 0.085, 0.326, 0.002),
+                color=SLOT_BG,
+            )
+            make_icon_quad(
+                self.modal_root,
+                item_icon_id(st.item_id) if has_eq else slot_icon_id(ek),
+                scale=(0.030, 0.030),
+                position=(x - 0.085, 0.326, -0.002),
+                tint=_ICON_WHITE if has_eq else _ICON_SLOT_EMPTY_TINT,
+                empty_color=_ICON_CLEAR,
+                entity_cls=Entity,
+                texture_cls=Texture,
+                color_ns=color,
+            )
             Button(
                 parent=self.modal_root,
                 text=f"{elbl}+{info.level}: {_short_name(name, 4)}",
-                scale=(0.160, 0.032),
-                position=(x - 0.020, 0.326),
+                scale=(0.128, 0.032),
+                position=(x - 0.004, 0.326, 0.0),
                 color=hex_color(ITEMS[st.item_id].color_hex, 0.35) if has_eq else SLOT_BG,
                 text_color=TEXT_PRIMARY if has_eq else TEXT_MUTED,
-                text_size=0.48,
+                text_size=0.45,
                 disabled=not has_eq,
                 **_click_kw((lambda k=ek: self.on_unequip and self.on_unequip(k)) if has_eq else None),
             )
@@ -2129,14 +2650,25 @@ class HudController:
                     **_click_kw(_pick_eq),
                 )
 
+            make_icon_quad(
+                self.modal_root,
+                ui_icon_id("enhance"),
+                scale=(0.018, 0.018),
+                position=(x - 0.091, 0.292, -0.002),
+                tint=_ICON_WHITE if info.can_upgrade else _ICON_LOCKED_COLOR,
+                empty_color=_ICON_CLEAR,
+                entity_cls=Entity,
+                texture_cls=Texture,
+                color_ns=color,
+            )
             up_btn = Button(
                 parent=self.modal_root,
                 text=tr("btn.enhance"),
-                scale=(0.068, 0.028),
-                position=(x - 0.066, 0.292),
+                scale=(0.048, 0.028),
+                position=(x - 0.056, 0.292, 0.0),
                 color=ACCENT_CRAFT if info.can_upgrade else BTN_DISABLED,
                 text_color=TEXT_PRIMARY if info.can_upgrade else TEXT_DISABLED,
-                text_size=0.50,
+                text_size=0.46,
                 disabled=not info.can_upgrade,
                 **_click_kw((lambda k=up_key: self.on_upgrade_gear and self.on_upgrade_gear(k)) if info.can_upgrade else None),
             )
@@ -2170,14 +2702,32 @@ class HudController:
             st = sim.inventory.equipment.get(ek)
             has_eq = st is not None and st.item_id in ITEMS
             name = tr(ITEMS[st.item_id].name_key) if has_eq else tr("label.eq_default")
+            Entity(
+                parent=self.modal_root,
+                model="quad",
+                scale=(0.030, 0.030),
+                position=(ex - 0.063, 0.224, 0.002),
+                color=SLOT_BG,
+            )
+            make_icon_quad(
+                self.modal_root,
+                item_icon_id(st.item_id) if has_eq else slot_icon_id(ek),
+                scale=(0.028, 0.028),
+                position=(ex - 0.063, 0.224, -0.002),
+                tint=_ICON_WHITE if has_eq else _ICON_SLOT_EMPTY_TINT,
+                empty_color=_ICON_CLEAR,
+                entity_cls=Entity,
+                texture_cls=Texture,
+                color_ns=color,
+            )
             Button(
                 parent=self.modal_root,
                 text=f"{elbl}: {_short_name(name, 4)}",
-                scale=(0.116, 0.032),
-                position=(ex - 0.019, 0.224),
+                scale=(0.084, 0.032),
+                position=(ex - 0.004, 0.224, 0.0),
                 color=hex_color(ITEMS[st.item_id].color_hex, 0.35) if has_eq else SLOT_BG,
                 text_color=TEXT_PRIMARY if has_eq else TEXT_MUTED,
-                text_size=0.45,
+                text_size=0.38,
                 disabled=not has_eq,
                 **_click_kw((lambda k=ek: self.on_unequip and self.on_unequip(k)) if has_eq else None),
             )
@@ -2239,23 +2789,42 @@ class HudController:
         )
         raw_sets = bonuses.get("active_sets", ())
         active_set_parts: list[str] = []
+        active_set_ids: list[str] = []
         if isinstance(raw_sets, dict):
             for s_id, req_pc in raw_sets.items():
                 if isinstance(s_id, str) and s_id in SET_BONUSES:
                     pc_i = _safe_int_value(req_pc, lo=1, hi=99)
                     if pc_i is not None:
                         active_set_parts.append(f"{_resolve_set_display_name(sim, s_id)}({pc_i})")
+                        if s_id not in active_set_ids:
+                            active_set_ids.append(s_id)
         elif isinstance(raw_sets, (list, tuple)):
             for entry in raw_sets:
                 if isinstance(entry, (list, tuple)) and len(entry) >= 2:
                     s_id, req_pc = entry[0], entry[1]
                     if isinstance(s_id, str) and s_id in SET_BONUSES:
                         active_set_parts.append(f"{_resolve_set_display_name(sim, s_id)}({req_pc})")
+                        if s_id not in active_set_ids:
+                            active_set_ids.append(s_id)
+        shown_set_ids = active_set_ids[:4]
+        for si, s_id in enumerate(shown_set_ids):
+            make_icon_quad(
+                self.modal_root,
+                set_icon_id(s_id),
+                scale=(0.022, 0.022),
+                position=(-0.630 + si * 0.026, 0.158, -0.002),
+                tint=_ICON_WHITE,
+                empty_color=_ICON_CLEAR,
+                entity_cls=Entity,
+                texture_cls=Texture,
+                color_ns=color,
+            )
+        sets_txt_x = -0.64 + (len(shown_set_ids) * 0.026 + 0.006 if shown_set_ids else 0.0)
         sets_txt = tr("label.eq_sets_active", sets=", ".join(active_set_parts)) if active_set_parts else tr("label.eq_sets_none")
         Text(
             parent=self.modal_root,
             text=sets_txt,
-            position=(-0.64, 0.164),
+            position=(sets_txt_x, 0.164),
             scale=0.50,
             color=BORDER_GOLD if active_set_parts else TEXT_MUTED,
         )
@@ -2273,14 +2842,26 @@ class HudController:
 
         for fi, fcat in enumerate(_ITEM_FILTER_CATEGORIES):
             sel = cur_bp_filter == fcat
+            fx = -0.595 + fi * 0.088
+            make_icon_quad(
+                self.modal_root,
+                filter_icon_id(fcat),
+                scale=(0.020, 0.020),
+                position=(fx - 0.032, 0.126, -0.002),
+                tint=_ICON_WHITE,
+                empty_color=_ICON_CLEAR,
+                entity_cls=Entity,
+                texture_cls=Texture,
+                color_ns=color,
+            )
             Button(
                 parent=self.modal_root,
                 text=_filter_btn_label(fcat),
-                scale=(0.082, 0.032),
-                position=(-0.595 + fi * 0.088, 0.126),
+                scale=(0.060, 0.032),
+                position=(fx + 0.011, 0.126, 0.0),
                 color=BORDER_GOLD if sel else BTN_DEFAULT,
                 text_color=TEXT_ON_GOLD if sel else TEXT_PRIMARY,
-                text_size=0.48,
+                text_size=0.46,
                 **_click_kw(lambda c=fcat: _set_bp_filter(c)),
             )
 
@@ -2325,16 +2906,14 @@ class HudController:
             x = -0.60 + col * 0.068
             y = 0.072 - row * 0.078
             st = sim.inventory.backpack[real_idx]
-            txt, bg = _slot_visual(st)
-            Button(
-                parent=self.modal_root,
-                text=txt,
+            self._make_slot_icon_overlay(
+                self.modal_root,
+                st,
                 scale=(0.062, 0.070),
                 position=(x, y),
-                color=bg,
-                text_color=TEXT_PRIMARY,
+                icon_size=0.048,
                 text_size=0.54,
-                **_click_kw(lambda i=real_idx: self.on_inv_click("backpack", i)),
+                on_click_cb=lambda i=real_idx: self.on_inv_click("backpack", i),
             )
 
         # 핫바 9칸
@@ -2343,16 +2922,14 @@ class HudController:
             x = -0.60 + idx * 0.068
             y = -0.215
             st = sim.inventory.hotbar[idx]
-            txt, bg = _slot_visual(st)
-            Button(
-                parent=self.modal_root,
-                text=txt,
+            self._make_slot_icon_overlay(
+                self.modal_root,
+                st,
                 scale=(0.062, 0.072),
                 position=(x, y),
-                color=bg,
-                text_color=TEXT_PRIMARY,
+                icon_size=0.048,
                 text_size=0.56,
-                **_click_kw(lambda i=idx: self.on_inv_click("hotbar", i)),
+                on_click_cb=lambda i=idx: self.on_inv_click("hotbar", i),
             )
 
         # 우측 제작 스테이션 상태 (기존 4종 + 확장 3종 모루/베틀/룬제단)
@@ -2389,14 +2966,27 @@ class HudController:
             selected = self._craft_category == cid
             c_row = 0 if ci < 6 else 1
             c_col = ci if ci < 6 else (ci - 6)
+            tx = 0.092 + c_col * 0.104
+            ty = 0.316 - c_row * 0.038
+            make_icon_quad(
+                self.modal_root,
+                craft_cat_icon_id(cid),
+                scale=(0.022, 0.022),
+                position=(tx - 0.036, ty, -0.002),
+                tint=_ICON_WHITE,
+                empty_color=_ICON_CLEAR,
+                entity_cls=Entity,
+                texture_cls=Texture,
+                color_ns=color,
+            )
             Button(
                 parent=self.modal_root,
                 text=lbl,
-                scale=(0.098, 0.032),
-                position=(0.092 + c_col * 0.104, 0.316 - c_row * 0.038),
+                scale=(0.072, 0.032),
+                position=(tx + 0.013, ty, 0.0),
                 color=BORDER_GOLD if selected else BTN_DEFAULT,
                 text_color=TEXT_ON_GOLD if selected else TEXT_PRIMARY,
-                text_size=0.48,
+                text_size=0.44,
                 **_click_kw(lambda c=cid: _set_cat(c)),
             )
 
@@ -2433,7 +3023,18 @@ class HudController:
             self._craft_page = 0
             self.show_inventory(sim)
 
-        Button(parent=self.modal_root, text=tr("btn.craft_search"), scale=(0.070, 0.032), position=(0.295, 0.236), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.48, **_click_kw(_apply_search))
+        make_icon_quad(
+            self.modal_root,
+            ui_icon_id("search"),
+            scale=(0.020, 0.020),
+            position=(0.270, 0.236, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
+        )
+        Button(parent=self.modal_root, text=tr("btn.craft_search"), scale=(0.048, 0.032), position=(0.306, 0.236, 0.0), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.46, **_click_kw(_apply_search))
         Button(parent=self.modal_root, text=tr("btn.craft_search_clear"), scale=(0.076, 0.032), position=(0.372, 0.236), color=BTN_DEFAULT, text_color=TEXT_PRIMARY, text_size=0.48, **_click_kw(_clear_search))
         Button(
             parent=self.modal_root,
@@ -2483,29 +3084,76 @@ class HudController:
             y = 0.175 - i * 0.064
             avail = sim.craft_availability(rec)
             out_name = tr(ITEMS[rec.output_item].name_key)
-            ings = ", ".join(
-                f"{tr(ITEMS[iid].name_key)} {sim.inventory.count_item(iid)}/{q}"
-                for iid, q in rec.ingredients
+            Entity(
+                parent=self.modal_root,
+                model="quad",
+                scale=(0.042, 0.042),
+                position=(0.058, y, 0.002),
+                color=SLOT_BG,
             )
+            make_icon_quad(
+                self.modal_root,
+                item_icon_id(rec.output_item),
+                scale=(0.040, 0.040),
+                position=(0.058, y, -0.002),
+                fallback_color=hex_color(ITEMS[rec.output_item].color_hex),
+                tint=_ICON_WHITE,
+                empty_color=_ICON_CLEAR,
+                entity_cls=Entity,
+                texture_cls=Texture,
+                color_ns=color,
+            )
+            ing_items = [
+                (tr(ITEMS[iid].name_key), sim.inventory.count_item(iid), q)
+                for iid, q in rec.ingredients
+            ]
             st_tag = f"[{tr('struct.' + rec.station)}]" if rec.station else ""
+            header_txt = _format_recipe_header(out_name, rec.output_qty, st_tag, ing_items)
             Text(
                 parent=self.modal_root,
-                text=f"{out_name}×{rec.output_qty} {st_tag} ({ings})",
-                position=(0.05, y + 0.012),
-                scale=0.46,
+                text=header_txt,
+                position=(0.086, y + 0.015),
+                scale=0.45,
                 color=TEXT_PRIMARY if avail.ok else TEXT_MUTED,
             )
+            shown_ings = rec.ingredients[:4]
+            for gi, (ing_id, ing_qty) in enumerate(shown_ings):
+                ix = 0.096 + gi * 0.056
+                ing_def = ITEMS.get(ing_id)
+                make_icon_quad(
+                    self.modal_root,
+                    item_icon_id(ing_id),
+                    scale=(0.019, 0.019),
+                    position=(ix, y - 0.012, -0.002),
+                    fallback_color=hex_color(ing_def.color_hex) if ing_def is not None else None,
+                    tint=_ICON_WHITE,
+                    empty_color=_ICON_CLEAR,
+                    entity_cls=Entity,
+                    texture_cls=Texture,
+                    color_ns=color,
+                )
+                has_enough = sim.inventory.count_item(ing_id) >= ing_qty
+                Text(
+                    parent=self.modal_root,
+                    text=f"×{ing_qty}",
+                    position=(ix + 0.012, y - 0.012),
+                    origin=(-0.5, 0),
+                    scale=0.36,
+                    color=TEXT_PRIMARY if has_enough else ACCENT_DANGER,
+                )
             if not avail.ok:
                 reasons: list[str] = []
                 if avail.missing_station is not None:
                     reasons.append(tr("label.craft_need_station", station=tr("struct." + avail.missing_station)))
                 if avail.missing_items:
                     reasons.append(tr("label.craft_need_mats"))
+                reason_x = 0.096 + len(shown_ings) * 0.056
                 Text(
                     parent=self.modal_root,
                     text=" · ".join(reasons),
-                    position=(0.05, y - 0.012),
-                    scale=0.48,
+                    position=(reason_x, y - 0.012),
+                    origin=(-0.5, 0),
+                    scale=0.42,
                     color=ACCENT_WARNING if avail.missing_station else ACCENT_DANGER,
                 )
 
@@ -2583,8 +3231,15 @@ class HudController:
             x = -0.58 + col * 0.072
             y = 0.17 - row * 0.095
             st = chest[idx]
-            txt, bg = _slot_visual(st)
-            Button(parent=self.modal_root, text=txt, scale=(0.066, 0.082), position=(x, y), color=bg, text_color=TEXT_PRIMARY, text_size=0.58, **_click_kw(lambda i=idx: self.on_chest_click(i)))
+            self._make_slot_icon_overlay(
+                self.modal_root,
+                st,
+                scale=(0.066, 0.082),
+                position=(x, y),
+                icon_size=0.052,
+                text_size=0.58,
+                on_click_cb=lambda i=idx: self.on_chest_click(i),
+            )
 
         if chest_pages > 1:
             def _turn_chest(delta: int) -> None:
@@ -2659,16 +3314,30 @@ class HudController:
             x = 0.02 + col * 0.068
             y = 0.175 - row * 0.088
             st = sim.inventory.backpack[idx]
-            txt, bg = _slot_visual(st)
-            Button(parent=self.modal_root, text=txt, scale=(0.062, 0.078), position=(x, y), color=bg, text_color=TEXT_PRIMARY, text_size=0.58, **_click_kw(lambda i=idx: self.on_inv_click("backpack", i)))
+            self._make_slot_icon_overlay(
+                self.modal_root,
+                st,
+                scale=(0.062, 0.078),
+                position=(x, y),
+                icon_size=0.048,
+                text_size=0.58,
+                on_click_cb=lambda i=idx: self.on_inv_click("backpack", i),
+            )
 
         Text(parent=self.modal_root, text=tr("label.hotbar_storage_hint"), position=(-0.01, -0.095), scale=0.76, color=TEXT_MUTED)
         for idx in range(HOTBAR_SIZE):
             x = 0.02 + idx * 0.068
             y = -0.175
             st = sim.inventory.hotbar[idx]
-            txt, bg = _slot_visual(st)
-            Button(parent=self.modal_root, text=txt, scale=(0.062, 0.078), position=(x, y), color=bg, text_color=TEXT_PRIMARY, text_size=0.58, **_click_kw(lambda i=idx: self.on_inv_click("hotbar", i)))
+            self._make_slot_icon_overlay(
+                self.modal_root,
+                st,
+                scale=(0.062, 0.078),
+                position=(x, y),
+                icon_size=0.048,
+                text_size=0.58,
+                on_click_cb=lambda i=idx: self.on_inv_click("hotbar", i),
+            )
 
     def show_waypoint(self, sim: SimulationEngine) -> None:
         self._last_sim = sim
@@ -2795,6 +3464,17 @@ class HudController:
             scale=1.08,
             color=BORDER_GOLD,
         )
+        make_icon_quad(
+            modal_root,
+            ui_icon_id("gold"),
+            scale=(0.026, 0.026),
+            position=(0.242, 0.362, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
+        )
         Text(
             parent=modal_root,
             text=tr("label.gold_amount", gold=safe_gold),
@@ -2827,22 +3507,44 @@ class HudController:
         Button(
             parent=modal_root,
             text=tr("btn.shop_tab_buy"),
-            scale=(0.20, 0.048),
-            position=(-0.54, 0.305),
+            scale=(0.168, 0.048),
+            position=(-0.524, 0.305, 0.0),
             color=BORDER_GOLD if cur_tab == "buy" else BTN_DEFAULT,
             text_color=TEXT_ON_GOLD if cur_tab == "buy" else TEXT_PRIMARY,
             text_size=0.72,
             on_click=lambda: _switch_tab("buy"),
         )
+        make_icon_quad(
+            modal_root,
+            ui_icon_id("shop_buy"),
+            scale=(0.026, 0.026),
+            position=(-0.626, 0.305, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
+        )
         Button(
             parent=modal_root,
             text=tr("btn.shop_tab_sell"),
-            scale=(0.20, 0.048),
-            position=(-0.32, 0.305),
+            scale=(0.168, 0.048),
+            position=(-0.304, 0.305, 0.0),
             color=BORDER_GOLD if cur_tab == "sell" else BTN_DEFAULT,
             text_color=TEXT_ON_GOLD if cur_tab == "sell" else TEXT_PRIMARY,
             text_size=0.72,
             **_click_kw(lambda: _switch_tab("sell")),
+        )
+        make_icon_quad(
+            modal_root,
+            ui_icon_id("shop_sell"),
+            scale=(0.026, 0.026),
+            position=(-0.406, 0.305, -0.002),
+            tint=_ICON_WHITE,
+            empty_color=_ICON_CLEAR,
+            entity_cls=Entity,
+            texture_cls=Texture,
+            color_ns=color,
         )
 
         # 카테고리 필터 탭 (전체 / 장비 / 재료 / 소비)
@@ -2860,14 +3562,26 @@ class HudController:
 
         for ci, sc in enumerate(_ITEM_FILTER_CATEGORIES):
             sel = cur_shop_cat == sc
+            sx = 0.145 + ci * 0.115
+            make_icon_quad(
+                modal_root,
+                filter_icon_id(sc),
+                scale=(0.024, 0.024),
+                position=(sx - 0.041, 0.305, -0.002),
+                tint=_ICON_WHITE,
+                empty_color=_ICON_CLEAR,
+                entity_cls=Entity,
+                texture_cls=Texture,
+                color_ns=color,
+            )
             Button(
                 parent=modal_root,
                 text=_filter_btn_label(sc),
-                scale=(0.105, 0.042),
-                position=(0.145 + ci * 0.115, 0.305),
+                scale=(0.078, 0.042),
+                position=(sx + 0.013, 0.305, 0.0),
                 color=BORDER_GOLD if sel else BTN_DEFAULT,
                 text_color=TEXT_ON_GOLD if sel else TEXT_PRIMARY,
-                text_size=0.58,
+                text_size=0.54,
                 **_click_kw(lambda c=sc: _switch_shop_cat(c)),
             )
 
@@ -2928,12 +3642,17 @@ class HudController:
                             owned = max(0, _safe_int_value(count_fn(iid)) or 0)
                         except Exception:  # noqa: BLE001
                             owned = 0
-                    Entity(
-                        parent=modal_root,
-                        model="quad",
-                        scale=(0.028, 0.028),
-                        position=(-0.635, y, 0.002),
-                        color=hex_color(idef.color_hex),
+                    make_icon_quad(
+                        modal_root,
+                        item_icon_id(iid),
+                        scale=(0.044, 0.044),
+                        position=(-0.635, y, -0.002),
+                        fallback_color=hex_color(idef.color_hex),
+                        tint=_ICON_WHITE,
+                        empty_color=_ICON_CLEAR,
+                        entity_cls=Entity,
+                        texture_cls=Texture,
+                        color_ns=color,
                     )
                     Text(
                         parent=modal_root,
@@ -2998,12 +3717,17 @@ class HudController:
                 for offset, (iid, owned, unit_price) in enumerate(sellables[start : start + _SHOP_PER_PAGE]):
                     idef = ITEMS[iid]
                     y = 0.225 - offset * 0.070
-                    Entity(
-                        parent=modal_root,
-                        model="quad",
-                        scale=(0.028, 0.028),
-                        position=(-0.635, y, 0.002),
-                        color=hex_color(idef.color_hex),
+                    make_icon_quad(
+                        modal_root,
+                        item_icon_id(iid),
+                        scale=(0.044, 0.044),
+                        position=(-0.635, y, -0.002),
+                        fallback_color=hex_color(idef.color_hex),
+                        tint=_ICON_WHITE,
+                        empty_color=_ICON_CLEAR,
+                        entity_cls=Entity,
+                        texture_cls=Texture,
+                        color_ns=color,
                     )
                     Text(
                         parent=modal_root,
@@ -3434,14 +4158,38 @@ class HudController:
                 if sdef is not None
                 else tr("label.skill_slot_empty", hotkey=key_lbl)
             )
+            if sdef is not None:
+                Entity(
+                    parent=modal_root,
+                    model="quad",
+                    scale=(0.034, 0.034),
+                    position=(sx - 0.100, 0.268, 0.002),
+                    color=BG_PANEL_DARK,
+                )
+                make_icon_quad(
+                    modal_root,
+                    skill_icon_id(cur_sid),
+                    scale=(0.032, 0.032),
+                    position=(sx - 0.100, 0.268, -0.002),
+                    tint=_ICON_WHITE,
+                    empty_color=_ICON_CLEAR,
+                    entity_cls=Entity,
+                    texture_cls=Texture,
+                    color_ns=color,
+                )
+                btn_scale = (0.200, 0.044)
+                btn_pos = (sx + 0.018, 0.268, 0.0)
+            else:
+                btn_scale = (0.24, 0.044)
+                btn_pos = (sx, 0.268, 0.0)
             Button(
                 parent=modal_root,
                 text=slot_txt,
-                scale=(0.24, 0.044),
-                position=(sx, 0.268),
+                scale=btn_scale,
+                position=btn_pos,
                 color=BORDER_GOLD if is_sel else (SKILL_READY_BG if sdef is not None else SLOT_BG),
                 text_color=TEXT_ON_GOLD if is_sel else (TEXT_PRIMARY if sdef is not None else TEXT_MUTED),
-                text_size=0.52,
+                text_size=0.50,
                 **_click_kw(lambda i=idx: _select_slot(i)),
             )
             has_skill = sdef is not None
@@ -3496,11 +4244,29 @@ class HudController:
                     unlock_req = f" · {tr('label.skill_unlock_lv', lv=ulv)}"
                 else:
                     unlock_req = f" · {tr('label.skill_unlock_tome')}"
+            Entity(
+                parent=modal_root,
+                model="quad",
+                scale=(0.044, 0.044),
+                position=(-0.520, y, 0.002),
+                color=BG_PANEL_DARK,
+            )
+            make_icon_quad(
+                modal_root,
+                skill_icon_id(sid),
+                scale=(0.042, 0.042),
+                position=(-0.520, y, -0.002),
+                tint=_ICON_WHITE if is_unlocked else _ICON_LOCKED_COLOR,
+                empty_color=_ICON_CLEAR,
+                entity_cls=Entity,
+                texture_cls=Texture,
+                color_ns=color,
+            )
             row_txt = f"{tag} {tr(sdef.name_key)} · {cost_str} · {sdef.cooldown:.0f}s{unlock_req}"
             Text(
                 parent=modal_root,
                 text=row_txt,
-                position=(-0.54, y + 0.008),
+                position=(-0.486, y + 0.008),
                 scale=0.58,
                 color=row_col,
             )
@@ -3712,26 +4478,41 @@ class HudController:
             _set_color_if_changed(self._aura_txt, ACCENT_INFO)
 
         # 분리된 공격 / 이속 버프 배지
+        buff_atk_icon = _safe_getattr(self, "_buff_atk_icon", None)
         if has_atk_buff:
             _set_enabled_if_changed(self._buff_atk_txt, True)
+            if buff_atk_icon is not None:
+                _set_enabled_if_changed(buff_atk_icon, True)
             _set_bg_text(self._buff_atk_txt, tr("label.buff_atk_badge", sec=math.ceil(min(atk_timer, float(_MAX_HUD_INT))), atk=atk_mult))
         else:
             _set_enabled_if_changed(self._buff_atk_txt, False)
+            if buff_atk_icon is not None:
+                _set_enabled_if_changed(buff_atk_icon, False)
             _set_bg_text(self._buff_atk_txt, "")
+        buff_spd_icon = _safe_getattr(self, "_buff_spd_icon", None)
         if spd_timer > 0.0:
             _set_enabled_if_changed(self._buff_spd_txt, True)
+            if buff_spd_icon is not None:
+                _set_enabled_if_changed(buff_spd_icon, True)
             _set_bg_text(self._buff_spd_txt, tr("label.buff_spd_badge", sec=math.ceil(min(spd_timer, float(_MAX_HUD_INT))), spd=spd_mult_valid))
         else:
             _set_enabled_if_changed(self._buff_spd_txt, False)
+            if buff_spd_icon is not None:
+                _set_enabled_if_changed(buff_spd_icon, False)
             _set_bg_text(self._buff_spd_txt, "")
 
         # 활성 상태이상 인디케이터 바 (출혈/화상/냉기/빙결/중독/기절/보호막/가속/방어파괴, 엄격 dirty-check)
         st_bar = _safe_getattr(self, "_status_effect_txt", None)
+        status_bgs = _safe_getattr(self, "_status_icon_bgs", None)
+        status_icons = _safe_getattr(self, "_status_icons", None)
+        status_badges = _safe_getattr(self, "_status_badge_txts", None)
+        status_states = _safe_getattr(self, "_status_icon_states", None)
         if st_bar is not None:
             raw_effects = _safe_getattr(p, "status_effects", None)
-            effect_tokens: list[str] = []
+            effect_tokens: list[str] | None = None
+            status_entries: list[tuple[str, str, bool]] | None = None
             has_neg = False
-            if isinstance(raw_effects, dict):
+            if isinstance(raw_effects, dict) and raw_effects:
                 for sid_k, eff in raw_effects.items():
                     if not isinstance(sid_k, str) or eff is None:
                         continue
@@ -3746,19 +4527,29 @@ class HudController:
                     rem = _safe_nonneg_finite(raw_rem, 0.0)
                     if rem <= 0.0:
                         continue
+                    if effect_tokens is None:
+                        effect_tokens = []
+                        status_entries = []
                     rem_sec = math.ceil(min(rem, float(_MAX_HUD_INT)))
                     lbl = _status_label(sid_k)
                     if sid_k == "shield":
                         pwr = _safe_clamped_int(round(min(float(_MAX_HUD_INT), _safe_nonneg_finite(raw_pwr, 0.0))), 0, lo=0)
                         effect_tokens.append(f"{lbl} {pwr}({rem_sec}s)")
+                        badge_txt = f"{pwr}·{rem_sec}s" if pwr > 0 else f"{rem_sec}s"
+                        is_neg = False
                     else:
-                        if sid_k != "haste":
+                        is_neg = sid_k != "haste"
+                        if is_neg:
                             has_neg = True
                         stacks = _safe_int_value(raw_stk, lo=1, hi=99) or 1
                         if stacks > 1:
                             effect_tokens.append(f"{lbl}×{stacks}({rem_sec}s)")
+                            badge_txt = f"{stacks}·{rem_sec}s"
                         else:
                             effect_tokens.append(f"{lbl}({rem_sec}s)")
+                            badge_txt = f"{rem_sec}s"
+                    if sid_k in STATUS_EFFECTS and status_entries is not None and len(status_entries) < _STATUS_ICON_POOL_SIZE:
+                        status_entries.append((sid_k, badge_txt, is_neg))
             if effect_tokens:
                 _set_enabled_if_changed(st_bar, True)
                 _set_bg_text(st_bar, " · ".join(effect_tokens))
@@ -3769,6 +4560,49 @@ class HudController:
             else:
                 _set_enabled_if_changed(st_bar, False)
                 _set_bg_text(st_bar, "")
+
+            if (
+                isinstance(status_bgs, list)
+                and isinstance(status_icons, list)
+                and isinstance(status_badges, list)
+                and isinstance(status_states, list)
+            ):
+                active_count = len(status_entries) if status_entries is not None else 0
+                pool_len = min(len(status_bgs), len(status_icons), len(status_badges), len(status_states))
+                for sidx in range(pool_len):
+                    if sidx < active_count and status_entries is not None:
+                        entry = status_entries[sidx]
+                        if status_states[sidx] != entry:
+                            sid_k, badge_txt, is_neg = entry
+                            prev_st = status_states[sidx]
+                            _set_enabled_if_changed(status_bgs[sidx], True)
+                            _set_color_if_changed(status_bgs[sidx], STATUS_NEG_BG if is_neg else STATUS_POS_BG)
+                            _set_enabled_if_changed(status_icons[sidx], True)
+                            if prev_st is None or prev_st[0] != sid_k:
+                                apply_icon_to_entity(
+                                    status_icons[sidx],
+                                    status_icon_id(sid_k),
+                                    tint=_ICON_WHITE,
+                                    empty_color=_ICON_CLEAR,
+                                    texture_cls=Texture,
+                                    color_ns=color,
+                                )
+                            _set_enabled_if_changed(status_badges[sidx], True)
+                            _set_text_if_changed(status_badges[sidx], badge_txt)
+                            status_states[sidx] = entry
+                    elif status_states[sidx] is not None:
+                        _set_enabled_if_changed(status_bgs[sidx], False)
+                        _set_enabled_if_changed(status_icons[sidx], False)
+                        _set_enabled_if_changed(status_badges[sidx], False)
+                        _set_text_if_changed(status_badges[sidx], "")
+                        apply_icon_to_entity(
+                            status_icons[sidx],
+                            None,
+                            empty_color=_ICON_CLEAR,
+                            texture_cls=Texture,
+                            color_ns=color,
+                        )
+                        status_states[sidx] = None
 
         # 채굴 진행 게이지
         mining_needed = _safe_finite_float(_safe_getattr(p, "mining_needed", 0.0), 0.0)
@@ -3942,6 +4776,18 @@ class HudController:
 
         raw_phase = _safe_getattr(_safe_getattr(clock, "phase", None), "value", "day")
         phase_val = raw_phase if raw_phase in ("day", "dusk", "night", "dawn") else "day"
+        phase_icon = _safe_getattr(self, "_phase_icon", None)
+        phase_icon_name = _PHASE_ICON_IDS.get(phase_val, "phase_day")
+        if phase_icon is not None and _safe_getattr(self, "_last_phase_icon_id", None) != phase_icon_name:
+            apply_icon_to_entity(
+                phase_icon,
+                ui_icon_id(phase_icon_name),
+                tint=_ICON_WHITE,
+                empty_color=_ICON_CLEAR,
+                texture_cls=Texture,
+                color_ns=color,
+            )
+            self._last_phase_icon_id = phase_icon_name
         phase_str = tr(f"phase.{phase_val}")
         raw_day = _safe_int_value(_safe_getattr(clock, "day_number", 1))
         day_num = raw_day if raw_day is not None and raw_day >= 1 else 1
@@ -3968,6 +4814,8 @@ class HudController:
         # 스킬 4슬롯 (R/V/C/X) 동적 로드아웃 · 쿨타임 · 스태미나 소모 상태 표시 (엄격 dirty-check)
         skill_cds = _safe_getattr(p, "skill_cooldowns", None)
         raw_eq_skills = _safe_getattr(p, "equipped_skills", None)
+        skill_icons = _safe_getattr(self, "_skill_icons", None)
+        skill_icon_states = _safe_getattr(self, "_skill_icon_states", None)
         if not isinstance(getattr(self, "_skill_slot_ids", None), list) or len(self._skill_slot_ids) < len(self._skill_btns):
             self._skill_slot_ids = [sid for sid, _, _ in self._skill_btns]
         for slot_idx, (default_sid, key_lbl, btn) in enumerate(self._skill_btns):
@@ -3982,30 +4830,86 @@ class HudController:
                 _set_color_if_changed(btn, SKILL_CD_BG)
                 _set_text_color_if_changed(btn, TEXT_DISABLED)
                 _set_text_if_changed(btn, tr("label.skill_slot_empty", hotkey=key_lbl))
+                if (
+                    isinstance(skill_icons, list)
+                    and slot_idx < len(skill_icons)
+                    and isinstance(skill_icon_states, list)
+                    and slot_idx < len(skill_icon_states)
+                    and skill_icon_states[slot_idx] != ("", True)
+                ):
+                    apply_icon_to_entity(
+                        skill_icons[slot_idx],
+                        None,
+                        empty_color=_ICON_CLEAR,
+                        texture_cls=Texture,
+                        color_ns=color,
+                    )
+                    skill_icon_states[slot_idx] = ("", True)
                 continue
             cd = _safe_nonneg_finite(skill_cds.get(cur_sid, 0.0), 0.0) if isinstance(skill_cds, dict) else 0.0
             low_stamina = cur_st < sdef.stamina_cost
             ready = cd <= 0.0 and not low_stamina
             _set_color_if_changed(btn, SKILL_READY_BG if ready else SKILL_CD_BG)
             _set_text_color_if_changed(btn, TEXT_PRIMARY if ready else TEXT_DISABLED)
+            if (
+                isinstance(skill_icons, list)
+                and slot_idx < len(skill_icons)
+                and isinstance(skill_icon_states, list)
+                and slot_idx < len(skill_icon_states)
+            ):
+                is_dim = not ready
+                desired_sk_state = (cur_sid, is_dim)
+                if skill_icon_states[slot_idx] != desired_sk_state:
+                    apply_icon_to_entity(
+                        skill_icons[slot_idx],
+                        skill_icon_id(cur_sid),
+                        tint=_ICON_DIM_COLOR if is_dim else _ICON_WHITE,
+                        empty_color=_ICON_CLEAR,
+                        texture_cls=Texture,
+                        color_ns=color,
+                    )
+                    skill_icon_states[slot_idx] = desired_sk_state
             if cd > 0.0:
                 _set_text_if_changed(btn, f"[{key_lbl}] {cd:.1f}s")
             else:
                 cost_str = tr("label.skill_cost", cost=int(sdef.stamina_cost))
                 _set_text_if_changed(btn, f"[{key_lbl}] {_short_name(tr(sdef.name_key), 5)} · {cost_str}")
 
-        # 핫바 갱신 및 활성 슬롯 전체 이름 표시
+        # 핫바 갱신 및 활성 슬롯 전체 이름 표시 (엄격 dirty-check)
+        hotbar_icon_ids = _safe_getattr(self, "_hotbar_icon_ids", None)
         for i in range(HOTBAR_SIZE):
             _set_color_if_changed(self._hotbar_bgs[i], BORDER_GOLD if i == p.active_hotbar else BORDER_PANEL)
             st = sim.inventory.hotbar[i]
             if st and st.item_id in ITEMS:
-                idef = ITEMS[st.item_id]
-                _set_color_if_changed(self._hotbar_swatches[i], color.hex(idef.color_hex))
+                iid = st.item_id
+                if not isinstance(hotbar_icon_ids, list) or i >= len(hotbar_icon_ids) or hotbar_icon_ids[i] != iid:
+                    swatch = self._hotbar_swatches[i]
+                    ok = apply_icon_to_entity(
+                        swatch,
+                        item_icon_id(iid),
+                        tint=_ICON_WHITE,
+                        empty_color=_ICON_CLEAR,
+                        texture_cls=Texture,
+                        color_ns=color,
+                    )
+                    if not ok:
+                        _set_color_if_changed(swatch, color.hex(ITEMS[iid].color_hex))
+                    if isinstance(hotbar_icon_ids, list) and i < len(hotbar_icon_ids):
+                        hotbar_icon_ids[i] = iid
                 st_qty = _safe_int_value(_safe_getattr(st, "quantity", 0), lo=0, hi=_MAX_HUD_INT) or 0
-                _set_text_if_changed(self._hotbar_texts[i], f"{_short_name(tr(idef.name_key), 4)} {st_qty}")
+                _set_text_if_changed(self._hotbar_texts[i], str(st_qty) if st_qty > 1 else "")
             else:
-                _set_color_if_changed(self._hotbar_swatches[i], color.clear)
-                _set_text_if_changed(self._hotbar_texts[i], str(i + 1))
+                if not isinstance(hotbar_icon_ids, list) or i >= len(hotbar_icon_ids) or hotbar_icon_ids[i] is not None:
+                    apply_icon_to_entity(
+                        self._hotbar_swatches[i],
+                        None,
+                        empty_color=_ICON_CLEAR,
+                        texture_cls=Texture,
+                        color_ns=color,
+                    )
+                    if isinstance(hotbar_icon_ids, list) and i < len(hotbar_icon_ids):
+                        hotbar_icon_ids[i] = None
+                _set_text_if_changed(self._hotbar_texts[i], "")
 
         active_st = sim.active_item_stack()
         if active_st is not None and active_st.item_id in ITEMS:

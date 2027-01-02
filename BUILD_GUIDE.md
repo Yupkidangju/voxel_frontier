@@ -35,6 +35,7 @@ python3 -m pip install -e ".[dev]"
   - `<runtime_root>/.cache/audio/*.wav` (`SYNTH_VERSION=3`, `29`개 WAV + `.synth_version` 마커, 손상 시 자동 재생성)
   - `<runtime_root>/.cache/voxel_atlas.png` (`ATLAS_VERSION=4`, `8×8` 타일 `32×32×2` = `512×512` RGBA PNG + `vf_atlas_version` 메타·CRC 검증; `128×128` 캐릭터 텍스처·접지 그림자·화면 비네트는 순수 PIL 인메모리 생성)
 - Opt-in `.glb` 모델 레지스트리 경로: `src/voxel_frontier/data/models/registry.json` (기본값 `{"schema_version": 1, "models": {}}`, 번들 `.glb` `0`건 — 미등록 시 기존 절차적 모델로 `0ms` 폴백)
+- 도트 픽셀아트 아이콘 아틀라스 경로: `src/voxel_frontier/data/icons/` (`atlas.png` + `registry.json`, `32×32 px` 타일 `32×16 = 512`슬롯 `1024×512 px` RGBA, 고유 `465`종 + 별칭 `8`종 = `473` ID, 여유 `47`슬롯) 및 앱 아이콘 `packaging/icon.ico` (`16/32/48/256 px` RGBA PNG-in-ICO)
 
 ## 4. 실행 명령
 ### 일반 데스크톱 실행
@@ -64,9 +65,31 @@ PYTHONPATH=src python3 tools/import_glb.py --remove --role monster --id goblin_w
 ```
 - `tools/import_glb.py`는 순수 Python stdlib + `Pillow`만으로 동작하며(`numpy` 미사용), Blender가 설치된 환경에서는 `--backend auto|blender`로 QEM 가속을 선택 사용할 수 있습니다.
 
+### 자체 도트 픽셀아트 아이콘 생성·검증 CLI (`tools/generate_icons.py`, 개발환경 전용)
+외부 Aseprite 의존성 없이 순수 Python + `Pillow`만으로(`numpy` 미사용) 결정적(deterministic) 도트 픽셀아트 아틀라스(`32×32 px` 원본, `1024×512 px` RGBA — `465` 고유 + `8` 별칭 = `473` 레지스트리 엔트리, 여유 `47`슬롯)와 다중 해상도 앱 아이콘(`packaging/icon.ico`, `16/32/48/256 px` RGBA PNG-in-ICO)을 생성·검증합니다.
+```bash
+# 1) 전체 아틀라스(atlas.png/registry.json), 앱 아이콘(packaging/icon.ico) 빌드 + 콘택트 시트 프리뷰 생성
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 tools/generate_icons.py --build --preview
+
+# 2) 무결성·누락·고아·중복·결정성 검증 (CI/리뷰 필수)
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 -W error::DeprecationWarning tools/generate_icons.py --check
+
+# 3) 프리뷰 콘택트 시트만 재생성 (docs/design/icon_previews/*.png)
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 tools/generate_icons.py --preview
+
+# 4) 단일 배치만 메모리 검증 및 프리뷰 생성 (<preview-dir>/<batch>.png만 출력, 공유 atlas.png/registry.json/icon.ico 무변경; 배치: equipment | resources | consumables | world_items | skills_status | ui_tier2)
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 tools/generate_icons.py --only equipment --check --preview
+
+# 5) 임시 디렉터리 합성 파이프라인 셀프 테스트 (리포지토리 파일 무변경)
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src python3 tools/generate_icons.py --self-test-pipeline
+```
+- 선택 경로 오버라이드 플래그: `--icons-dir <path>`(기본 `src/voxel_frontier/data/icons`), `--ico-path <path>`(기본 `packaging/icon.ico`), `--preview-dir <path>`(기본 `docs/design/icon_previews`).
+- `--only`는 `--build`와 함께 사용할 수 없으며, 공유 `atlas.png`/`registry.json`/`icon.ico`를 덮어쓰지 않습니다.
+- 런타임(`src/voxel_frontier/render/icon_loader.py`)은 `atlas.png` + `registry.json`만 읽어 최근접 필터링(`filtering=None`, Panda3D `FT_nearest`) 텍스처로 캐싱하며, 아이콘·번들 누락/손상 또는 심볼릭 링크·경로 탈출 감지 시 fail-closed 방식으로 `None`을 반환해 기존 색상 스와치로 폴백합니다.
+
 ### 단위/통합 및 E2E 테스트 실행
 ```bash
-# 전체 테스트 (총 55 모듈, 868 수집 항목: 기존 + M1~M5 + G1~G5 + S1~S4 + Turn 4~9/12 + Meta-Audit #1 회귀 + v0.8.0 Phase 1~4 + tests/e2e/)
+# 전체 테스트 (총 56 모듈, 879 수집 항목: 기존 + M1~M5 + G1~G5 + S1~S4 + Turn 4~9/12 + Meta-Audit #1 회귀 + v0.8.0 Phase 1~4 + 아이콘 파이프라인 + tests/e2e/)
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src pytest -v -p no:cacheprovider
 
 # 빠른 단위/통합 테스트 전용 (E2E 제외)
@@ -99,7 +122,7 @@ python3 -m pip install build
 python3 -m build --outdir dist
 ```
 - `pyproject.toml`은 PEP 639 `license = "Apache-2.0"` 및 `[build-system].requires = ["setuptools>=77.0"]`를 사용합니다.
-- 생성된 `dist/voxel_frontier-<version>-py3-none-any.whl`에 `voxel_frontier/data/i18n/ko.json`과 `voxel_frontier/data/models/registry.json`이 함께 포함됩니다(`pyproject.toml` `[tool.setuptools.package-data]`: `"data/i18n/*.json"`, `"data/models/*.json"`).
+- 생성된 `dist/voxel_frontier-<version>-py3-none-any.whl`에 `voxel_frontier/data/i18n/ko.json`, `voxel_frontier/data/models/registry.json`, `voxel_frontier/data/icons/atlas.png`, `voxel_frontier/data/icons/registry.json`이 함께 포함됩니다(`pyproject.toml` `[tool.setuptools.package-data]`: `"data/i18n/*.json"`, `"data/models/*.json"`, `"data/icons/*.json"`, `"data/icons/*.png"`).
 
 ### GitLab CI/CD 파이프라인 (`.gitlab-ci.yml`)
 1. `test_headless` (`test`): `requirements-dev.txt` 설치 → `python -m compileall -q src tests packaging tools` → `pytest -v --junitxml=report.xml` 및 JUnit 아티팩트 업로드.
@@ -115,7 +138,7 @@ git push gitlab main --tags
 
 ### Windows 데스크톱 앱 빌드 (PyInstaller) & GitHub Actions CI/CD → Release
 - 진입점 래퍼: `packaging/pyinstaller_entry.py` (`ursina`/`panda3d` import **이전** `sys.frozen` stdio 보정 + 심볼릭 링크 거부 회전 로그 초기화)
-- 빌드 스펙: `voxel_frontier.spec` (`--onedir`, `upx=False`, `console=False`, `tkinter`/`numpy` 제외, `ursina`/`panda3d`/`gltf`/`direct`/`data/i18n`/`data/models` 번들링)
+- 빌드 스펙: `voxel_frontier.spec` (`--onedir`, `upx=False`, `console=False`, `tkinter`/`numpy` 제외, `ursina`/`panda3d`/`gltf`/`direct`/`data/i18n`/`data/models`/`data/icons` 번들링 및 `packaging/icon.ico` 자동 연결)
 - GitHub Actions 워크플로: `.github/workflows/windows-release.yml` (모든 액션 **Node 24 호환 40자리 전체 커밋 SHA 핀닝**)
   1. `test` (`ubuntu-latest`): `compileall -q src tests packaging tools` + `pytest -v` (JUnit 리포트 업로드)
   2. `smoke` (`ubuntu-latest`): `VOXEL_FRONTIER_HOME` 격리 + `xvfb-run` `--no-save` 오프스크린 스모크 + `test -s ci_smoke.png` 검증 (`ci_smoke.png` 업로드)
@@ -139,7 +162,7 @@ git push origin v0.8.1
 ```
 - **참고 (오류 로그·대화상자 폴백)**: 로그는 `<runtime_root>/logs/voxel_frontier.log`(`RotatingFileHandler`, `2 MB × 3` 백업, 심볼릭 링크 거부)에 기록됩니다. 번들 실행(`sys.frozen`, `win32`) 중 대화형 모드에서 치명적 오류 발생 시 `tkinter` 대신 `ctypes.windll.user32.MessageBoxW`로 예외 클래스명과 로그 경로만 안내하고 종료 코드 `1`을 반환하며, `--smoke-frames`/`--self-check` 실행 시에는 대화상자를 억제합니다.
 - **참고 (압축 구조)**: `VoxelFrontier-<version>-windows-x64.zip`은 단일 루트 폴더 `VoxelFrontier/` 아래에 실행 파일과 `_internal/`을 담아 배포합니다.
-- **참고**: 선택적으로 `packaging/icon.ico` 파일을 추가하면 `voxel_frontier.spec`이 자동으로 앱 아이콘으로 포함합니다.
+- **참고**: `packaging/icon.ico`(`16/32/48/256 px` RGBA PNG-in-ICO)는 `tools/generate_icons.py --build`로 생성되어 저장소에 포함되어 있으며, `voxel_frontier.spec`이 자동으로 앱 아이콘으로 번들링합니다.
 
 ## 6. 환경별 주의 사항
 - **한글 폰트 및 경로**: `render/ui_theme.py`가 후보 폰트를 순차 검증하고 실패 시 로그 경고 후 기본 폰트로 폴백합니다(Windows 10/11 기본 `C:/Windows/Fonts/malgun.ttf`). 텍스처/오디오/스크린샷 경로는 모두 Panda3D `Filename.fromOsSpecific()`으로 변환해 한글 경로를 안전하게 처리합니다.

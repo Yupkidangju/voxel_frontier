@@ -1,0 +1,3329 @@
+{
+  "atlas": "atlas.png",
+  "atlas_height": 512,
+  "atlas_sha256": "ed5ab887767d577ae4e67a0e21bb50559e4489507d6396dc97196a0001448947",
+  "atlas_width": 1024,
+  "icons": {
+    "craft_cat:alchemy": {
+      "alias_of": "item:alchemy_bench",
+      "h": 32,
+      "sha256": "5e89eb09659e7b1fa3bb53479560aba6ad534253f9bc39fb0c24aa6e9c824a90",
+      "w": 32,
+      "x": 608,
+      "y": 320
+    },
+    "craft_cat:all": {
+      "h": 32,
+      "sha256": "9b992d8ac94a3959f22b5bd0669f2af0ea1cff1f3efaf1f8da651cc59076e223",
+      "w": 32,
+      "x": 864,
+      "y": 384
+    },
+    "craft_cat:basic": {
+      "h": 32,
+      "sha256": "c6a9b943e225b41194e4fe01ea1a1676a79910def8d738099c3fea0d47e14af6",
+      "w": 32,
+      "x": 896,
+      "y": 384
+    },
+    "craft_cat:build": {
+      "h": 32,
+      "sha256": "21c80de366b8ca0a22e84509db40cbb4e4a8b057c922b0fc931177aed633946f",
+      "w": 32,
+      "x": 960,
+      "y": 384
+    },
+    "craft_cat:cook": {
+      "alias_of": "item:cooking_pot",
+      "h": 32,
+      "sha256": "a2aa392a2474f5a83faadd9e16fd3fe17f22515fd355eab0c5b2782d06d4e558",
+      "w": 32,
+      "x": 768,
+      "y": 320
+    },
+    "craft_cat:gear": {
+      "alias_of": "item:workbench",
+      "h": 32,
+      "sha256": "bbbc4766e42db363d69d0395ae5e64082a6b646c5d0a21712ffb81a96117740e",
+      "w": 32,
+      "x": 832,
+      "y": 352
+    },
+    "craft_cat:loom": {
+      "alias_of": "item:loom_tannery",
+      "h": 32,
+      "sha256": "ae7083142e66899a452400629e3a4184afd0a932e4d31f9a0d93ea7620e9c631",
+      "w": 32,
+      "x": 224,
+      "y": 352
+    },
+    "craft_cat:rune": {
+      "alias_of": "item:rune_altar",
+      "h": 32,
+      "sha256": "25ad11da972dc24cb86af6c388b246e17c989827eb281a56b1636b2b7dee86b3",
+      "w": 32,
+      "x": 416,
+      "y": 352
+    },
+    "craft_cat:smelt": {
+      "alias_of": "item:furnace",
+      "h": 32,
+      "sha256": "1a040c00ee6b92019542bdbcda39573a5c5b3b6f90eaf6eb90f951905db83591",
+      "w": 32,
+      "x": 64,
+      "y": 352
+    },
+    "craft_cat:smithy": {
+      "alias_of": "item:smithy_anvil",
+      "h": 32,
+      "sha256": "86a540c77866353bcd43b4b836912a623965424c73f0a5c212f9f69c0145951b",
+      "w": 32,
+      "x": 480,
+      "y": 352
+    },
+    "craft_cat:station": {
+      "h": 32,
+      "sha256": "92738517d5527a2ce9a5a37ad149e707950158c911706a60ad9ab7534fb3581d",
+      "w": 32,
+      "x": 928,
+      "y": 384
+    },
+    "filter:all": {
+      "alias_of": "craft_cat:all",
+      "h": 32,
+      "sha256": "9b992d8ac94a3959f22b5bd0669f2af0ea1cff1f3efaf1f8da651cc59076e223",
+      "w": 32,
+      "x": 864,
+      "y": 384
+    },
+    "filter:consumable": {
+      "h": 32,
+      "sha256": "3981ee022eb84c6fad879bc6bb84cf0e395f4135f16378ad15a6ad89feb7ea57",
+      "w": 32,
+      "x": 32,
+      "y": 416
+    },
+    "filter:gear": {
+      "h": 32,
+      "sha256": "86c03849c48593384531d0543bb750dd164cb640adbe145e2add3a5aba5b71d0",
+      "w": 32,
+      "x": 992,
+      "y": 384
+    },
+    "filter:resource": {
+      "h": 32,
+      "sha256": "66f141391e5cbe5cdabd8180fc4dcbfced79ce8285f6c71b71afd46e9fd29a8f",
+      "w": 32,
+      "x": 0,
+      "y": 416
+    },
+    "item:aegis_elixir": {
+      "h": 32,
+      "sha256": "49f81d478a080fe0912d097ae32c5662942203ce32f9147619c620e44b821302",
+      "w": 32,
+      "x": 864,
+      "y": 256
+    },
+    "item:aether_armor": {
+      "h": 32,
+      "sha256": "77b4e66ad262a4c610bb61f9337d89ed697150768a9bf2796475e95ecccb637d",
+      "w": 32,
+      "x": 928,
+      "y": 32
+    },
+    "item:aether_axe": {
+      "h": 32,
+      "sha256": "f658062fb7b1674e51cb9289fb7e30f8f9e6d945828adcd393531fbaddb4a889",
+      "w": 32,
+      "x": 832,
+      "y": 0
+    },
+    "item:aether_boots": {
+      "h": 32,
+      "sha256": "2a0c72a333d6afa91de89403f2967487d2a5c4b4bbe6e1ec1973445c7aae888d",
+      "w": 32,
+      "x": 960,
+      "y": 32
+    },
+    "item:aether_bow": {
+      "h": 32,
+      "sha256": "03d71f5ae46425c522c9612c664234ee308c6ae83d85f8de3ee0865cb229d87d",
+      "w": 32,
+      "x": 32,
+      "y": 32
+    },
+    "item:aether_dagger": {
+      "h": 32,
+      "sha256": "6bfd38e3e6d6c5df8a009903d9a7821b6fab1d7dc5e30dc29f1b000f3e342b63",
+      "w": 32,
+      "x": 608,
+      "y": 0
+    },
+    "item:aether_focus_amulet": {
+      "h": 32,
+      "sha256": "3933fbd1621591b7fc061d3784e07cfd5e1e76aa661fab8925c32d4133a868ca",
+      "w": 32,
+      "x": 352,
+      "y": 96
+    },
+    "item:aether_grimoire": {
+      "h": 32,
+      "sha256": "badfd703813cf885e4e7795327ddea005bd82819cd36f4cf633110a791df80b2",
+      "w": 32,
+      "x": 896,
+      "y": 64
+    },
+    "item:aether_helm": {
+      "h": 32,
+      "sha256": "575c0a8d28c94c7f83048deed19ca4dce8b7a1441669044d6280de764dc44969",
+      "w": 32,
+      "x": 992,
+      "y": 32
+    },
+    "item:aether_ingot": {
+      "h": 32,
+      "sha256": "1d20a065040912b6f8454745106a8fe66d8a520759d66022f413001574c0f224",
+      "w": 32,
+      "x": 992,
+      "y": 96
+    },
+    "item:aether_ore": {
+      "h": 32,
+      "sha256": "51ce2274e43d4069768af2940d86bc4c8afbe65c8e7bc8cda613adc8e89ce898",
+      "w": 32,
+      "x": 0,
+      "y": 128
+    },
+    "item:aether_pickaxe": {
+      "h": 32,
+      "sha256": "a50d8240e8b34c681211be76946b6613383b6a749cc4bdc395eb3ae35bbd14bb",
+      "w": 32,
+      "x": 544,
+      "y": 32
+    },
+    "item:aether_shield": {
+      "h": 32,
+      "sha256": "13ea21af51839cd8c720a2617bae9e1a7bf0f87922acdc59ec3e6c62f37979f1",
+      "w": 32,
+      "x": 928,
+      "y": 64
+    },
+    "item:aether_staff": {
+      "h": 32,
+      "sha256": "4820a04cf26cfab005e532f6551162751b19bd4dc58b1b06c2e7210399646509",
+      "w": 32,
+      "x": 288,
+      "y": 32
+    },
+    "item:aether_sword": {
+      "h": 32,
+      "sha256": "13220118df289a3e69d32faf57dac33d3c48fe734506a14ebc97043dddba1549",
+      "w": 32,
+      "x": 0,
+      "y": 0
+    },
+    "item:aether_tonic": {
+      "h": 32,
+      "sha256": "4b0f6d47509a37c88fbd7b24ed2e4715c428cd40771ebb7ffce159aa7fd844fb",
+      "w": 32,
+      "x": 896,
+      "y": 256
+    },
+    "item:alchemy_bench": {
+      "h": 32,
+      "sha256": "5e89eb09659e7b1fa3bb53479560aba6ad534253f9bc39fb0c24aa6e9c824a90",
+      "w": 32,
+      "x": 608,
+      "y": 320
+    },
+    "item:amber_amulet": {
+      "h": 32,
+      "sha256": "fc923c07bbcd781a6a4a7e1c5e3e971ac640e7922588905a0cf4ab3addb0b46d",
+      "w": 32,
+      "x": 384,
+      "y": 96
+    },
+    "item:amber_gem": {
+      "h": 32,
+      "sha256": "c8c22c948754f1081c1d310d0fc6ff29e6adb997bc4cc7396f28c8cb45e5f106",
+      "w": 32,
+      "x": 32,
+      "y": 128
+    },
+    "item:amber_grimoire": {
+      "h": 32,
+      "sha256": "1cd6750a022ca415e4040ce1dddc26b1f9144ea5c97034a40f836a0373cadd34",
+      "w": 32,
+      "x": 960,
+      "y": 64
+    },
+    "item:amber_ore": {
+      "h": 32,
+      "sha256": "99a1378539c69d6e8f475c23d85d7fd8630c9af810c7ba919bb8097b6fc95c9a",
+      "w": 32,
+      "x": 64,
+      "y": 128
+    },
+    "item:amber_staff": {
+      "h": 32,
+      "sha256": "d817f349cafca7bd1b218327b2c26fbcc2fb3ea2e78e8a17e29ee0799e569579",
+      "w": 32,
+      "x": 320,
+      "y": 32
+    },
+    "item:ancient_gold_ingot": {
+      "h": 32,
+      "sha256": "8a1dd2b5f082cb0d657dd0a5035e493c66dc7ca3ffe34d0f23e714febc3fa840",
+      "w": 32,
+      "x": 96,
+      "y": 128
+    },
+    "item:ancient_gold_ore": {
+      "h": 32,
+      "sha256": "edfc943cc5c020dd1b6037bf1c596644e4ec1afab78deb850f3667a62825bfd2",
+      "w": 32,
+      "x": 128,
+      "y": 128
+    },
+    "item:ancient_gold_ring": {
+      "h": 32,
+      "sha256": "3013db761091eaae8df546c56b7a0dda420deb33cabf64fb121dd20381d6aa42",
+      "w": 32,
+      "x": 416,
+      "y": 96
+    },
+    "item:ancient_pearl": {
+      "h": 32,
+      "sha256": "974e7ae9056ebb39c6ab91c1f0b19d9852f9e1b070b8c078f676bb4906118e2a",
+      "w": 32,
+      "x": 160,
+      "y": 128
+    },
+    "item:ancient_rune_core": {
+      "h": 32,
+      "sha256": "cf8c421c24aefb371659b6db800e0fe36eb41dde34d8cfa688d597eabacb048b",
+      "w": 32,
+      "x": 192,
+      "y": 128
+    },
+    "item:antidote_flask": {
+      "h": 32,
+      "sha256": "8609fa6d1b012a38feee3e4118923f6138c20f188ea7ba665260f98dbbce5632",
+      "w": 32,
+      "x": 928,
+      "y": 256
+    },
+    "item:arachne_gland": {
+      "h": 32,
+      "sha256": "e400e7859b05653b62ee6be8c1dfa9612d02ca8c841ef693407fba6420404e6f",
+      "w": 32,
+      "x": 224,
+      "y": 128
+    },
+    "item:arbiter_prism": {
+      "h": 32,
+      "sha256": "0c07ce37265c0e81866d3f1f74a7644d3f0de90e5a7c50500789b6d75713feb8",
+      "w": 32,
+      "x": 256,
+      "y": 128
+    },
+    "item:architect_aether_blade": {
+      "h": 32,
+      "sha256": "c2e47643a7bec9dbd113191b5e1a1d26eab5239f4c52c4bd85474766613b2d48",
+      "w": 32,
+      "x": 32,
+      "y": 0
+    },
+    "item:arrow_turret": {
+      "h": 32,
+      "sha256": "c9fd1454be3d864099d2ea26f53e0ca976efd43b1ff6d4467f56fa75926381cd",
+      "w": 32,
+      "x": 640,
+      "y": 320
+    },
+    "item:baked_potato": {
+      "h": 32,
+      "sha256": "1704110463ffc10b231de1b5bef3ef02ff9d52dea3695c6f6d47e3fb3b814a7b",
+      "w": 32,
+      "x": 128,
+      "y": 224
+    },
+    "item:bat_wing": {
+      "h": 32,
+      "sha256": "00f9bc77cbd6ba28c42fa8217ecd70a030bfb6915677d91c4cf387ba82ad2fe5",
+      "w": 32,
+      "x": 288,
+      "y": 128
+    },
+    "item:bear_trap": {
+      "h": 32,
+      "sha256": "ef76cb694e951821243f98ddad4cbd8bdfcc0b41ae5da5d0c4039b8ce32b5137",
+      "w": 32,
+      "x": 672,
+      "y": 320
+    },
+    "item:berry": {
+      "h": 32,
+      "sha256": "5d901369f488be63977c96abec8b32eae62aa3b350c303e3a7296bf780d67fbf",
+      "w": 32,
+      "x": 160,
+      "y": 224
+    },
+    "item:berry_jam": {
+      "h": 32,
+      "sha256": "d217dff790d984f4dbb0adde729383de13109f64ea4bb1e1b9f9e4a3b82b68f5",
+      "w": 32,
+      "x": 192,
+      "y": 224
+    },
+    "item:berserker_brew": {
+      "h": 32,
+      "sha256": "9356e7cb74abf5e756efec8e26913e1607527252c6a77e83c561d60c2b8abf84",
+      "w": 32,
+      "x": 960,
+      "y": 256
+    },
+    "item:bleed_blade_oil": {
+      "h": 32,
+      "sha256": "56340bce14d1c14589c326438c0c3a30fdf47f2fff82db32ca294d18ebcd0c5e",
+      "w": 32,
+      "x": 992,
+      "y": 256
+    },
+    "item:bleed_clot_salve": {
+      "h": 32,
+      "sha256": "4f4cb26166a850d6bfad10e5797ac6b2d26d7494b082472581a370405e4e86b2",
+      "w": 32,
+      "x": 0,
+      "y": 288
+    },
+    "item:blood_essence": {
+      "h": 32,
+      "sha256": "9c2c5cb72a7d8eaf2d74a20532f885cd067b2fe365e61334ca5a0940e7532642",
+      "w": 32,
+      "x": 320,
+      "y": 128
+    },
+    "item:blood_fury_elixir": {
+      "h": 32,
+      "sha256": "a54cdf9bb99a6e0529849d20c87d2d1634a04929fc494091c9ebea48fd047f09",
+      "w": 32,
+      "x": 32,
+      "y": 288
+    },
+    "item:bloodfang_pendant": {
+      "h": 32,
+      "sha256": "672bdb9ec61dfdb9d2b214c3d61eb07e3d28cacaf159dbbe0172b930df32570c",
+      "w": 32,
+      "x": 448,
+      "y": 96
+    },
+    "item:bloodthorn_tonic_soup": {
+      "h": 32,
+      "sha256": "35eef640b8550fb488824b6f3a903e37e3cc05d46a4af45d4ccd09ec252ff4d0",
+      "w": 32,
+      "x": 224,
+      "y": 224
+    },
+    "item:bloodwolf_fang": {
+      "h": 32,
+      "sha256": "85be9c73bc25bb3e97d42ccb3193b44882bec661e78f834f10e81503e063b284",
+      "w": 32,
+      "x": 352,
+      "y": 128
+    },
+    "item:boar_steak": {
+      "h": 32,
+      "sha256": "8eed57cc6b90ef17edf23641f05efb7e52910af7c0cd200170fa20701ce5fbd2",
+      "w": 32,
+      "x": 256,
+      "y": 224
+    },
+    "item:boar_tusk": {
+      "h": 32,
+      "sha256": "5553c5f54058d6d8ddbceabd41db3dc7118ae908ef4c06249700d15e4df78b47",
+      "w": 32,
+      "x": 384,
+      "y": 128
+    },
+    "item:bowstring": {
+      "h": 32,
+      "sha256": "a019cce31cc049e434e28988b3b543ed7ccf1aca24639edc49ec0624b0c02e1f",
+      "w": 32,
+      "x": 416,
+      "y": 128
+    },
+    "item:bread": {
+      "h": 32,
+      "sha256": "7cf3aa585048137b8a7c6136d6fba7d5ab25ec1e57da851c4f322a36be19046a",
+      "w": 32,
+      "x": 288,
+      "y": 224
+    },
+    "item:bridge_plank": {
+      "h": 32,
+      "sha256": "379c76ed6509d3ff03d2be8f9efa42b52c9b20a30898f9afeb4b2d4c7b4246c9",
+      "w": 32,
+      "x": 608,
+      "y": 192
+    },
+    "item:bronze_armor": {
+      "h": 32,
+      "sha256": "14faafed72b3bd0e6ee8fbd3f4da8a84e61f942c58b084089573cb55459e63be",
+      "w": 32,
+      "x": 0,
+      "y": 64
+    },
+    "item:bronze_axe": {
+      "h": 32,
+      "sha256": "404f51836644365eff7a53bec1f951c74221312b8c867864be72c361b1feac05",
+      "w": 32,
+      "x": 864,
+      "y": 0
+    },
+    "item:bronze_boots": {
+      "h": 32,
+      "sha256": "d59751da5e6c0b0df4bd602539cb8a72f90ecc65e56c09788399105803cbb64f",
+      "w": 32,
+      "x": 32,
+      "y": 64
+    },
+    "item:bronze_dagger": {
+      "h": 32,
+      "sha256": "ed6967775ab81bf2d42d1a2a9dbaf9cd65e7f0b85bcdd0ccfd1eec6a0e9585ce",
+      "w": 32,
+      "x": 640,
+      "y": 0
+    },
+    "item:bronze_greatsword": {
+      "h": 32,
+      "sha256": "fd32e20b416a730f94d877ee093b045bc2063d6dabf31aa23a85ebb6ee467b8f",
+      "w": 32,
+      "x": 352,
+      "y": 0
+    },
+    "item:bronze_helm": {
+      "h": 32,
+      "sha256": "4a6612dd9ae7a3f1e7a25227c7c48427dcb4c0c613c451cc5c96f933d70fdb89",
+      "w": 32,
+      "x": 64,
+      "y": 64
+    },
+    "item:bronze_ingot": {
+      "h": 32,
+      "sha256": "560f26703eff8a032891de575e9978ff14453a86918ed4bdb956372f3eff51da",
+      "w": 32,
+      "x": 448,
+      "y": 128
+    },
+    "item:bronze_pickaxe": {
+      "h": 32,
+      "sha256": "bfaa83c6633f06ef396cd59fadd336dc22a30a889d0f5fffba66d7f6ad0e9c87",
+      "w": 32,
+      "x": 576,
+      "y": 32
+    },
+    "item:bronze_shield": {
+      "h": 32,
+      "sha256": "cb02a473eb57262ee11dc0711dba2599e8a2bd534351b3c2db2ecb3b96431773",
+      "w": 32,
+      "x": 992,
+      "y": 64
+    },
+    "item:bronze_sword": {
+      "h": 32,
+      "sha256": "3581a8e7ffef82aa9632907bbf904ab5ae7faa3555f4a2082abe8b5a58f4bb49",
+      "w": 32,
+      "x": 64,
+      "y": 0
+    },
+    "item:campfire": {
+      "h": 32,
+      "sha256": "db942f89a47dc37de462b6c403dfb1c22fecd3defe14a536524f4a20f20cbdba",
+      "w": 32,
+      "x": 704,
+      "y": 320
+    },
+    "item:carrot": {
+      "h": 32,
+      "sha256": "d9bf1faf8cdc1d4b4e0df6159989b90cee9862e4c77561f3e5ada6cb21ce75f5",
+      "w": 32,
+      "x": 320,
+      "y": 224
+    },
+    "item:carrot_seed": {
+      "h": 32,
+      "sha256": "f951fcb5b747457048b5e16827b051a1430d7a883a560c8bb2a8342e08b32857",
+      "w": 32,
+      "x": 960,
+      "y": 192
+    },
+    "item:carrot_soup": {
+      "h": 32,
+      "sha256": "2beb73d0ad6922fc2c7b9ab09db44ec201f5ef5208fa97f90cc64b44170f4743",
+      "w": 32,
+      "x": 352,
+      "y": 224
+    },
+    "item:charcoal": {
+      "h": 32,
+      "sha256": "d95d6c14a071fc860f296f70326674cd8c243766c3d77f185bd40fb4a5c1d203",
+      "w": 32,
+      "x": 480,
+      "y": 128
+    },
+    "item:chest": {
+      "h": 32,
+      "sha256": "acd354f5a866cdd8db68c16c707def6667c8f2bb1889a557098173f3afb23841",
+      "w": 32,
+      "x": 736,
+      "y": 320
+    },
+    "item:coal": {
+      "h": 32,
+      "sha256": "cd87c20bdd3663958085d270952ad3cdf1cdbbac671e51b90624142a18548334",
+      "w": 32,
+      "x": 512,
+      "y": 128
+    },
+    "item:cobblestone": {
+      "h": 32,
+      "sha256": "f4b6ac9cd5d03de5b0eb3ae9855a923d57b61a00ad2299422e451e2a8d04b461",
+      "w": 32,
+      "x": 640,
+      "y": 192
+    },
+    "item:cooked_berry": {
+      "h": 32,
+      "sha256": "4f24bf25312ca6211dccefc8d77b8b904d55d8c563422145b5ac19ec14638f27",
+      "w": 32,
+      "x": 384,
+      "y": 224
+    },
+    "item:cooked_fish": {
+      "h": 32,
+      "sha256": "ae6516cf59a282af461f9cca9863f7fdfb5315c167a7ec37c634abdcca44cb61",
+      "w": 32,
+      "x": 416,
+      "y": 224
+    },
+    "item:cooked_meat": {
+      "h": 32,
+      "sha256": "3addc9d9df51cc30442b9c4c821813bfb81f798e5600f4bdd30718c988158b3d",
+      "w": 32,
+      "x": 448,
+      "y": 224
+    },
+    "item:cooking_pot": {
+      "h": 32,
+      "sha256": "a2aa392a2474f5a83faadd9e16fd3fe17f22515fd355eab0c5b2782d06d4e558",
+      "w": 32,
+      "x": 768,
+      "y": 320
+    },
+    "item:copper_armor": {
+      "h": 32,
+      "sha256": "b644b42a23eff66ea7361cd3c10915b7cf4359b1246847415e58e0369c0db5f4",
+      "w": 32,
+      "x": 96,
+      "y": 64
+    },
+    "item:copper_boots": {
+      "h": 32,
+      "sha256": "f83bec845642b9894c4f2fd8eaf397bfefe9cd6805e63bd8ccf8c6cc6ff20f10",
+      "w": 32,
+      "x": 128,
+      "y": 64
+    },
+    "item:copper_dagger": {
+      "h": 32,
+      "sha256": "85f1e667e7e27165cfeb2c69cf7b1c56f3a6b22cfe158e4dc9ce3a9af5a44956",
+      "w": 32,
+      "x": 672,
+      "y": 0
+    },
+    "item:copper_greatsword": {
+      "h": 32,
+      "sha256": "9927b68ac6982defe0dbeaf313af7cd7cecadf1c73acce6b01abb7aef7d0671a",
+      "w": 32,
+      "x": 384,
+      "y": 0
+    },
+    "item:copper_helm": {
+      "h": 32,
+      "sha256": "7daabb30dff94344c5924350363989c2a44d8b97657c21f97dc5d5447d0565b8",
+      "w": 32,
+      "x": 160,
+      "y": 64
+    },
+    "item:copper_ingot": {
+      "h": 32,
+      "sha256": "c04bf5d45f143c9f41c445dfee667f1fc2c8d254440a2c7b274c63906dd6a7d8",
+      "w": 32,
+      "x": 544,
+      "y": 128
+    },
+    "item:copper_ore": {
+      "h": 32,
+      "sha256": "2285386ec44eac7c0671a4c690072e1c38b7d4f3b50165dd961fcfe402c583ef",
+      "w": 32,
+      "x": 576,
+      "y": 128
+    },
+    "item:copper_pickaxe": {
+      "h": 32,
+      "sha256": "89b15a056c1154e742cecffdcd43e75b6beb8c2fd51d9a3328ed938e95ab6468",
+      "w": 32,
+      "x": 608,
+      "y": 32
+    },
+    "item:copper_ring": {
+      "h": 32,
+      "sha256": "75d8ae3f93efbb760994873df5dd41509644338f239cfe3dcea5ed0739d02b08",
+      "w": 32,
+      "x": 480,
+      "y": 96
+    },
+    "item:copper_sword": {
+      "h": 32,
+      "sha256": "fd35150621d927bc6957bac6462bcb1614bd7d16a1deb60f7f715e917711161c",
+      "w": 32,
+      "x": 96,
+      "y": 0
+    },
+    "item:crystal_armor": {
+      "h": 32,
+      "sha256": "ac982b45bd05c8e20b9d02bfb836689c1193be98f6a344ac695d29d295daec00",
+      "w": 32,
+      "x": 192,
+      "y": 64
+    },
+    "item:crystal_arrow": {
+      "h": 32,
+      "sha256": "0ec79a41fb4b3d604af62c2580b53608ded771287f44745ab2436052cccba694",
+      "w": 32,
+      "x": 864,
+      "y": 288
+    },
+    "item:crystal_banquet": {
+      "h": 32,
+      "sha256": "ebdea107a62101ca532ca2a9d0024ddf1122e0b17562412b83e39b46905e4463",
+      "w": 32,
+      "x": 480,
+      "y": 224
+    },
+    "item:crystal_block": {
+      "h": 32,
+      "sha256": "ee9d602d3b92810d786e2da81e282d1f4cc24ff3ee3f02d1cc3a003f9d8a6faa",
+      "w": 32,
+      "x": 672,
+      "y": 192
+    },
+    "item:crystal_boots": {
+      "h": 32,
+      "sha256": "59c9a32af9ceb2896607da5021e047c3a1cb41151073a1f1ffbf5fb773c7dfc2",
+      "w": 32,
+      "x": 224,
+      "y": 64
+    },
+    "item:crystal_bow": {
+      "h": 32,
+      "sha256": "de7190aae5ce5a02a697c510fcca73a58bb5b43e31deaee1dba22b4d1331a7f2",
+      "w": 32,
+      "x": 64,
+      "y": 32
+    },
+    "item:crystal_eel": {
+      "h": 32,
+      "sha256": "08f12f1b5e22ac42f28fe0f8c0e67690826c2e732bb1ddd2fbbb069e20175c47",
+      "w": 32,
+      "x": 512,
+      "y": 224
+    },
+    "item:crystal_eel_skewer": {
+      "h": 32,
+      "sha256": "5a7c750fe422dcaae3554474f767cd69c90ba392680fb279dd40b83031c98c6f",
+      "w": 32,
+      "x": 544,
+      "y": 224
+    },
+    "item:crystal_fishing_rod": {
+      "h": 32,
+      "sha256": "7e456a1cc121f6592090d615165468fa0bea8baeac60b1240fdc751d9438de00",
+      "w": 32,
+      "x": 864,
+      "y": 32
+    },
+    "item:crystal_greatsword": {
+      "h": 32,
+      "sha256": "1ceb783907e1322bc5f375485e6e52a04fa8a0eeab619e1dc4ce6b0309e9dc1a",
+      "w": 32,
+      "x": 416,
+      "y": 0
+    },
+    "item:crystal_grimoire": {
+      "h": 32,
+      "sha256": "f8d39dd0cad153dfee997d8b04021c71647c1fed5ed4f9731d7ea7ef06b8e4ea",
+      "w": 32,
+      "x": 0,
+      "y": 96
+    },
+    "item:crystal_helm": {
+      "h": 32,
+      "sha256": "7478f6ae431dc53cb8867911fe71609ae62d14cd5405054b7c2efb40f8419aae",
+      "w": 32,
+      "x": 256,
+      "y": 64
+    },
+    "item:crystal_herb": {
+      "h": 32,
+      "sha256": "5fdd77cae6ebd7a3cfb9b370f68101bddd280e128067b02708a4bf122af3ccbc",
+      "w": 32,
+      "x": 576,
+      "y": 224
+    },
+    "item:crystal_herb_seed": {
+      "h": 32,
+      "sha256": "5ca3c69d1f8ff7a075dd8a56b8a2b7d42d99f14dab44ba776fe74afaf5750cd9",
+      "w": 32,
+      "x": 992,
+      "y": 192
+    },
+    "item:crystal_herb_tea": {
+      "h": 32,
+      "sha256": "47c316f31a5d968fd2b95fe856a71d5349faf2e07f164404a957856f4a99ca1a",
+      "w": 32,
+      "x": 608,
+      "y": 224
+    },
+    "item:crystal_lantern": {
+      "h": 32,
+      "sha256": "ccc78272345cdfccb25d0d01a8ebb24e054287981e16505dd196ebb2c244678d",
+      "w": 32,
+      "x": 800,
+      "y": 320
+    },
+    "item:crystal_log": {
+      "h": 32,
+      "sha256": "946fe27913c6e7f78828cfa674ba9fd96a0edbaf678d7ec6fa13b20467ef95e5",
+      "w": 32,
+      "x": 704,
+      "y": 192
+    },
+    "item:crystal_pedestal": {
+      "h": 32,
+      "sha256": "5dcd117d22198ac09b8d018978144d47954173948cafb62859d1ea298ade6d7c",
+      "w": 32,
+      "x": 832,
+      "y": 320
+    },
+    "item:crystal_shard": {
+      "h": 32,
+      "sha256": "f24dcf0421421625c71edb6f40d88e80f337b253ed9fac91125e373f668c3355",
+      "w": 32,
+      "x": 608,
+      "y": 128
+    },
+    "item:crystal_sigil": {
+      "h": 32,
+      "sha256": "78fe20add3ffafb0a074dea0c62c2fec0c91b902c9e9043c7cdc3c8919d0a2bd",
+      "w": 32,
+      "x": 864,
+      "y": 352
+    },
+    "item:crystal_staff": {
+      "h": 32,
+      "sha256": "b07e7cfec011d9c195d3a8f3c98a0d899fc7f6795bf2cd6aba9b1d7f075835a2",
+      "w": 32,
+      "x": 352,
+      "y": 32
+    },
+    "item:crystal_sword": {
+      "h": 32,
+      "sha256": "341cb8ce32fb994144d32ccc5d402258d522295c8616c37a72ae08446aa7e68b",
+      "w": 32,
+      "x": 128,
+      "y": 0
+    },
+    "item:crystal_trophy": {
+      "h": 32,
+      "sha256": "b78d69769d85142285115c3c9b3003c1a47def2d151fe486dbbf299b60615629",
+      "w": 32,
+      "x": 960,
+      "y": 352
+    },
+    "item:crystal_turret": {
+      "h": 32,
+      "sha256": "eadb5c0e5d759f230875191ece04dc2892c4e3e60d96896bedaf9c57c14481b3",
+      "w": 32,
+      "x": 864,
+      "y": 320
+    },
+    "item:crystal_wall": {
+      "h": 32,
+      "sha256": "09ffc1a6edf1a90c9d786905a3e89b9e5366b0256558a6e1f9bb4a33c15daf9c",
+      "w": 32,
+      "x": 896,
+      "y": 320
+    },
+    "item:dirt": {
+      "h": 32,
+      "sha256": "37b5c844490518bd162813f2506b6b173e1740b4f45aae9a408fbdf4befc6a2d",
+      "w": 32,
+      "x": 736,
+      "y": 192
+    },
+    "item:elder_heartwood": {
+      "h": 32,
+      "sha256": "0b18eb91fb120b83ac70d8d33e7d110b8bdd7f3782bf9b2d268b6471577352c1",
+      "w": 32,
+      "x": 640,
+      "y": 128
+    },
+    "item:farmland_plot": {
+      "h": 32,
+      "sha256": "b9df826472b7043af47c1102cd8dcaa10e8b003837762a73f7392ff700a5cfd1",
+      "w": 32,
+      "x": 928,
+      "y": 320
+    },
+    "item:fiber": {
+      "h": 32,
+      "sha256": "2df6b910f277e45d1d98ebcc1bb23d7d02525e03e10e333e953dbce6858ed835",
+      "w": 32,
+      "x": 672,
+      "y": 128
+    },
+    "item:field_bandage": {
+      "h": 32,
+      "sha256": "1dc8d29378d5f064f16047023cc4a52b3ecd5a2275196fe119a25bc3d4e1499a",
+      "w": 32,
+      "x": 64,
+      "y": 288
+    },
+    "item:fire_arrow": {
+      "h": 32,
+      "sha256": "12daff3a4f9b04a16d2a56938d18fb214d40e957721d9e45dd1431689a307f8b",
+      "w": 32,
+      "x": 896,
+      "y": 288
+    },
+    "item:fire_bomb": {
+      "h": 32,
+      "sha256": "a646f1ad27f4017ad8e0e8c4035e925a6c1fc8c0d4e8e7272235f6b8425f33ca",
+      "w": 32,
+      "x": 928,
+      "y": 288
+    },
+    "item:fishermans_platter": {
+      "h": 32,
+      "sha256": "09a55ddc3c23335d85c008a918e1b7a3a309d1a8019eefa81d3f81cb8223a0e2",
+      "w": 32,
+      "x": 640,
+      "y": 224
+    },
+    "item:fishing_rod": {
+      "h": 32,
+      "sha256": "ff7ef647a95098c8423941f080bcd0e98a57b5589b9cd584a570fcfe05aaf3a2",
+      "w": 32,
+      "x": 896,
+      "y": 32
+    },
+    "item:flame_blade_oil": {
+      "h": 32,
+      "sha256": "f3822a2fe63343596bf26a4cac4af6b16936f05423dec2901de3e514587f88fb",
+      "w": 32,
+      "x": 96,
+      "y": 288
+    },
+    "item:flame_resist_tonic": {
+      "h": 32,
+      "sha256": "ba2d3589444899b3d41edbf607bf43a010aeca344213b433ee8f07c97151a15a",
+      "w": 32,
+      "x": 128,
+      "y": 288
+    },
+    "item:flame_trap": {
+      "h": 32,
+      "sha256": "91aeba287056cbcffe48a179226fccf06f20f7f7663720a2146803dc3b1c7028",
+      "w": 32,
+      "x": 960,
+      "y": 320
+    },
+    "item:flame_turret": {
+      "h": 32,
+      "sha256": "1091319369931842402f6af042fadcdbfdde4a4a8833f4b508f9af388533730b",
+      "w": 32,
+      "x": 992,
+      "y": 320
+    },
+    "item:flame_ward_amulet": {
+      "h": 32,
+      "sha256": "6192a720fd61acd553b646fdd73c5b9445c2fae6159e625b9133e51298fad283",
+      "w": 32,
+      "x": 512,
+      "y": 96
+    },
+    "item:forest_carp": {
+      "h": 32,
+      "sha256": "ea0da5ef21fbfc2f53d60142451e571fcbcf12b821e01ea4c95451b44231108c",
+      "w": 32,
+      "x": 672,
+      "y": 224
+    },
+    "item:forest_mushroom_stew": {
+      "h": 32,
+      "sha256": "64cf59bab60279fcaf5439c4beb63a5759e4d86f2b2610f61f94d60643a4ce3c",
+      "w": 32,
+      "x": 704,
+      "y": 224
+    },
+    "item:forest_pedestal": {
+      "h": 32,
+      "sha256": "efda596dd1e610ca70d928d0b138e3c4f61084aca17b45f0233fd5d84be75fbc",
+      "w": 32,
+      "x": 0,
+      "y": 352
+    },
+    "item:forest_totem": {
+      "h": 32,
+      "sha256": "76a7a18ded8dfed74c1ed6fe56b601925787af545041e0ca77e497322ec84cad",
+      "w": 32,
+      "x": 896,
+      "y": 352
+    },
+    "item:forest_trophy": {
+      "h": 32,
+      "sha256": "6e695f048109eb36091e42047e10c53075957aa3a987ee61126b5602ea9e7b95",
+      "w": 32,
+      "x": 992,
+      "y": 352
+    },
+    "item:frontier_grand_feast": {
+      "h": 32,
+      "sha256": "af1473862ac3f56e3927b076780ffcb69702db5b6a5973d9e8a3efd88b82fbde",
+      "w": 32,
+      "x": 736,
+      "y": 224
+    },
+    "item:frost_arrow": {
+      "h": 32,
+      "sha256": "0385d939cf7c009ba950fdb1b09b2c6eba58ad991b5b5b9da23085238f7f3c8c",
+      "w": 32,
+      "x": 960,
+      "y": 288
+    },
+    "item:frost_beast_boots": {
+      "h": 32,
+      "sha256": "30760f273c646cff7cb7e50a117a7daec599a797f319d7fff2f521a7e3e44644",
+      "w": 32,
+      "x": 288,
+      "y": 64
+    },
+    "item:frost_beast_coat": {
+      "h": 32,
+      "sha256": "bd54f22592da330bea3cbe42b321879632722146b181ddd9e681c2e646cfc5a1",
+      "w": 32,
+      "x": 320,
+      "y": 64
+    },
+    "item:frost_beast_hood": {
+      "h": 32,
+      "sha256": "757c06af9324248d09dfdc9264c6e7a080cc915fe70fe48b180c6510ca7c9c48",
+      "w": 32,
+      "x": 352,
+      "y": 64
+    },
+    "item:frost_blade_oil": {
+      "h": 32,
+      "sha256": "5352df6ae47dc27a2fc1b35b6265a85e9267d0bbeeab0132c88dae865c03d59b",
+      "w": 32,
+      "x": 160,
+      "y": 288
+    },
+    "item:frost_bomb": {
+      "h": 32,
+      "sha256": "e72b435b79ed6b1349d52b5b70c52776d63a1cfbc2a4cb1e7d08c19b019e2c9f",
+      "w": 32,
+      "x": 992,
+      "y": 288
+    },
+    "item:frost_bow": {
+      "h": 32,
+      "sha256": "3ddd307ddae6f3b9cfc5f3cede7d67dbb95a86ad1dcf8a6a4dbc262f3ed7d4fd",
+      "w": 32,
+      "x": 96,
+      "y": 32
+    },
+    "item:frost_cod": {
+      "h": 32,
+      "sha256": "d0cdc183122890dd6c9858dc28d53277562657314229097cf7a89a2a7f957cca",
+      "w": 32,
+      "x": 768,
+      "y": 224
+    },
+    "item:frost_cod_chowder": {
+      "h": 32,
+      "sha256": "048d5ee16c081ca7039a9b8dbf40aebeb138bdaa85086b55e261144857f9b395",
+      "w": 32,
+      "x": 800,
+      "y": 224
+    },
+    "item:frost_iron_axe": {
+      "h": 32,
+      "sha256": "e14b9e8f9da12df7d667ac4c43094029296d5336cacb4c8355b1e099e7f4d55a",
+      "w": 32,
+      "x": 896,
+      "y": 0
+    },
+    "item:frost_iron_dagger": {
+      "h": 32,
+      "sha256": "da89d633a53a62ec95d7c390682031071eb8581ea39d73d795db0d0b10a483b0",
+      "w": 32,
+      "x": 704,
+      "y": 0
+    },
+    "item:frost_iron_greatsword": {
+      "h": 32,
+      "sha256": "ec4e6177d3ce5064259891168218a30860ec9baa12c7266f9793deaa86991ec3",
+      "w": 32,
+      "x": 448,
+      "y": 0
+    },
+    "item:frost_iron_ingot": {
+      "h": 32,
+      "sha256": "7ea2a88bb47428e6d5d6c2f3f0278720633f2b50441cdce2b3068de7737f90e8",
+      "w": 32,
+      "x": 704,
+      "y": 128
+    },
+    "item:frost_iron_ore": {
+      "h": 32,
+      "sha256": "c7d342d294e90dcf9a9d8550e46e5193eb37f0500eacbe3363a290be0e11f00e",
+      "w": 32,
+      "x": 736,
+      "y": 128
+    },
+    "item:frost_iron_pickaxe": {
+      "h": 32,
+      "sha256": "d719c29065f93dd8ecc3829a568f1fbb103b7ca1e49f2d52119e8091412d8d2e",
+      "w": 32,
+      "x": 640,
+      "y": 32
+    },
+    "item:frost_iron_shield": {
+      "h": 32,
+      "sha256": "948392eaa8854409ec631e93ff6b841015a9473b40833044b782abb984e2c262",
+      "w": 32,
+      "x": 32,
+      "y": 96
+    },
+    "item:frost_iron_sword": {
+      "h": 32,
+      "sha256": "233ebeb277be9abb62a998504a8bf6a01c8aea9515b169f3377ff6e61257e686",
+      "w": 32,
+      "x": 160,
+      "y": 0
+    },
+    "item:frost_leather": {
+      "h": 32,
+      "sha256": "1b4cbd5e022d5e6da8004cc2d1608e9408f9fc1ff8c12b7519ba13a436950b5d",
+      "w": 32,
+      "x": 768,
+      "y": 128
+    },
+    "item:frost_log": {
+      "h": 32,
+      "sha256": "babbf4c883e991dbce6941060af4adb0e5d29a69df9fdccd01353d8fa915f2f4",
+      "w": 32,
+      "x": 768,
+      "y": 192
+    },
+    "item:frost_pelt": {
+      "h": 32,
+      "sha256": "9da3e4a8f2bbb1f499ce0cb7f8ec205c1391f6b1dc97e3fc45e18bec049bbdeb",
+      "w": 32,
+      "x": 800,
+      "y": 128
+    },
+    "item:frost_quiver": {
+      "h": 32,
+      "sha256": "5ab31629dc8ff8ea8e577924dbb7367b8c6266e62bd663e5425f38c8b5887f00",
+      "w": 32,
+      "x": 64,
+      "y": 96
+    },
+    "item:frost_resist_tonic": {
+      "h": 32,
+      "sha256": "25e0df5bb861f85245f94516dc91da02eabf996c7bf0e8d249f449d028727356",
+      "w": 32,
+      "x": 192,
+      "y": 288
+    },
+    "item:frost_staff": {
+      "h": 32,
+      "sha256": "fa8ef5e7a36f35d1207c59602c6216b7a47a14598ee94352a183b1ab7649415a",
+      "w": 32,
+      "x": 384,
+      "y": 32
+    },
+    "item:frost_turret": {
+      "h": 32,
+      "sha256": "4f72e63708b69707b043f44f8c1a092fb050b39cb64973d483e68ef9ac53b4cb",
+      "w": 32,
+      "x": 32,
+      "y": 352
+    },
+    "item:frost_tyrant_pelt": {
+      "h": 32,
+      "sha256": "315e76ae00b4a4c1da7966932a4ea39288a04df5ff8e1798573463b43b4ff18b",
+      "w": 32,
+      "x": 832,
+      "y": 128
+    },
+    "item:frost_ward_amulet": {
+      "h": 32,
+      "sha256": "e0eb11243d2d12db0d6faa58e4cbe5cc2eb643e79c5d07df5f2334d80cb744f2",
+      "w": 32,
+      "x": 544,
+      "y": 96
+    },
+    "item:frostberry": {
+      "h": 32,
+      "sha256": "d27a4626d9cdca08d92d0ac8ac51a41ce0dcf48a51062288d27d2ee2b99afcb6",
+      "w": 32,
+      "x": 832,
+      "y": 224
+    },
+    "item:frostberry_seed": {
+      "h": 32,
+      "sha256": "5c5315fdc7a75867300bb5577fa2ff7cb930568a9b557d29703f71c2d911f899",
+      "w": 32,
+      "x": 0,
+      "y": 224
+    },
+    "item:frostberry_tart": {
+      "h": 32,
+      "sha256": "f17d1e151a04aa3284a82e1a77f9bdc6fb0c59447dd6dc823168c56303e31a23",
+      "w": 32,
+      "x": 864,
+      "y": 224
+    },
+    "item:frostmint_sorbet": {
+      "h": 32,
+      "sha256": "ff06f8c96d21322c4758dec99f5e28643be98e9b1c40ce4214462c10ca531e73",
+      "w": 32,
+      "x": 896,
+      "y": 224
+    },
+    "item:frostwyrm_scale": {
+      "h": 32,
+      "sha256": "2228e4f3437ed94cf025e41003b5c022d694e26e2a0e1ad20df79ca6ba0ebcda",
+      "w": 32,
+      "x": 864,
+      "y": 128
+    },
+    "item:frostwyrm_staff": {
+      "h": 32,
+      "sha256": "be223a0a70f78e39e3feb95791ee8a208f3ab5fd0fca2c647237b0775b12f175",
+      "w": 32,
+      "x": 416,
+      "y": 32
+    },
+    "item:furnace": {
+      "h": 32,
+      "sha256": "1a040c00ee6b92019542bdbcda39573a5c5b3b6f90eaf6eb90f951905db83591",
+      "w": 32,
+      "x": 64,
+      "y": 352
+    },
+    "item:glacier_fish_stew": {
+      "h": 32,
+      "sha256": "8abb99b7616d4a186906b3b80f2c06d9825b677e5d5ebe12ec045372eb0f69b3",
+      "w": 32,
+      "x": 928,
+      "y": 224
+    },
+    "item:glacier_salmon": {
+      "h": 32,
+      "sha256": "cb6f86b021fe67a1e5c2f18cd84fe460fae36d370a8f89e920663347279ac320",
+      "w": 32,
+      "x": 960,
+      "y": 224
+    },
+    "item:glass_pane": {
+      "h": 32,
+      "sha256": "b362b2802079b91ceb48b56bd7627841165025a31b0bece0bd6a5821245ba995",
+      "w": 32,
+      "x": 896,
+      "y": 128
+    },
+    "item:goblin_cloth": {
+      "h": 32,
+      "sha256": "71e6b356afc0dd64939a33cf1e79178e34286b569dc2ed220b44913234ec2db2",
+      "w": 32,
+      "x": 928,
+      "y": 128
+    },
+    "item:golden_crown": {
+      "h": 32,
+      "sha256": "4ae2dd499d69fcafc087bd729a2f454aea1fc2c1bd2f3af2d3d981d9f474231c",
+      "w": 32,
+      "x": 384,
+      "y": 64
+    },
+    "item:golden_crucian": {
+      "h": 32,
+      "sha256": "d1c7f87225777e7eb51dab3710dcee762b7d7b6bf1ecf27c47aaddffe82e7a41",
+      "w": 32,
+      "x": 992,
+      "y": 224
+    },
+    "item:golden_crucian_feast": {
+      "h": 32,
+      "sha256": "a997f4eb4d9d1c1960686438558e988d2e087ef66d567cbaa174e8c1e0c55e13",
+      "w": 32,
+      "x": 0,
+      "y": 256
+    },
+    "item:greater_hp_potion": {
+      "h": 32,
+      "sha256": "f5c0efb517cba885289b7049487a7a1a9b9932c2ba4a6666819d004e48faf747",
+      "w": 32,
+      "x": 224,
+      "y": 288
+    },
+    "item:greater_stamina_potion": {
+      "h": 32,
+      "sha256": "0614ea85b45385d88d28ca4fcbc65972e31a79f8f47b18fb8253dc75f6465e4f",
+      "w": 32,
+      "x": 256,
+      "y": 288
+    },
+    "item:grilled_trout": {
+      "h": 32,
+      "sha256": "79df67daafe2f37e4a25155fc36a21bc770234ce45d05bc8bf72961cd2f241df",
+      "w": 32,
+      "x": 32,
+      "y": 256
+    },
+    "item:haste_elixir": {
+      "h": 32,
+      "sha256": "43351333ad755b9344f011ba80e23417dd725f15572fae91f4e68c158277f152",
+      "w": 32,
+      "x": 288,
+      "y": 288
+    },
+    "item:hearty_stew": {
+      "h": 32,
+      "sha256": "60b09659f3f6dbb507873ea4c61a83c521be3bca2d3490a10bcba57e16697655",
+      "w": 32,
+      "x": 64,
+      "y": 256
+    },
+    "item:herb_bloodthorn": {
+      "h": 32,
+      "sha256": "80b4922fb82d000ccd7349effff5f43e7becb3870090580a7722983c00c5a064",
+      "w": 32,
+      "x": 960,
+      "y": 128
+    },
+    "item:herb_briar": {
+      "h": 32,
+      "sha256": "7274a845619646529d7c31d77019373033f64bb46028086c04f353e1aa66018e",
+      "w": 32,
+      "x": 992,
+      "y": 128
+    },
+    "item:herb_crystallotus": {
+      "h": 32,
+      "sha256": "8c9ca3edf09dfaf7309f780fe270d1f2e84677a1afb9cdd72592014d9b9b1585",
+      "w": 32,
+      "x": 0,
+      "y": 160
+    },
+    "item:herb_extract": {
+      "h": 32,
+      "sha256": "36011e2638500c9f880e4e7f262c8bf1910310375ba77ee88ce99221790307d2",
+      "w": 32,
+      "x": 32,
+      "y": 160
+    },
+    "item:herb_frostmint": {
+      "h": 32,
+      "sha256": "14903fb1b5facb58e0ea68b4f1e1beddac7fac4f508b9666adb6621d2fe7a78f",
+      "w": 32,
+      "x": 64,
+      "y": 160
+    },
+    "item:herb_moonshroom": {
+      "h": 32,
+      "sha256": "ce4c1b2beaf4d5a46b623e874197606580e0dc0c36f2fc532bcdccd031a01fda",
+      "w": 32,
+      "x": 96,
+      "y": 160
+    },
+    "item:herb_starflower": {
+      "h": 32,
+      "sha256": "7ca310ed75bb1d5d72554df94f3a5fe71fde60a9a574eeeafc0fff5de2efa919",
+      "w": 32,
+      "x": 128,
+      "y": 160
+    },
+    "item:herb_sulfurmoss": {
+      "h": 32,
+      "sha256": "a97bbcaeb8d9c84e602d3b61cc2057457a6fa899d2807bcc60f28289e19ec8e0",
+      "w": 32,
+      "x": 160,
+      "y": 160
+    },
+    "item:herb_sunleaf": {
+      "h": 32,
+      "sha256": "4e50d56e7f772ea11d7a9e5ad3c72a79933e6a82a56eab55f649e3b717f9cc20",
+      "w": 32,
+      "x": 192,
+      "y": 160
+    },
+    "item:hoe": {
+      "h": 32,
+      "sha256": "864ca83fba5f675773450904de2375f822ea40f5e15999221719daf4d0ccd029",
+      "w": 32,
+      "x": 832,
+      "y": 32
+    },
+    "item:honey_berry_cake": {
+      "h": 32,
+      "sha256": "f0d5cead1be1304ee4950df7d98a8348247966779fb84b79e0e9f3d9b24b184e",
+      "w": 32,
+      "x": 96,
+      "y": 256
+    },
+    "item:hp_potion": {
+      "h": 32,
+      "sha256": "a157c18bb4e90b7e1e6a0ae854ea5fc8d1f30af57c767694a8662f285635d5ce",
+      "w": 32,
+      "x": 320,
+      "y": 288
+    },
+    "item:hunter_boots": {
+      "h": 32,
+      "sha256": "5d2379684f9de948250341d936985aeb23b53c74e68b8db8994a6caaee044530",
+      "w": 32,
+      "x": 416,
+      "y": 64
+    },
+    "item:hunter_bow": {
+      "h": 32,
+      "sha256": "ea56eedf548a701fe815b86a42e68035e4b1a69e58e52e96c782b9491682d61f",
+      "w": 32,
+      "x": 128,
+      "y": 32
+    },
+    "item:hunter_hood": {
+      "h": 32,
+      "sha256": "01f7d610a7ac14a912d7dfe551d7530c06084cd08a153723aa3a124f8f4052d9",
+      "w": 32,
+      "x": 448,
+      "y": 64
+    },
+    "item:hunter_quiver": {
+      "h": 32,
+      "sha256": "a1a167db49f184bd72b69af8965a9934f8cec579b74dd28c029e9cc49a9df578",
+      "w": 32,
+      "x": 96,
+      "y": 96
+    },
+    "item:hunter_tunic": {
+      "h": 32,
+      "sha256": "97e1152866180a512b34b3bc4ea778ef5a592291cd8add35f01ae0332a1f0130",
+      "w": 32,
+      "x": 480,
+      "y": 64
+    },
+    "item:hunters_tonic": {
+      "h": 32,
+      "sha256": "7fc3f148009d979a3700b27d96057c567ddd9aa985667f626b9290ef3e9bb244",
+      "w": 32,
+      "x": 352,
+      "y": 288
+    },
+    "item:ice_crystal": {
+      "h": 32,
+      "sha256": "0e2cd71b55e28650e14ed10fce1cfe57116da851247eb1a4ca6abb026da5c3b6",
+      "w": 32,
+      "x": 224,
+      "y": 160
+    },
+    "item:iron_armor": {
+      "h": 32,
+      "sha256": "39f1fb528331c2c7d5497c97db222d03482722ee74e6b579336d712bf65fe8df",
+      "w": 32,
+      "x": 512,
+      "y": 64
+    },
+    "item:iron_arrow": {
+      "h": 32,
+      "sha256": "2538efb6853f0e429b49a7e7d4d16e183c54ef422f2fbb4e7355c898b93b70f7",
+      "w": 32,
+      "x": 0,
+      "y": 320
+    },
+    "item:iron_axe": {
+      "h": 32,
+      "sha256": "a212097ceca2460f6992fcf07a870c7a57d0d8a6f3c8b7e22042ac53d88e22fe",
+      "w": 32,
+      "x": 928,
+      "y": 0
+    },
+    "item:iron_boots": {
+      "h": 32,
+      "sha256": "c48f4045853d6b20cad8566f118de6a1a1dee453d89973944996cc373c9212f6",
+      "w": 32,
+      "x": 544,
+      "y": 64
+    },
+    "item:iron_dagger": {
+      "h": 32,
+      "sha256": "b0d6ff0d3fd039264dc98473a95cf109f1b8f82f6570ee1801d41e0a59ee0dce",
+      "w": 32,
+      "x": 736,
+      "y": 0
+    },
+    "item:iron_door": {
+      "h": 32,
+      "sha256": "e4eab042d58fca0adc9ac35f4e9f9f9be198c37ecfb31957cef4d950d2d52d35",
+      "w": 32,
+      "x": 96,
+      "y": 352
+    },
+    "item:iron_greatsword": {
+      "h": 32,
+      "sha256": "e60b5b8d892766a76be39aa420194bdbc0432bf291d5c098ea0afa85bdc3e0f3",
+      "w": 32,
+      "x": 480,
+      "y": 0
+    },
+    "item:iron_helm": {
+      "h": 32,
+      "sha256": "366ee65000e4ccb4b7dcdb071830c7777ec04a013678926aea5044006c33c0f6",
+      "w": 32,
+      "x": 576,
+      "y": 64
+    },
+    "item:iron_ingot": {
+      "h": 32,
+      "sha256": "f4bd0d98385c5b357c9612ec843767ca86e5ba9b3658706820404f026d496740",
+      "w": 32,
+      "x": 256,
+      "y": 160
+    },
+    "item:iron_ore": {
+      "h": 32,
+      "sha256": "8b101c220241c3f695934a2510877ea8170708f613f12cbe368c9d052f28e174",
+      "w": 32,
+      "x": 288,
+      "y": 160
+    },
+    "item:iron_pickaxe": {
+      "h": 32,
+      "sha256": "136aa3a79457d5259ccee8ffedd6a4dc9587de54f64195cc8c6e6ecb8788af7b",
+      "w": 32,
+      "x": 672,
+      "y": 32
+    },
+    "item:iron_shield": {
+      "h": 32,
+      "sha256": "6d47b66ea5de3d4840300955ae0c09cfcf6e11738a5b68e83f3381fe7d3c4721",
+      "w": 32,
+      "x": 128,
+      "y": 96
+    },
+    "item:iron_skin_elixir": {
+      "h": 32,
+      "sha256": "94992d42ee644f87d70b9fe4528b0dab56a71a2bb02db690dd06322434e097fe",
+      "w": 32,
+      "x": 384,
+      "y": 288
+    },
+    "item:iron_sword": {
+      "h": 32,
+      "sha256": "bc3a90ba5ab5b35b0c153c1e846c82db2ea8933f88f2542d2646c5096610e827",
+      "w": 32,
+      "x": 192,
+      "y": 0
+    },
+    "item:iron_wall": {
+      "h": 32,
+      "sha256": "754f8598208ad0faa4cd715065f3e1bb2e0895ff9a32d0b9dd48c0145b91b229",
+      "w": 32,
+      "x": 128,
+      "y": 352
+    },
+    "item:lantern_post": {
+      "h": 32,
+      "sha256": "44f2ce8ef47b59e93cb60b60e9956d578b36161ca5d1c2927e8d681b937d2735",
+      "w": 32,
+      "x": 160,
+      "y": 352
+    },
+    "item:large_chest": {
+      "h": 32,
+      "sha256": "dfa13ad6094c1a71fae71a5b9b103b52e760c8f3c3dc58628a8be4ebd0d15e40",
+      "w": 32,
+      "x": 192,
+      "y": 352
+    },
+    "item:leather_armor": {
+      "h": 32,
+      "sha256": "9482485b4cd07cf33cfb90b2bdafaed0a84723f54fad04d7fd1ef7ee5de3530e",
+      "w": 32,
+      "x": 608,
+      "y": 64
+    },
+    "item:leather_boots": {
+      "h": 32,
+      "sha256": "da10852cbdfefda4216ae17d9ef5e30249fdece5b598d481b824eabdc96837e2",
+      "w": 32,
+      "x": 640,
+      "y": 64
+    },
+    "item:leather_helm": {
+      "h": 32,
+      "sha256": "2734a8aded63963fc369448a34e09288172dd374b48ab5182a89bcbb10fc8d74",
+      "w": 32,
+      "x": 672,
+      "y": 64
+    },
+    "item:leather_quiver": {
+      "h": 32,
+      "sha256": "72a2820833ce646186632dcb2ae518f90c0e895519a7d95be474e5b3e2a1353b",
+      "w": 32,
+      "x": 160,
+      "y": 96
+    },
+    "item:loom_tannery": {
+      "h": 32,
+      "sha256": "ae7083142e66899a452400629e3a4184afd0a932e4d31f9a0d93ea7620e9c631",
+      "w": 32,
+      "x": 224,
+      "y": 352
+    },
+    "item:lucky_ring": {
+      "h": 32,
+      "sha256": "3b7d160088cae0235bde17e866fd3121e4d82cb950dae899cf7b4b723cc4a1c1",
+      "w": 32,
+      "x": 576,
+      "y": 96
+    },
+    "item:lure_frostwyrm_drake": {
+      "h": 32,
+      "sha256": "79d64df9c5e98b5191fc2109ec62e0d543a72f21e30962391a7fb9cc5247e78d",
+      "w": 32,
+      "x": 32,
+      "y": 320
+    },
+    "item:lure_golden_slime_king": {
+      "h": 32,
+      "sha256": "3a57ebb207c7f7bc5582345f1993c7b0ec54aa8d752f955e027edca7ba03f822",
+      "w": 32,
+      "x": 64,
+      "y": 320
+    },
+    "item:lure_midnight_reaper": {
+      "h": 32,
+      "sha256": "161b79384218abbc8388d92504c12340702121505647acbff13b8c3eadcf50df",
+      "w": 32,
+      "x": 96,
+      "y": 320
+    },
+    "item:lure_void_architect": {
+      "h": 32,
+      "sha256": "bdde306d40357ab055012ebc989c61beb911ea6d599692cca3a9b574a9214b4a",
+      "w": 32,
+      "x": 128,
+      "y": 320
+    },
+    "item:lure_volcanic_behemoth": {
+      "h": 32,
+      "sha256": "5b5b91518a6245c09ebb0b3521e0ec1026e760872e5bc628cc744ede4b57375f",
+      "w": 32,
+      "x": 160,
+      "y": 320
+    },
+    "item:magma_shard": {
+      "h": 32,
+      "sha256": "c3dd173fee0ec7fdc256618dabf6886471c21e1049dc2ed4bd6ef275e5a69046",
+      "w": 32,
+      "x": 320,
+      "y": 160
+    },
+    "item:mana_crystal": {
+      "h": 32,
+      "sha256": "32dc15cd162beed0d4e9b8e1c23e08d7b0e4653682dddc156e7e2174c15415c1",
+      "w": 32,
+      "x": 352,
+      "y": 160
+    },
+    "item:mana_draft": {
+      "h": 32,
+      "sha256": "a765f4b64c9b96a5d96e3c81f90bfbade00f29c9fd2f1a9b8307aeeb8fef382e",
+      "w": 32,
+      "x": 416,
+      "y": 288
+    },
+    "item:meadow_salad": {
+      "h": 32,
+      "sha256": "f330b1823e66f5ff34856da2a5a5f427fff5e50aa69448f3d4d93497c0858beb",
+      "w": 32,
+      "x": 128,
+      "y": 256
+    },
+    "item:minecart": {
+      "h": 32,
+      "sha256": "4aa996dac1420a9f173b48c27ab6d8443b3eca3202ccb6d0f78d444f223caea4",
+      "w": 32,
+      "x": 32,
+      "y": 384
+    },
+    "item:moonlight_draught": {
+      "h": 32,
+      "sha256": "a384760ea081db0dfec3af829db8386644fcd05847b9881a5c89c2a770312eec",
+      "w": 32,
+      "x": 448,
+      "y": 288
+    },
+    "item:moonshroom_risotto": {
+      "h": 32,
+      "sha256": "3c865c17ad70d669e8172a03c61a239e6eac43a5c6b7909de72c1e3a8ff2b225",
+      "w": 32,
+      "x": 160,
+      "y": 256
+    },
+    "item:mountain_core": {
+      "h": 32,
+      "sha256": "4fc3989fd59e478fe9b85528fd27c3e630b3b059b649bdb943ae33acd17d7031",
+      "w": 32,
+      "x": 928,
+      "y": 352
+    },
+    "item:mountain_hunter_roast": {
+      "h": 32,
+      "sha256": "4046deb40a55be58d1e2e6235566372de283b431a2987df4fdb90edce61e7582",
+      "w": 32,
+      "x": 192,
+      "y": 256
+    },
+    "item:mountain_pedestal": {
+      "h": 32,
+      "sha256": "1363abed43be3fd8c542f0be13e0b4c8403f319d55a6d90539b1c5f49e3284cc",
+      "w": 32,
+      "x": 256,
+      "y": 352
+    },
+    "item:mountain_trophy": {
+      "h": 32,
+      "sha256": "4ca79c4ea0c897ae66f095377680e11c15c974e7fe7f358006c95fdaf61865f6",
+      "w": 32,
+      "x": 0,
+      "y": 384
+    },
+    "item:night_catfish": {
+      "h": 32,
+      "sha256": "e7b2f16f26f1fdfb8810d4fd62e2c583487d7953e420decf64d50edcf0436b64",
+      "w": 32,
+      "x": 224,
+      "y": 256
+    },
+    "item:obsidian_armor": {
+      "h": 32,
+      "sha256": "daa32d13a2043b40a92a742c54b1c89ae32aef47803c8e60aaa135a0c6b7388e",
+      "w": 32,
+      "x": 704,
+      "y": 64
+    },
+    "item:obsidian_axe": {
+      "h": 32,
+      "sha256": "8da9b0e15df5eef9d9e48cf43cbf8861021eb30c4c976e127aa5e30906610c1c",
+      "w": 32,
+      "x": 960,
+      "y": 0
+    },
+    "item:obsidian_boots": {
+      "h": 32,
+      "sha256": "6a378b92488d7b786fd39671ca99f605f2866a36e966b093bcba6128ecf00028",
+      "w": 32,
+      "x": 736,
+      "y": 64
+    },
+    "item:obsidian_bow": {
+      "h": 32,
+      "sha256": "51a90565af91f396a6e81c7ec22ab6eb71500c055f2c02bb7f2af3d6fd4cda90",
+      "w": 32,
+      "x": 160,
+      "y": 32
+    },
+    "item:obsidian_core": {
+      "h": 32,
+      "sha256": "375e448fe081da4dd9a3f94bb07a777aefbc2e5bfad2554741f5666361768dc9",
+      "w": 32,
+      "x": 384,
+      "y": 160
+    },
+    "item:obsidian_dagger": {
+      "h": 32,
+      "sha256": "483c8a5d91d79fc7936b4f7c35ef81b20b4f65316b9f818bc12438613508fde3",
+      "w": 32,
+      "x": 768,
+      "y": 0
+    },
+    "item:obsidian_greatsword": {
+      "h": 32,
+      "sha256": "ac31d517571e0904795d0584e88a34c6c2e3d85ccbf92e4592f861855f64ca31",
+      "w": 32,
+      "x": 512,
+      "y": 0
+    },
+    "item:obsidian_heart": {
+      "h": 32,
+      "sha256": "7af9ef0372f89cae52ec818e772e6e77ae8ddfa769a50595d9cd9e340d483fa9",
+      "w": 32,
+      "x": 416,
+      "y": 160
+    },
+    "item:obsidian_helm": {
+      "h": 32,
+      "sha256": "e6a3b8c0940f2fc0a1676019a148b4d6afab874d7db032768476e9204110dbc7",
+      "w": 32,
+      "x": 768,
+      "y": 64
+    },
+    "item:obsidian_ingot": {
+      "h": 32,
+      "sha256": "f9d1c129b1367120f236e2589703c93001d91e4b88da580a05839bca293b46f1",
+      "w": 32,
+      "x": 448,
+      "y": 160
+    },
+    "item:obsidian_ore": {
+      "h": 32,
+      "sha256": "1a215d2a93e667d17d2b6ba5d3e4b5b85d824da45c1d77708b0c516b88c2a32c",
+      "w": 32,
+      "x": 480,
+      "y": 160
+    },
+    "item:obsidian_pickaxe": {
+      "h": 32,
+      "sha256": "dfd5edabb5349d75136cfe30cc41f999e59b613cb818f33e9e7d81ddb545ae58",
+      "w": 32,
+      "x": 704,
+      "y": 32
+    },
+    "item:obsidian_shield": {
+      "h": 32,
+      "sha256": "8849ba6298290f86cac7dc1d8df63e35d6760d98df046a165b96357060cd1d06",
+      "w": 32,
+      "x": 192,
+      "y": 96
+    },
+    "item:obsidian_sword": {
+      "h": 32,
+      "sha256": "b4828f6797a5841c5500a15ee01e73eca19f94b36069aa8cbc7680253e8c09a4",
+      "w": 32,
+      "x": 224,
+      "y": 0
+    },
+    "item:obsidian_wall": {
+      "h": 32,
+      "sha256": "33461c10d4979709b14ac6da8a817c8bd0be0a7884438c57bc9be0752b3f6eba",
+      "w": 32,
+      "x": 288,
+      "y": 352
+    },
+    "item:parchment": {
+      "h": 32,
+      "sha256": "f0b8a435aadcaf4ecc252bb9b7dd00c89b86e296aa99f7c9951229bcd08fc210",
+      "w": 32,
+      "x": 512,
+      "y": 160
+    },
+    "item:pine_bow": {
+      "h": 32,
+      "sha256": "e50a20b9490af36549db6a4b98823ff15369a0cf99679f7bb0153eea0ac33feb",
+      "w": 32,
+      "x": 192,
+      "y": 32
+    },
+    "item:pine_log": {
+      "h": 32,
+      "sha256": "2975f6fc8606e401af771115bd08b0feec4a216fb9841f861ff56bdd32ccb304",
+      "w": 32,
+      "x": 800,
+      "y": 192
+    },
+    "item:planks": {
+      "h": 32,
+      "sha256": "f82b44e0c49b09c9cb341629c049fd9fcf68ba49cdd07b162abba60b695ecab8",
+      "w": 32,
+      "x": 832,
+      "y": 192
+    },
+    "item:poison_trap": {
+      "h": 32,
+      "sha256": "0b9879f8955a67bf6483ca6ac481039a71da7817262202334d0ef3e3e28874ea",
+      "w": 32,
+      "x": 320,
+      "y": 352
+    },
+    "item:potato": {
+      "h": 32,
+      "sha256": "a9b8689d1cf1a4171be03bf74a5a8fc78cb9ac514ba11c1dd89beb86df53c132",
+      "w": 32,
+      "x": 256,
+      "y": 256
+    },
+    "item:potato_mash": {
+      "h": 32,
+      "sha256": "aaa1d03e7fc71ea1af2ecf7681a1d199dde1d22406f9a6e34b69af8a1216f9c9",
+      "w": 32,
+      "x": 288,
+      "y": 256
+    },
+    "item:potato_seed": {
+      "h": 32,
+      "sha256": "a3b267e44332d834b9fdd197d7b0f55329476341ba8f8db2fa3a197e4bdd39e2",
+      "w": 32,
+      "x": 32,
+      "y": 224
+    },
+    "item:power_elixir": {
+      "h": 32,
+      "sha256": "919c2511519551e5a9b2ffa9cccede81eee80adefe30d08da47f81df26407453",
+      "w": 32,
+      "x": 480,
+      "y": 288
+    },
+    "item:prism_shard": {
+      "h": 32,
+      "sha256": "3709c8a69ee15136be34276e0ca694ff616840a933fc99f15bcb363e9fb7f2d0",
+      "w": 32,
+      "x": 544,
+      "y": 160
+    },
+    "item:pumpkin": {
+      "h": 32,
+      "sha256": "efcb76fb66287823f7774252e13037c2a421d9c335584b83ab9e3db9a5b8d397",
+      "w": 32,
+      "x": 320,
+      "y": 256
+    },
+    "item:pumpkin_pie": {
+      "h": 32,
+      "sha256": "e1aabc533fa706cbcf45a55f34e81e9d9d7ae60ca45ab9dc1b96b6e528f50c1e",
+      "w": 32,
+      "x": 352,
+      "y": 256
+    },
+    "item:pumpkin_seed": {
+      "h": 32,
+      "sha256": "32a64120dcddbca426352dac85b8619b3f672c9d62217dbf2daf517ddb91d9b9",
+      "w": 32,
+      "x": 64,
+      "y": 224
+    },
+    "item:purifying_elixir": {
+      "h": 32,
+      "sha256": "3d2f20993cf1a3bed62464b3445db01710da99f8d7db45706e208623936e7247",
+      "w": 32,
+      "x": 512,
+      "y": 288
+    },
+    "item:quiver_frame": {
+      "h": 32,
+      "sha256": "40608baf0d67a5d0c437103b08c2e58cf5fb17f6e4dd37a25388f76fbdd11cf4",
+      "w": 32,
+      "x": 576,
+      "y": 160
+    },
+    "item:rail_track": {
+      "h": 32,
+      "sha256": "e22fb21ea5565908fa26d657a963a10490c18916dbe458f7b87d1b81cf47c1f6",
+      "w": 32,
+      "x": 352,
+      "y": 352
+    },
+    "item:rare_boss_trophy": {
+      "h": 32,
+      "sha256": "003bddb91a64858a8b0c8b50d42af11380506a7f50cfa705377f0861aa40dec4",
+      "w": 32,
+      "x": 384,
+      "y": 352
+    },
+    "item:ration": {
+      "h": 32,
+      "sha256": "789dcfc8ebd0e24f5434525c42151aed42f2a79ce76b3642566827c24ef90d80",
+      "w": 32,
+      "x": 384,
+      "y": 256
+    },
+    "item:raw_fish": {
+      "h": 32,
+      "sha256": "706a4571fd9e7a51c1f2237560af0ed9ba0f44c5ecc6bfc00a84415c181718f8",
+      "w": 32,
+      "x": 416,
+      "y": 256
+    },
+    "item:raw_meat": {
+      "h": 32,
+      "sha256": "827c458bef1224997a87b05ed2e3752d6e4936b8b449efc9fd637619be062eae",
+      "w": 32,
+      "x": 448,
+      "y": 256
+    },
+    "item:reaper_scythe": {
+      "h": 32,
+      "sha256": "e43d1579ea2468db993453965d9899027a6d8887eccb528c465fcaf90bf38888",
+      "w": 32,
+      "x": 544,
+      "y": 0
+    },
+    "item:recall_scroll": {
+      "h": 32,
+      "sha256": "cc4b55387f19ce51f1615bbf758bdd20af2dc68b0d9bf080566daf0eb12f023d",
+      "w": 32,
+      "x": 544,
+      "y": 288
+    },
+    "item:reinforced_plate": {
+      "h": 32,
+      "sha256": "3a0a3b42c7ac95582bc95df271f0eb0de92b80ff78b55712402da5ba70f41ae9",
+      "w": 32,
+      "x": 608,
+      "y": 160
+    },
+    "item:resin_sap": {
+      "h": 32,
+      "sha256": "e7737249aa3907867f0af3c5b143c06766180f0edf8a863b6d65c81e0a847508",
+      "w": 32,
+      "x": 640,
+      "y": 160
+    },
+    "item:river_trout": {
+      "h": 32,
+      "sha256": "9ab2f5db02574ac1da4065983d7eb9dcd00ad2139cf2df94a25f8feac9f96808",
+      "w": 32,
+      "x": 480,
+      "y": 256
+    },
+    "item:roasted_carrot": {
+      "h": 32,
+      "sha256": "a0019e0385b99af288215fd2b4415cc048f2220a05ee7da45a3356c83c7c9c76",
+      "w": 32,
+      "x": 512,
+      "y": 256
+    },
+    "item:roasted_pumpkin": {
+      "h": 32,
+      "sha256": "602e39149802a2f650c17b7d73107bb6751a92ba776d62e91a85d95adc55fd9c",
+      "w": 32,
+      "x": 544,
+      "y": 256
+    },
+    "item:rowboat": {
+      "h": 32,
+      "sha256": "02cd40cce40e9d2dc3d2040ae5325ab9e8ac657de14160208dde568816c18f21",
+      "w": 32,
+      "x": 64,
+      "y": 384
+    },
+    "item:rune_altar": {
+      "h": 32,
+      "sha256": "25ad11da972dc24cb86af6c388b246e17c989827eb281a56b1636b2b7dee86b3",
+      "w": 32,
+      "x": 416,
+      "y": 352
+    },
+    "item:rune_dust": {
+      "h": 32,
+      "sha256": "42a8a8c9d156b134d880ba6eaf406f0614ba2a5929e1a6efdd298766a67a5982",
+      "w": 32,
+      "x": 672,
+      "y": 160
+    },
+    "item:rune_fragment": {
+      "h": 32,
+      "sha256": "89b801976564532d204e0f1e9e72acea21daf822c69234287dfa69ceac683963",
+      "w": 32,
+      "x": 704,
+      "y": 160
+    },
+    "item:rune_grimoire": {
+      "h": 32,
+      "sha256": "bce145a9f3e9871eaee3f8f0a1809493691bb797247213a314aec1c280c72cac",
+      "w": 32,
+      "x": 224,
+      "y": 96
+    },
+    "item:rune_ingot": {
+      "h": 32,
+      "sha256": "28c99a3837aa18586a3038571e78de6400406d8596b6eaffde83fe41e55d0bb1",
+      "w": 32,
+      "x": 736,
+      "y": 160
+    },
+    "item:rune_staff": {
+      "h": 32,
+      "sha256": "df296d38fe13fe53ba095789bef0f9166b98a094acc5faeab82aaa273b9b0883",
+      "w": 32,
+      "x": 448,
+      "y": 32
+    },
+    "item:rune_stone_ore": {
+      "h": 32,
+      "sha256": "92ff50b40b1411ea9957d6c4697f011616c81102f91ea3c5c083aacd50a29d1d",
+      "w": 32,
+      "x": 768,
+      "y": 160
+    },
+    "item:runic_ink": {
+      "h": 32,
+      "sha256": "a723b3c5785da0e4fd0400a2b5f833ea7904a2cde0ce911b464b8f9d29d691b3",
+      "w": 32,
+      "x": 800,
+      "y": 160
+    },
+    "item:sand": {
+      "h": 32,
+      "sha256": "339e3525e942c0c7558eb7b8766c545b7b2079d0f145517a8269f6b24275ad66",
+      "w": 32,
+      "x": 864,
+      "y": 192
+    },
+    "item:seared_salmon": {
+      "h": 32,
+      "sha256": "8cf2285b8230fa21c54c87ba706038222b38df0a336b72924d680a9302a6dfbd",
+      "w": 32,
+      "x": 576,
+      "y": 256
+    },
+    "item:shadow_cloth": {
+      "h": 32,
+      "sha256": "66f242cb1f49d87d2058921681c7fcee4164cb7485718fb04b5cd42890b19303",
+      "w": 32,
+      "x": 832,
+      "y": 160
+    },
+    "item:shadow_silk": {
+      "h": 32,
+      "sha256": "5cd2654b768ec6b54275ce11f72a599158c6dcf12993f057efb3bdd7095a794e",
+      "w": 32,
+      "x": 864,
+      "y": 160
+    },
+    "item:shadow_staff": {
+      "h": 32,
+      "sha256": "f4cf75e6b8e8d6ff705c470e843d8d09da02c01d774d6499da7a32a2d1fe826e",
+      "w": 32,
+      "x": 480,
+      "y": 32
+    },
+    "item:shock_orb": {
+      "h": 32,
+      "sha256": "e6a50f4c7de3bd8efac6636eba386307dd76544b19cafd22292fd369b9d3f70d",
+      "w": 32,
+      "x": 192,
+      "y": 320
+    },
+    "item:silk_thread": {
+      "h": 32,
+      "sha256": "f5079feba6aaac0874634bded3d28494c68462e389d30ce6007f43809fedec0c",
+      "w": 32,
+      "x": 896,
+      "y": 160
+    },
+    "item:silver_armor": {
+      "h": 32,
+      "sha256": "dc0eddf276af5b4c5da6a6979ef58722c1322ae23b1e6c768db9136d13d05e13",
+      "w": 32,
+      "x": 800,
+      "y": 64
+    },
+    "item:silver_arrow": {
+      "h": 32,
+      "sha256": "db0f470306bfcbf73afd4cae34594a625b763fc91bdbf0854de3f3d02d71bf87",
+      "w": 32,
+      "x": 224,
+      "y": 320
+    },
+    "item:silver_axe": {
+      "h": 32,
+      "sha256": "6e79fb55af2ad1346bdb3b701fa17e60133c4cbc58d5c52f68f6153bbdda1dc6",
+      "w": 32,
+      "x": 992,
+      "y": 0
+    },
+    "item:silver_boots": {
+      "h": 32,
+      "sha256": "b63ef18b4e4a33ca780948a580cc32604e8f24a2c6645231cfd7153125eb7fcb",
+      "w": 32,
+      "x": 832,
+      "y": 64
+    },
+    "item:silver_bow": {
+      "h": 32,
+      "sha256": "6b7d9023c57910f94760fb57deb7cb0c8fbb9be600d890b6225eb3bfdd8f57af",
+      "w": 32,
+      "x": 224,
+      "y": 32
+    },
+    "item:silver_dagger": {
+      "h": 32,
+      "sha256": "df0a4d34ef28b3eae0af905acf090700e087687f036227d6ca29b02ab342283d",
+      "w": 32,
+      "x": 800,
+      "y": 0
+    },
+    "item:silver_helm": {
+      "h": 32,
+      "sha256": "7573ee5ce9d22f0e6f2ce26441ee91de264bee3431704b0c90baa0d747386c41",
+      "w": 32,
+      "x": 864,
+      "y": 64
+    },
+    "item:silver_ingot": {
+      "h": 32,
+      "sha256": "0564d7f7637957117ba9db4e89448febaa41605e4f136cf8c3d80ac9e5a610e3",
+      "w": 32,
+      "x": 928,
+      "y": 160
+    },
+    "item:silver_ore": {
+      "h": 32,
+      "sha256": "c7355e68dcf9cc0b0f7bcee5ea34dedc4c2ad83e6b675bea880612856746bdaa",
+      "w": 32,
+      "x": 960,
+      "y": 160
+    },
+    "item:silver_pickaxe": {
+      "h": 32,
+      "sha256": "263460393d9d4afbff65cc23f08e8c8657095080f64dcf0dffac0d8c55927c07",
+      "w": 32,
+      "x": 736,
+      "y": 32
+    },
+    "item:silver_ring": {
+      "h": 32,
+      "sha256": "10b2547dacd9a8aa1531b3a325898beb17bceb95c68e9d13f3d1c89b6349c056",
+      "w": 32,
+      "x": 608,
+      "y": 96
+    },
+    "item:silver_sword": {
+      "h": 32,
+      "sha256": "53b3451bde40275d889be5bb669513a35133b4d1198eaae233e26fae3c1f6833",
+      "w": 32,
+      "x": 256,
+      "y": 0
+    },
+    "item:slate_brick": {
+      "h": 32,
+      "sha256": "52ae1d776ab3a918d2ff42e47f5355958b849d6a9893e8958f02e425ff2b3755",
+      "w": 32,
+      "x": 992,
+      "y": 160
+    },
+    "item:slime_gel": {
+      "h": 32,
+      "sha256": "ed0e9e2f38adef24ea28e2473f4426dceb18990da3a707809dd0b404a808c235",
+      "w": 32,
+      "x": 0,
+      "y": 192
+    },
+    "item:slow_trap": {
+      "h": 32,
+      "sha256": "3231ad049ee248e1d8a5ae22e52411c063960e0e182ceb2149f1b96d9049edda",
+      "w": 32,
+      "x": 448,
+      "y": 352
+    },
+    "item:smithy_anvil": {
+      "h": 32,
+      "sha256": "86a540c77866353bcd43b4b836912a623965424c73f0a5c212f9f69c0145951b",
+      "w": 32,
+      "x": 480,
+      "y": 352
+    },
+    "item:smoke_bomb": {
+      "h": 32,
+      "sha256": "fc8e757fb0f4cebbfa3dffb5c2adb011f7b829f11bc8317aaa4f3524c0a1e8b5",
+      "w": 32,
+      "x": 256,
+      "y": 320
+    },
+    "item:smoked_catfish": {
+      "h": 32,
+      "sha256": "182e7138a601e70ad10e4bcc352af0a6b0f1b89542825da50882a0f7dd4d0ebf",
+      "w": 32,
+      "x": 608,
+      "y": 256
+    },
+    "item:snow": {
+      "h": 32,
+      "sha256": "2975314171f7a6564a3428f94a961a7ebeba8dcdcb6c6a0fcc533196e21e51e7",
+      "w": 32,
+      "x": 896,
+      "y": 192
+    },
+    "item:spiced_meat_pie": {
+      "h": 32,
+      "sha256": "e97b827382785377034cef2366ffa4bf45a54cb2b14fdf9f56e615902d224133",
+      "w": 32,
+      "x": 640,
+      "y": 256
+    },
+    "item:spider_silk": {
+      "h": 32,
+      "sha256": "2598ee40a4d27d35be069a7fb2fc95e2e54efdc40c372084601d468b7dac6326",
+      "w": 32,
+      "x": 32,
+      "y": 192
+    },
+    "item:spike_trap": {
+      "h": 32,
+      "sha256": "6de4b6fd967aca276836605f721a93163cb8822ab3437e44aac3a8c11308ff91",
+      "w": 32,
+      "x": 512,
+      "y": 352
+    },
+    "item:stamina_potion": {
+      "h": 32,
+      "sha256": "df84aac7920eca7a1f7e5e6816d276bc8f865ab578c4e2a8b755946846d78a70",
+      "w": 32,
+      "x": 576,
+      "y": 288
+    },
+    "item:star_dust": {
+      "h": 32,
+      "sha256": "983a061d4504d40c1aaf0b050270d27b73b677e068b424827a834ab726b7992c",
+      "w": 32,
+      "x": 64,
+      "y": 192
+    },
+    "item:starflower_nectar": {
+      "h": 32,
+      "sha256": "47094f063740db6533d5ef45d0a4f98e00919aba95ab4ee7913cbba21fe53c97",
+      "w": 32,
+      "x": 672,
+      "y": 256
+    },
+    "item:starlight_elixir": {
+      "h": 32,
+      "sha256": "ecaa6559c19fe6667f716ff458526efb252b426c6a376fbc214ad9b4275c863c",
+      "w": 32,
+      "x": 608,
+      "y": 288
+    },
+    "item:steamed_carp": {
+      "h": 32,
+      "sha256": "1d1def4ff14690688f9360128c53aca486136cdb80482bedeaae0276ff0b2c58",
+      "w": 32,
+      "x": 704,
+      "y": 256
+    },
+    "item:steel_rivet": {
+      "h": 32,
+      "sha256": "35fd0c507adb47447fa5c767f3876085fda098d749debe6b37ecdf48ea9c71a6",
+      "w": 32,
+      "x": 96,
+      "y": 192
+    },
+    "item:stone_brick": {
+      "h": 32,
+      "sha256": "cdc743f5d600deb52d9701b389b8a879cb5bd49a8881a1cb50837ac0c555ee34",
+      "w": 32,
+      "x": 128,
+      "y": 192
+    },
+    "item:stone_fence": {
+      "h": 32,
+      "sha256": "fb7595c401f4895a94088a0e1459291b0883db73ae788078b8abc3ffb7584176",
+      "w": 32,
+      "x": 544,
+      "y": 352
+    },
+    "item:stone_pickaxe": {
+      "h": 32,
+      "sha256": "53506ed7208936ab166436048cdfa5afeacfb4430c86f990611af5a99332e7d1",
+      "w": 32,
+      "x": 768,
+      "y": 32
+    },
+    "item:stone_stairs": {
+      "h": 32,
+      "sha256": "d5cf1476d96817f91f82ca383d3b9a03815ee15835af7b8da73895b097f57214",
+      "w": 32,
+      "x": 576,
+      "y": 352
+    },
+    "item:stone_sword": {
+      "h": 32,
+      "sha256": "4a17e6481580e0ade27a48f890d092078fa637f314f45842e409cd3476964cd7",
+      "w": 32,
+      "x": 288,
+      "y": 0
+    },
+    "item:stone_wall": {
+      "h": 32,
+      "sha256": "b496a37dba02ddf130d81ff09cd9cbd7d187e44f28ef321babc0a89004ad8d2e",
+      "w": 32,
+      "x": 608,
+      "y": 352
+    },
+    "item:sulfur_powder": {
+      "h": 32,
+      "sha256": "a2e3ac6a01a9f2d9c2d2abf2692c15b4a90b18291cd00babd043447ef81c514c",
+      "w": 32,
+      "x": 160,
+      "y": 192
+    },
+    "item:sunken_pouch": {
+      "h": 32,
+      "sha256": "b56091f0a7feb166b109ace7e6296417f8ded0bb67c9561beba4f342b435dfbd",
+      "w": 32,
+      "x": 192,
+      "y": 192
+    },
+    "item:sunleaf_brew": {
+      "h": 32,
+      "sha256": "75f5de1540a0f6f40a6409fbf21ffc2140a30107a9e3e1e53da8f2738dba3a4b",
+      "w": 32,
+      "x": 640,
+      "y": 288
+    },
+    "item:sunleaf_jerky": {
+      "h": 32,
+      "sha256": "e18c4f1bc6c4eff87845f2c6fa7bdae16a663b4a75a4ef33e6fa2f96df2cb77d",
+      "w": 32,
+      "x": 736,
+      "y": 256
+    },
+    "item:supreme_hp_potion": {
+      "h": 32,
+      "sha256": "3bf8867c9bb58fa75fa9349584479a261e6dd653fe213ff67811401945ff60da",
+      "w": 32,
+      "x": 672,
+      "y": 288
+    },
+    "item:supreme_stamina_potion": {
+      "h": 32,
+      "sha256": "b1a0b08269485c9df21c7f55f7a0fe6099255ea43cbf3d81271bfeb8fb8da1bb",
+      "w": 32,
+      "x": 704,
+      "y": 288
+    },
+    "item:swift_feather_charm": {
+      "h": 32,
+      "sha256": "2fa765d825fc87e6d4bfe403f8be1329d13bfc6ad16d9e7ffd5a17b889f421b1",
+      "w": 32,
+      "x": 640,
+      "y": 96
+    },
+    "item:timber_beam": {
+      "h": 32,
+      "sha256": "45e2b92b651e32ef635fa621e4d69b9ff6815012cffb8bbb4ab4a09a709febd4",
+      "w": 32,
+      "x": 224,
+      "y": 192
+    },
+    "item:tin_ore": {
+      "h": 32,
+      "sha256": "f2742fbbe2b08c6b3dd89eb4abd32deba5d5e575017f952a9ef25b471a7c6f95",
+      "w": 32,
+      "x": 256,
+      "y": 192
+    },
+    "item:tome_berserk_roar": {
+      "h": 32,
+      "sha256": "40e87bd6768f900beb54b8729e1bf87ebe490b7db253cdf11526531fcec60b96",
+      "w": 32,
+      "x": 288,
+      "y": 320
+    },
+    "item:tome_chain_lightning": {
+      "h": 32,
+      "sha256": "df9ce259db2b0a09c75c73ce4ea48b0b9e33e51de6be13b92cffe0136713781c",
+      "w": 32,
+      "x": 320,
+      "y": 320
+    },
+    "item:tome_crystal_aegis": {
+      "h": 32,
+      "sha256": "d4fd9e11a6b0959c20afc6f86b101a50e984baf51e56f4672b0c30d43f64c27b",
+      "w": 32,
+      "x": 352,
+      "y": 320
+    },
+    "item:tome_grappling_hook": {
+      "h": 32,
+      "sha256": "b33872624da2f6e8c25e262e6ce46ce612abcd25b6c716d51a52675d7eb92c2f",
+      "w": 32,
+      "x": 384,
+      "y": 320
+    },
+    "item:tome_hunters_mark": {
+      "h": 32,
+      "sha256": "7fe13c4f5b24d611f1c8f4f58ca6fd5eddceafcd32df2aa1a03c073c25abc180",
+      "w": 32,
+      "x": 416,
+      "y": 320
+    },
+    "item:tome_meteor_strike": {
+      "h": 32,
+      "sha256": "548a88109b70c31a13a16afa868ece61e0d2cebbbb9475a9f2b860ed47209163",
+      "w": 32,
+      "x": 448,
+      "y": 320
+    },
+    "item:tome_shadow_step": {
+      "h": 32,
+      "sha256": "27af8b4d55b34b42811eb93f1f7a313024f3f41fc8e64636e1ab89a089eb60a4",
+      "w": 32,
+      "x": 480,
+      "y": 320
+    },
+    "item:tome_shield_bash": {
+      "h": 32,
+      "sha256": "28b1db37b7a4e766632652a83c7ea9efd56546bd20431864e88cceb64afa4c7c",
+      "w": 32,
+      "x": 512,
+      "y": 320
+    },
+    "item:tome_venom_rain": {
+      "h": 32,
+      "sha256": "708aa28679337b7f5348e267af2e7efa8cbd4b36a1d49071f64b9f2b376ffe16",
+      "w": 32,
+      "x": 544,
+      "y": 320
+    },
+    "item:torch": {
+      "h": 32,
+      "sha256": "6c463f81775dc93c7ceac074ec7f57c0058351693731cc08e310f8dec69b55fa",
+      "w": 32,
+      "x": 640,
+      "y": 352
+    },
+    "item:toxic_mucus": {
+      "h": 32,
+      "sha256": "004022523910a9bb539e983f7afff500fd5c20c1bddbb3f927d1253ec7a262fb",
+      "w": 32,
+      "x": 288,
+      "y": 192
+    },
+    "item:trail_mix": {
+      "h": 32,
+      "sha256": "b4282c6b8290139845d8a486637c4da9b495a1b8b7427a1e42dfe1251c3d9b3d",
+      "w": 32,
+      "x": 768,
+      "y": 256
+    },
+    "item:treant_bark": {
+      "h": 32,
+      "sha256": "288f28f4a733ac6e26eae29bf607569c36cedaf72ab0abf98e6f185f4dac495c",
+      "w": 32,
+      "x": 320,
+      "y": 192
+    },
+    "item:treant_staff": {
+      "h": 32,
+      "sha256": "e7818ba2005fdf482f681b3a8a90eae427cf6217fe9c3649ab48a2edfa4806b7",
+      "w": 32,
+      "x": 512,
+      "y": 32
+    },
+    "item:treated_leather": {
+      "h": 32,
+      "sha256": "469358ba838d3dc622390df808abc78bcda8e9715e3b9e95c9f5f3b847c98c5e",
+      "w": 32,
+      "x": 352,
+      "y": 192
+    },
+    "item:vampire_cloak": {
+      "h": 32,
+      "sha256": "cf0c9456112f6fb568f871365e09b9acba126aac0eb92ca51277513cebf98856",
+      "w": 32,
+      "x": 256,
+      "y": 96
+    },
+    "item:venom_arrow": {
+      "h": 32,
+      "sha256": "c93e7acefd459405899c8dcfe6b80b9ea25c190b3241a8ea5fe84bc15b109bb5",
+      "w": 32,
+      "x": 576,
+      "y": 320
+    },
+    "item:venom_blade_oil": {
+      "h": 32,
+      "sha256": "45a3f5eda4a680436899416427a1264f0a17171d066298eb1ffab9f77259cb1f",
+      "w": 32,
+      "x": 736,
+      "y": 288
+    },
+    "item:venom_resist_tonic": {
+      "h": 32,
+      "sha256": "7eae1d15f9a2771e1ba6430db868128b9fd429a731810261ace473aba31338cc",
+      "w": 32,
+      "x": 768,
+      "y": 288
+    },
+    "item:venom_ward_charm": {
+      "h": 32,
+      "sha256": "9347757b5dc74c915c7ec3d6c60b5691cf4b122e46807927410e4fa46f2d6a02",
+      "w": 32,
+      "x": 672,
+      "y": 96
+    },
+    "item:void_aegis_ring": {
+      "h": 32,
+      "sha256": "ece68d0e956a92f69c9db5b20032ddf955e8fe936b6f540a533178ad84e5e0e9",
+      "w": 32,
+      "x": 704,
+      "y": 96
+    },
+    "item:void_elixir": {
+      "h": 32,
+      "sha256": "9830a69b71dd9dc7720625da5647dd7aae5652f000d08b278578a6e59e282109",
+      "w": 32,
+      "x": 800,
+      "y": 288
+    },
+    "item:void_essence": {
+      "h": 32,
+      "sha256": "faddabc26c9e978da489ae4824432523f2d0001b2c85d8ef15e85050d2bf2618",
+      "w": 32,
+      "x": 384,
+      "y": 192
+    },
+    "item:void_koi": {
+      "h": 32,
+      "sha256": "4a2208f8af7a14869379c279f38dc36e275936da87abe4d7f08d3391a1bc1aa3",
+      "w": 32,
+      "x": 800,
+      "y": 256
+    },
+    "item:void_koi_sashimi": {
+      "h": 32,
+      "sha256": "24eb8260186faae8cf5c24c9987f404d5f08217d5874d88df716204d911260fb",
+      "w": 32,
+      "x": 832,
+      "y": 256
+    },
+    "item:void_quiver": {
+      "h": 32,
+      "sha256": "2098448b058947b6018d64a6c5b527c22a89f474559f6317d9060da3a6fb5a91",
+      "w": 32,
+      "x": 288,
+      "y": 96
+    },
+    "item:volcanic_greatsword": {
+      "h": 32,
+      "sha256": "5b9dad05a94034281edf15b1a60030bf9099506ba4f1ae4206bdb057b81b94c7",
+      "w": 32,
+      "x": 576,
+      "y": 0
+    },
+    "item:warding_salve": {
+      "h": 32,
+      "sha256": "287b17750731a26541f54b8327cb5a026320a6d66c5e72746274fcd8431e6c93",
+      "w": 32,
+      "x": 832,
+      "y": 288
+    },
+    "item:warlord_seal": {
+      "h": 32,
+      "sha256": "24363e663c66fff4b5570f12547db230eaf1509d7a7e87f42f4ec1c8e1cbc31e",
+      "w": 32,
+      "x": 416,
+      "y": 192
+    },
+    "item:warlord_signet": {
+      "h": 32,
+      "sha256": "a9d2b4c574dcc897fd84e6c645a7caaa3778272c9b1bb0c661549b92e5266aaa",
+      "w": 32,
+      "x": 736,
+      "y": 96
+    },
+    "item:waypoint_obelisk": {
+      "h": 32,
+      "sha256": "3b9fff804d5af7f7c99a649b206e09af0ad742b3d47f3d123f44e98c3a51cb03",
+      "w": 32,
+      "x": 672,
+      "y": 352
+    },
+    "item:wheat": {
+      "h": 32,
+      "sha256": "63a23f9525b54b0cda3a3f423b86156d561fcb7792293c122d62b414a45e6642",
+      "w": 32,
+      "x": 448,
+      "y": 192
+    },
+    "item:wheat_seed": {
+      "h": 32,
+      "sha256": "1541cfede02f28b86c74e4b3124822178da816fd3133cd7a17bb6c0d5972f58a",
+      "w": 32,
+      "x": 96,
+      "y": 224
+    },
+    "item:wolf_pelt": {
+      "h": 32,
+      "sha256": "522aec72d711aa47aadb8771f880ae1e4267b425ec29f4af7120e8da9f8d2fd4",
+      "w": 32,
+      "x": 480,
+      "y": 192
+    },
+    "item:wood_axe": {
+      "h": 32,
+      "sha256": "1377914c1d18be0f3937f0b148dbe238894e0e5d4c1bd3cb727f1e40de427eaa",
+      "w": 32,
+      "x": 0,
+      "y": 32
+    },
+    "item:wood_bow": {
+      "h": 32,
+      "sha256": "ca21923d72503e511718a3140e3a8428f8e4160919e35fdebfe3c8cbb4c12b21",
+      "w": 32,
+      "x": 256,
+      "y": 32
+    },
+    "item:wood_door": {
+      "h": 32,
+      "sha256": "e82b3a226b25fdd93cfbc62db7a228c14676ab9876cd3bf0c3438d7c159405f3",
+      "w": 32,
+      "x": 704,
+      "y": 352
+    },
+    "item:wood_fence": {
+      "h": 32,
+      "sha256": "997065f4b57532918fb231e1ef19e33e35ee6f30ef528222a5b2ebeb51627fff",
+      "w": 32,
+      "x": 736,
+      "y": 352
+    },
+    "item:wood_log": {
+      "h": 32,
+      "sha256": "96938b4dc10c5d23b8d68a372b06e7e71f6acd17749986f4baffe244f0e17c37",
+      "w": 32,
+      "x": 928,
+      "y": 192
+    },
+    "item:wood_pickaxe": {
+      "h": 32,
+      "sha256": "c4ba4b98327b4cfd5e37380da664797ee9c5b4dbd00cfeefab75873ea377a36f",
+      "w": 32,
+      "x": 800,
+      "y": 32
+    },
+    "item:wood_shield": {
+      "h": 32,
+      "sha256": "0de3683858224bbe59eece33a6de639a5dd3325c21cff746d3aefb08c5bed5b7",
+      "w": 32,
+      "x": 320,
+      "y": 96
+    },
+    "item:wood_stairs": {
+      "h": 32,
+      "sha256": "0a0a729e75a3ffdfd849db2bd1c515b023976706307c5d84acfd69afb513890d",
+      "w": 32,
+      "x": 768,
+      "y": 352
+    },
+    "item:wood_stick": {
+      "h": 32,
+      "sha256": "61f94117cd479ee81682c3dbe94a93a01b7480e92a02c120aec0914f03294d0e",
+      "w": 32,
+      "x": 512,
+      "y": 192
+    },
+    "item:wood_sword": {
+      "h": 32,
+      "sha256": "866b967b894f3a5e1b05ffbfc879f3a63e4f6cd96c6fe0d08808225f2bb9f253",
+      "w": 32,
+      "x": 320,
+      "y": 0
+    },
+    "item:wood_wall": {
+      "h": 32,
+      "sha256": "358f2730b94f36db5f3f0fc80696171ceb61420b07430db37af9012e6405abf9",
+      "w": 32,
+      "x": 800,
+      "y": 352
+    },
+    "item:workbench": {
+      "h": 32,
+      "sha256": "bbbc4766e42db363d69d0395ae5e64082a6b646c5d0a21712ffb81a96117740e",
+      "w": 32,
+      "x": 832,
+      "y": 352
+    },
+    "item:woven_cloth": {
+      "h": 32,
+      "sha256": "0ea60955aa4c8cb8a4ed8120633aab4808a4878bcc793fdb50f42ce9ca0f95d0",
+      "w": 32,
+      "x": 544,
+      "y": 192
+    },
+    "item:yeti_fur": {
+      "h": 32,
+      "sha256": "3fe49db28dca7e67375d6c1329f7225e0e12152ba16b89ee8517f482aa0de9db",
+      "w": 32,
+      "x": 576,
+      "y": 192
+    },
+    "milestone:base_camp": {
+      "h": 32,
+      "sha256": "f97377accf3980697bf06ccbd2372f1ebea99965dc6dbc191837030d70901311",
+      "w": 32,
+      "x": 96,
+      "y": 416
+    },
+    "milestone:first_timber": {
+      "h": 32,
+      "sha256": "663bf7127bd93c1bcf8b4393da7414ac71d7d02de00d53e2f62cf0d33fbb675f",
+      "w": 32,
+      "x": 64,
+      "y": 416
+    },
+    "milestone:frontier_champion": {
+      "h": 32,
+      "sha256": "10cb4d61f6533f545c736288fa59ca3e32a12bd8c8917b988e0d8f4c3ba3e629",
+      "w": 32,
+      "x": 288,
+      "y": 416
+    },
+    "milestone:homestead": {
+      "h": 32,
+      "sha256": "4e4a8cd6d1a4bc6d61777dca163721b5899c02c1075e93c48ca776f197426ec6",
+      "w": 32,
+      "x": 160,
+      "y": 416
+    },
+    "milestone:metal_age": {
+      "h": 32,
+      "sha256": "d4ad8a47b8f6e9bc39d7137b188fe97a188a282fbe8565d862dbd68e31e2d52c",
+      "w": 32,
+      "x": 128,
+      "y": 416
+    },
+    "milestone:night_watch": {
+      "h": 32,
+      "sha256": "8d0637df47cd8a9e98df274c91f3c1da894f81f889f0364ad4d443cbed8f4ca1",
+      "w": 32,
+      "x": 192,
+      "y": 416
+    },
+    "milestone:ruin_seeker": {
+      "h": 32,
+      "sha256": "180fe45c6945c19d5ae4d9ad4b4941dfe2a60695d92424602babbba5db8fc4f4",
+      "w": 32,
+      "x": 224,
+      "y": 416
+    },
+    "milestone:wayfarer": {
+      "h": 32,
+      "sha256": "56710bb3555f9f0d35da9292cf83c185fd9a6f62c6d761d22aa0e6d1ebc53a97",
+      "w": 32,
+      "x": 256,
+      "y": 416
+    },
+    "set:aether": {
+      "h": 32,
+      "sha256": "00e1924490830650546a98cc82d2b3a472a0520172d2bc37f6f2ebf7491445dd",
+      "w": 32,
+      "x": 320,
+      "y": 416
+    },
+    "set:bronze": {
+      "h": 32,
+      "sha256": "ffa3d43334173c8a802748964422439ad6db9efad84c0b726bc9b1246a36c8b5",
+      "w": 32,
+      "x": 352,
+      "y": 416
+    },
+    "set:copper": {
+      "h": 32,
+      "sha256": "477f58a288f8751ac71e71ce20b31959e42766fdad61a9e4a1025ace5cc0e76a",
+      "w": 32,
+      "x": 384,
+      "y": 416
+    },
+    "set:crystal": {
+      "h": 32,
+      "sha256": "7cdab2959f491669f842d5777e9d96c8b6a2735b4538c509e489f474067279cc",
+      "w": 32,
+      "x": 416,
+      "y": 416
+    },
+    "set:frost_beast": {
+      "h": 32,
+      "sha256": "4c4a1f6c824797821c98e30bfd4e994c28f384ecf73d0927740c1708748b529e",
+      "w": 32,
+      "x": 448,
+      "y": 416
+    },
+    "set:hunter": {
+      "h": 32,
+      "sha256": "6574b8251b367f75e984b051dbc3674e0e8623f8f2b5826e424f7bdb7d11763d",
+      "w": 32,
+      "x": 480,
+      "y": 416
+    },
+    "set:iron": {
+      "h": 32,
+      "sha256": "ba518ad017e4333ca2a2a6d9cf8ec3fb7f38a8d994038fb7a4eec0f3da7e24ac",
+      "w": 32,
+      "x": 512,
+      "y": 416
+    },
+    "set:leather": {
+      "h": 32,
+      "sha256": "8ba0fd25ff44e6b6dc29cac55ac4dd1bfea19eef4c8f87f3b4742d5069212e4c",
+      "w": 32,
+      "x": 544,
+      "y": 416
+    },
+    "set:obsidian": {
+      "h": 32,
+      "sha256": "cd413e26f4e54116916d27fee4695f646991956cf918f5fb7422e4227704f0e4",
+      "w": 32,
+      "x": 576,
+      "y": 416
+    },
+    "set:silver": {
+      "h": 32,
+      "sha256": "5867cc453e414bc1ee066f926f5c5d07583e86667a34e476a584c124fe21e306",
+      "w": 32,
+      "x": 608,
+      "y": 416
+    },
+    "skill:arrow_volley": {
+      "h": 32,
+      "sha256": "1e294248082b3df010e265b5db940c4d715ff9cb2abfd772c85dcf9f1fba9068",
+      "w": 32,
+      "x": 96,
+      "y": 384
+    },
+    "skill:berserk_roar": {
+      "h": 32,
+      "sha256": "102bcf4211c613567a313fd6ed7ed3552487dcb3effb34138790d12e0afa9310",
+      "w": 32,
+      "x": 128,
+      "y": 384
+    },
+    "skill:chain_lightning": {
+      "h": 32,
+      "sha256": "edc8437fcc4e9180b2f65a8d1195ff3849cb57e5b9e69ff822af5d4b766b7e61",
+      "w": 32,
+      "x": 160,
+      "y": 384
+    },
+    "skill:crystal_aegis": {
+      "h": 32,
+      "sha256": "170afa44bc84cd308113fa0d9944624c121781e444a132da7c84377ea6df0661",
+      "w": 32,
+      "x": 192,
+      "y": 384
+    },
+    "skill:frost_nova": {
+      "h": 32,
+      "sha256": "cb706894bcff964893e7b34a10a1bc415ebd4d708b705fed2b317c3128330c18",
+      "w": 32,
+      "x": 224,
+      "y": 384
+    },
+    "skill:grappling_hook": {
+      "h": 32,
+      "sha256": "9f6539a99620cae008cf618c96d04fe4265642b1b3a4b5057c8c621b2a1fa599",
+      "w": 32,
+      "x": 256,
+      "y": 384
+    },
+    "skill:ground_slam": {
+      "h": 32,
+      "sha256": "ce9f8c2223815d6fd4f8c368276f200e286aa7db6d1fe04d286f71e620359b11",
+      "w": 32,
+      "x": 288,
+      "y": 384
+    },
+    "skill:hunters_mark": {
+      "h": 32,
+      "sha256": "229c03e75ed89eba90e567bf6df5b4fd13df96217deabd477dbeb7de0ebb659b",
+      "w": 32,
+      "x": 320,
+      "y": 384
+    },
+    "skill:meteor_strike": {
+      "h": 32,
+      "sha256": "87eda65a84063f79bdd879f2204c0190b4c56cff68d50d63809bf465172f6a2b",
+      "w": 32,
+      "x": 352,
+      "y": 384
+    },
+    "skill:piercing_lunge": {
+      "h": 32,
+      "sha256": "3562fdd5acfaa8b63a780a14c26321fec95c9aa53193d6db60725b8b3081cf1a",
+      "w": 32,
+      "x": 384,
+      "y": 384
+    },
+    "skill:shadow_step": {
+      "h": 32,
+      "sha256": "8ae02fc63f8af98d1392750033f76bb9bf903661f9849be70700466cf51ffbd7",
+      "w": 32,
+      "x": 416,
+      "y": 384
+    },
+    "skill:shield_bash": {
+      "h": 32,
+      "sha256": "7c1343dd8f65cb56d76015b4e78a28d3e701819f1ccecb715e6237a505819dab",
+      "w": 32,
+      "x": 448,
+      "y": 384
+    },
+    "skill:venom_rain": {
+      "h": 32,
+      "sha256": "5a0ff48253ef1ab5c449e78f787b8799b58f7cb9da17592baad93c0d5c54448a",
+      "w": 32,
+      "x": 480,
+      "y": 384
+    },
+    "skill:vital_surge": {
+      "h": 32,
+      "sha256": "d397aab23da7a4dda19935c6c7cd16e478c317cb8625d4cb0efd80d2ecf8e087",
+      "w": 32,
+      "x": 512,
+      "y": 384
+    },
+    "skill:whirlwind": {
+      "h": 32,
+      "sha256": "806b81b83bd2dff0ec8669118f0a7f6224ef37cf3209b05fbc0781e6899f855a",
+      "w": 32,
+      "x": 544,
+      "y": 384
+    },
+    "slot:accessory": {
+      "h": 32,
+      "sha256": "e1edafbfe46e06a79b3f11dd541818f14c000a9bfa084ffc6e3a59fabb9d33a5",
+      "w": 32,
+      "x": 960,
+      "y": 96
+    },
+    "slot:body": {
+      "h": 32,
+      "sha256": "754f3d65711738ae7cdcabebaeed673e8fd4327c24ec396a4864213f5e485f39",
+      "w": 32,
+      "x": 896,
+      "y": 96
+    },
+    "slot:boots": {
+      "h": 32,
+      "sha256": "d3418d35d63f6108e53ad95c61c36133c0ed0d5e7eb9f3def7f09c79c78cc4a8",
+      "w": 32,
+      "x": 928,
+      "y": 96
+    },
+    "slot:head": {
+      "h": 32,
+      "sha256": "5f1020ce0d8538b0f7cdf4e26c43c556839252b15bb2de4f08a01ed4b7384a9f",
+      "w": 32,
+      "x": 864,
+      "y": 96
+    },
+    "slot:offhand": {
+      "h": 32,
+      "sha256": "cd2063e1c0f1de50e0e4fbb5a5796115e76bf4d4cd1d72ea3bb33a5eaf2cebe9",
+      "w": 32,
+      "x": 800,
+      "y": 96
+    },
+    "slot:tool": {
+      "h": 32,
+      "sha256": "f77257920911d8e4e26f28d0d8960e70dd2346371dcd525efc1e46936b4b7012",
+      "w": 32,
+      "x": 832,
+      "y": 96
+    },
+    "slot:weapon": {
+      "h": 32,
+      "sha256": "1262ffce527b0bc5eea2d093d9bf49a8a9296f12177708f790a2adf596565d6c",
+      "w": 32,
+      "x": 768,
+      "y": 96
+    },
+    "status:armor_break": {
+      "h": 32,
+      "sha256": "7e54f5e5c57c22e22de484f13af325f44d75f435d7f187fd859039c3fe1f715e",
+      "w": 32,
+      "x": 576,
+      "y": 384
+    },
+    "status:bleed": {
+      "h": 32,
+      "sha256": "83eb316d273c1078d7b1a1acc04e25ea798fb91cf33038e32f3461f2761360e7",
+      "w": 32,
+      "x": 608,
+      "y": 384
+    },
+    "status:burn": {
+      "h": 32,
+      "sha256": "2545f3d0e33b6bf58a9eefa464383ffb6581352eb85e4d198e0a4a40b5d7e8aa",
+      "w": 32,
+      "x": 640,
+      "y": 384
+    },
+    "status:chill": {
+      "h": 32,
+      "sha256": "03f71e005eacf14cf3888644ba4c7ceddb1aa89ee2379940ce9754ad20faeda6",
+      "w": 32,
+      "x": 672,
+      "y": 384
+    },
+    "status:freeze": {
+      "h": 32,
+      "sha256": "f5edf9cd0397fcec00c1a630461271ec5b87b76c02ece40ff0dc751bc8fb5bd3",
+      "w": 32,
+      "x": 704,
+      "y": 384
+    },
+    "status:haste": {
+      "h": 32,
+      "sha256": "835cb9875c0d3eed7eecd4eaea9af2404ac46df35b8a9002f22d41aa48128fee",
+      "w": 32,
+      "x": 736,
+      "y": 384
+    },
+    "status:poison": {
+      "h": 32,
+      "sha256": "a805ec80af7f096dc77378fb9270362990cc3537c9503d2f53ef9d7a794962fa",
+      "w": 32,
+      "x": 768,
+      "y": 384
+    },
+    "status:shield": {
+      "h": 32,
+      "sha256": "044179ce8fd48264fefa77dc797e44a8c8d66a685878670c85e68b916a5db6fc",
+      "w": 32,
+      "x": 800,
+      "y": 384
+    },
+    "status:stun": {
+      "h": 32,
+      "sha256": "98815648b5e281f3e214411b3dc7651c29f7d9a193c19ecfdcf47cecd1b6fe98",
+      "w": 32,
+      "x": 832,
+      "y": 384
+    },
+    "ui:atk": {
+      "h": 32,
+      "sha256": "c7070bf23dad4f160228116dfbc9a45b106efe4c4651df5ba1ce3f7d8c042615",
+      "w": 32,
+      "x": 800,
+      "y": 416
+    },
+    "ui:boss": {
+      "h": 32,
+      "sha256": "c0834a64e95f09d4d111f64021cdc3fac9e71b83909261ab0368d868b2362b16",
+      "w": 32,
+      "x": 128,
+      "y": 448
+    },
+    "ui:crit": {
+      "h": 32,
+      "sha256": "1547fbcea82bd1df7d672c8efd458f4e80723b12d35efe08e320d900f1dfcc17",
+      "w": 32,
+      "x": 864,
+      "y": 416
+    },
+    "ui:def": {
+      "h": 32,
+      "sha256": "5abb0b15d107e23d837b9e15d2eb8f990ed14ce949839ccb8e4ff96fb97a9c81",
+      "w": 32,
+      "x": 832,
+      "y": 416
+    },
+    "ui:enhance": {
+      "h": 32,
+      "sha256": "c1052466546bc99cc972cf71f4df5eceec55a11c273b67c3f66289344a5105d1",
+      "w": 32,
+      "x": 416,
+      "y": 448
+    },
+    "ui:gold": {
+      "h": 32,
+      "sha256": "6dba444cf8811e0541169ec9c0dd6e0311e31a8728df54e77dc1d95767c3b276",
+      "w": 32,
+      "x": 768,
+      "y": 416
+    },
+    "ui:hp": {
+      "h": 32,
+      "sha256": "5c27fc0c8687a634ee3dd3a9f43a1957fe63b44d35ef8fdb3627f87b4308318e",
+      "w": 32,
+      "x": 640,
+      "y": 416
+    },
+    "ui:hunger": {
+      "h": 32,
+      "sha256": "75f4be7da38281226abbe3b4274f01ac7afc51777437615c767aeb31bcc32591",
+      "w": 32,
+      "x": 704,
+      "y": 416
+    },
+    "ui:lifesteal": {
+      "h": 32,
+      "sha256": "71e210a6430b7f54e6550a33362d7783cf08bec8ffad9fa4126bf7305a0d8c46",
+      "w": 32,
+      "x": 896,
+      "y": 416
+    },
+    "ui:merge": {
+      "h": 32,
+      "sha256": "b8929a1a029430c13314ad7396df8a9c53a48ea95a1cb0b8e385ad874b17c63f",
+      "w": 32,
+      "x": 224,
+      "y": 448
+    },
+    "ui:move_speed": {
+      "h": 32,
+      "sha256": "6e4aeec38afeee8340c1063571bc30841e737edbb479ac7a617f3a5c78d2cb7a",
+      "w": 32,
+      "x": 960,
+      "y": 416
+    },
+    "ui:mute": {
+      "h": 32,
+      "sha256": "3d18a725dacb9b6cad2de5f426cbe8bd1177af744cd0116a74757e43bafbae11",
+      "w": 32,
+      "x": 320,
+      "y": 448
+    },
+    "ui:phase_dawn": {
+      "h": 32,
+      "sha256": "fe61d0242efe138061709a83ee77011fea5d42c756201d3111d6c63702c337f1",
+      "w": 32,
+      "x": 64,
+      "y": 448
+    },
+    "ui:phase_day": {
+      "h": 32,
+      "sha256": "c5b917adb7d56e6fa7ab24635b2fa37cca8afb02e636147cd2157d25db982280",
+      "w": 32,
+      "x": 992,
+      "y": 416
+    },
+    "ui:phase_dusk": {
+      "h": 32,
+      "sha256": "ed2da49623648feac0e9d3b0132cb7a1db856131d6fe8aaf5abec98423775ca8",
+      "w": 32,
+      "x": 0,
+      "y": 448
+    },
+    "ui:phase_night": {
+      "h": 32,
+      "sha256": "dcefadb0a00a4f81af61fb5278d71591758b8ca3eb1d26119d9e1c93d94dc3c9",
+      "w": 32,
+      "x": 32,
+      "y": 448
+    },
+    "ui:raid": {
+      "h": 32,
+      "sha256": "77a4b33b1a533595b8aee8ee22791a91b36cd9b86f1855080d4ff014dd04efaf",
+      "w": 32,
+      "x": 160,
+      "y": 448
+    },
+    "ui:reflect": {
+      "h": 32,
+      "sha256": "eb36cd617c8f7667a28b6a8d794b378ea5800300f27ac929947d1d268dbd3ed0",
+      "w": 32,
+      "x": 928,
+      "y": 416
+    },
+    "ui:safe_zone": {
+      "h": 32,
+      "sha256": "afdf375d4bf758e4420af60310457356914685bdcd3f7d2d2874509397a2a9c7",
+      "w": 32,
+      "x": 96,
+      "y": 448
+    },
+    "ui:save": {
+      "h": 32,
+      "sha256": "552b12f3e3a5e5c5a73c382c8dd4830d5587034635aa8a568206a810e30aa78f",
+      "w": 32,
+      "x": 384,
+      "y": 448
+    },
+    "ui:search": {
+      "h": 32,
+      "sha256": "cd8bf56304da4c00622019e58e421a838efdaf36a9fb256198ea9d364571213d",
+      "w": 32,
+      "x": 256,
+      "y": 448
+    },
+    "ui:settings": {
+      "h": 32,
+      "sha256": "6eee1e89806cfa4c4342a8767031b75f85a750e0fe6a2c348e85993174db2c01",
+      "w": 32,
+      "x": 288,
+      "y": 448
+    },
+    "ui:shop_buy": {
+      "h": 32,
+      "sha256": "832225b7c4b9b74d2987c933bc4602f4fa0c948bfac44dec63f083032b58d3d6",
+      "w": 32,
+      "x": 480,
+      "y": 448
+    },
+    "ui:shop_sell": {
+      "h": 32,
+      "sha256": "cb46b9f449e0ede2eda4862a5ba00cc53af9d9924d7762750744541a4cc185bb",
+      "w": 32,
+      "x": 512,
+      "y": 448
+    },
+    "ui:skills": {
+      "h": 32,
+      "sha256": "2cf2a7fa236b9936c2a7c113308dbf5d5407bae5d42b1d4bb2cb2201a7685694",
+      "w": 32,
+      "x": 448,
+      "y": 448
+    },
+    "ui:sort": {
+      "h": 32,
+      "sha256": "aec9559fe5695bd902ba3fc0d546850eb1b9043c47b83e6bc4371d939f7dc2e5",
+      "w": 32,
+      "x": 192,
+      "y": 448
+    },
+    "ui:stamina": {
+      "h": 32,
+      "sha256": "ace4141c014c78b9d3aed3a9517ae86e6604f2e3ec841e90703e2cdede2d8f74",
+      "w": 32,
+      "x": 672,
+      "y": 416
+    },
+    "ui:unmute": {
+      "h": 32,
+      "sha256": "4b081f605834b6cf0e553bf00e8f5cbefae88bf6856df752ceba12ee4b11373c",
+      "w": 32,
+      "x": 352,
+      "y": 448
+    },
+    "ui:xp": {
+      "h": 32,
+      "sha256": "a4d12a3e9cc7d6b85dc91de118f08e1b80f60bf098deda431d4b6106625bf5a1",
+      "w": 32,
+      "x": 736,
+      "y": 416
+    }
+  },
+  "schema_version": 1,
+  "tile_size": 32
+}
